@@ -77,10 +77,10 @@ object SortedSetP {
   private[protocol] final def oneMember[A: Read[Bulk, _]]: Read[OneOf[NullBulk *: Bulk *: Arr.Of[Bulk] *: EmptyTuple], Option[A]] =
     Read.instance {
       _.value match {
-        case bulk: Bulk               => Read[Bulk, A].read(bulk).map(Some(_))
-        case Arr((bulk: Bulk) :: Nil) => Read[Bulk, A].read(bulk).map(Some(_))
-        case Arr(Nil) | NullBulk      => Right(None)
-        case other                    => Left(RESPDecErr(s"Unexpected reply to ZRANDMEMBER. Was ${RESPDecErr.shown(other)}"))
+        case bulk: Bulk                      => Read[Bulk, A].read(bulk).map(Some(_))
+        case Arr((bulk: Bulk) :: Nil)        => Read[Bulk, A].read(bulk).map(Some(_))
+        case Arr(Nil) | NullBulk | NullReply => Right(None)
+        case other                           => Left(RESPDecErr(s"Unexpected reply to ZRANDMEMBER. Was ${RESPDecErr.shown(other)}"))
       }
     }
 

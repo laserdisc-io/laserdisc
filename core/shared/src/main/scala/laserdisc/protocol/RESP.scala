@@ -160,6 +160,15 @@ final case class Push(elements: List[RESP]) extends RESP
   * 2 sends a [[Bulk]] of its text instead
   */
 final case class Dbl(value: Double) extends RESP
+object Dbl {
+
+  /** A double as Redis writes it: infinite ones as inf and -inf, and whole ones without a fraction, the same on every platform */
+  private[laserdisc] final def text(d: Double): String =
+    if (d.isNaN) "nan"
+    else if (d.isPosInfinity) "inf"
+    else if (d.isNegInfinity) "-inf"
+    else Numbers.show(d)
+}
 
 /** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#booleans Booleans]] */
 final case class Bool(value: Boolean) extends RESP
@@ -332,12 +341,7 @@ sealed trait RESPCodecs extends BitVectorSyntax {
   private final val pushCodec: Codec[Push] = elementsCodec("push", 1).xmap[Push](Push.apply, _.elements)
   private final val dblCodec: Codec[Dbl]   = crlfTerminatedStringCodec.narrow(
     s => Numbers.toDouble(s).fold[Attempt[Dbl]](Attempt.failure(SErr(s"Expected double but found $s")))(d => Attempt.successful(Dbl(d))),
-    {
-      case Dbl(d) if d.isNaN            => "nan"
-      case Dbl(Double.PositiveInfinity) => "inf"
-      case Dbl(Double.NegativeInfinity) => "-inf"
-      case Dbl(d)                       => Numbers.show(d)
-    }
+    dbl => Dbl.text(dbl.value)
   )
   private final val boolCodec: Codec[Bool] = crlfTerminatedStringCodec.narrow(
     {

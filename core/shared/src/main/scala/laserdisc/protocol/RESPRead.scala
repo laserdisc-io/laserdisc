@@ -45,24 +45,50 @@ object RESPSub {
       override final def unapply(resp: RESP): Option[A] = pf.lift(resp)
     }
 
-  implicit final val arrRESPSub: RESPSub[Arr]           = instance { case arr: Arr => arr }
-  implicit final val bulkRESPSub: RESPSub[Bulk]         = instance { case bulk: Bulk => bulk }
-  implicit final val nilArrRESPSub: RESPSub[NilArr]     = instance { case NilArr => NilArr }
-  implicit final val nullBulkRESPSub: RESPSub[NullBulk] = instance { case NullBulk => NullBulk }
-  implicit final val numRESPSub: RESPSub[Num]           = instance { case num: Num => num }
-  implicit final val strRESPSub: RESPSub[Str]           = instance { case str: Str => str }
+  // protocol 3 sends some replies in forms of its own, read here as protocol 2 sends them, so that a command reads either: a map as its
+  // keys and values one after the other, a set as an array, a double, a big number or a verbatim string as text, a boolean as 1 or 0,
+  // and its null as protocol 2's null bulk string or null array
+  private final def flat(entries: List[(RESP, RESP)]): List[RESP] = entries.flatMap { case (k, v) => k :: v :: Nil }
 
-  // any array: its elements are checked as they're read
-  implicit final def arrOfRESPSub[A]: RESPSub[Arr.Of[A]]                 = instance { case Arr(elements) => new Arr.Of[A](elements) }
-  implicit final def arrOfPairsRESPSub[A, B]: RESPSub[Arr.OfPairs[A, B]] = instance { case Arr(elements) =>
-    new Arr.OfPairs[A, B](elements)
+  implicit final val arrRESPSub: RESPSub[Arr] = instance {
+    case arr: Arr       => arr
+    case Uniq(elements) => Arr(elements)
+    case Dict(entries)  => Arr(flat(entries))
+  }
+  implicit final val bulkRESPSub: RESPSub[Bulk] = instance {
+    case bulk: Bulk        => bulk
+    case Verbatim(_, text) => Bulk(text)
+    case Dbl(d)            => Bulk(Dbl.text(d))
+    case BigNum(n)         => Bulk(Show[BigInt].show(n))
+  }
+  implicit final val nilArrRESPSub: RESPSub[NilArr]     = instance { case NilArr | NullReply => NilArr }
+  implicit final val nullBulkRESPSub: RESPSub[NullBulk] = instance { case NullBulk | NullReply => NullBulk }
+  implicit final val numRESPSub: RESPSub[Num]           = instance {
+    case num: Num   => num
+    case Bool(true) => Num(1L)
+    case Bool(_)    => Num(0L)
+  }
+  implicit final val strRESPSub: RESPSub[Str] = instance { case str: Str => str }
+
+  // any array: its elements are checked as they're read. A map is read as an array of its entries, each an array of its key and value,
+  // as protocol 2 sends XREAD's streams; pairs and positions read it as its keys and values one after the other
+  implicit final def arrOfRESPSub[A]: RESPSub[Arr.Of[A]] = instance {
+    case Arr(elements)  => new Arr.Of[A](elements)
+    case Uniq(elements) => new Arr.Of[A](elements)
+    case Dict(entries)  => new Arr.Of[A](entries.map { case (k, v) => Arr(k, v) })
+  }
+  implicit final def arrOfPairsRESPSub[A, B]: RESPSub[Arr.OfPairs[A, B]] = instance {
+    case Arr(elements) => new Arr.OfPairs[A, B](elements)
+    case Dict(entries) => new Arr.OfPairs[A, B](flat(entries))
   }
 
-  implicit final def arrAsTupleRESPSub[T <: Tuple]: RESPSub[Arr.AsTuple[T]] = instance { case Arr(elements) =>
-    new Arr.AsTuple[T](elements)
+  implicit final def arrAsTupleRESPSub[T <: Tuple]: RESPSub[Arr.AsTuple[T]] = instance {
+    case Arr(elements) => new Arr.AsTuple[T](elements)
+    case Dict(entries) => new Arr.AsTuple[T](flat(entries))
   }
-  implicit final def arrAsTupleThenRESPSub[T <: Tuple, E]: RESPSub[Arr.AsTupleThen[T, E]] = instance { case Arr(elements) =>
-    new Arr.AsTupleThen[T, E](elements)
+  implicit final def arrAsTupleThenRESPSub[T <: Tuple, E]: RESPSub[Arr.AsTupleThen[T, E]] = instance {
+    case Arr(elements) => new Arr.AsTupleThen[T, E](elements)
+    case Dict(entries) => new Arr.AsTupleThen[T, E](flat(entries))
   }
 
   implicit final def oneOfRESPSub[T <: Tuple](implicit A: Alternatives[T], @nowarn D: Distinct[T]): RESPSub[OneOf[T]] = instance {

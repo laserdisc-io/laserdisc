@@ -160,19 +160,29 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
     go(elements, 1, Nil)
   }
 
+  // protocol 3 sends some pairs as arrays of two, like ZRANGE's members and scores: read as pairs when they don't read laid out flat
+  private final def pairsOrNested[A, B, C, D](SA: RESPSub[A], RA: Read[A, C], SB: RESPSub[B], RB: Read[B, D])(
+      elements: List[RESP]
+  ): Either[RESPDecErr, Seq[(C, D)]] =
+    pairsOf(SA, RA, SB, RB)(elements) match {
+      case Left(_) if elements.nonEmpty && elements.forall { case Arr(_ :: _ :: Nil) => true; case _ => false } =>
+        pairsOf(SA, RA, SB, RB)(elements.flatMap { case Arr(pair) => pair; case other => other :: Nil })
+      case flat => flat
+    }
+
   implicit final def arrOfPairs2Seq[A, B, C, D](
       implicit SA: RESPSub[A],
       RA: Read[A, C],
       SB: RESPSub[B],
       RB: Read[B, D]
-  ): Read[Arr.OfPairs[A, B], Seq[(C, D)]] = instance(arr => pairsOf(SA, RA, SB, RB)(arr.elements))
+  ): Read[Arr.OfPairs[A, B], Seq[(C, D)]] = instance(arr => pairsOrNested(SA, RA, SB, RB)(arr.elements))
 
   implicit final def arrOfPairs2Map[A, B, C, D](
       implicit SA: RESPSub[A],
       RA: Read[A, C],
       SB: RESPSub[B],
       RB: Read[B, D]
-  ): Read[Arr.OfPairs[A, B], Map[C, D]] = instance(arr => pairsOf(SA, RA, SB, RB)(arr.elements).map(_.toMap))
+  ): Read[Arr.OfPairs[A, B], Map[C, D]] = instance(arr => pairsOrNested(SA, RA, SB, RB)(arr.elements).map(_.toMap))
 
   // the names and values of a reply made of fields
   private[protocol] final lazy val fields: Read[Record, Map[String, RESP]] = {

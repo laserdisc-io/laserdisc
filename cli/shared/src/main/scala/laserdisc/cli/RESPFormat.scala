@@ -51,7 +51,7 @@ private[cli] object RESPFormat {
     case Num(value)                    => s"(integer) $value" :: Nil
     case Err(message)                  => s"(error) ${printable(message)}" :: Nil
     case NullBulk | NilArr | NullReply => "(nil)" :: Nil
-    case Dbl(value)                    => s"(double) ${double(value)}" :: Nil
+    case Dbl(value)                    => s"(double) ${Dbl.text(value)}" :: Nil
     case Bool(value)                   => s"($value)" :: Nil
     case BigNum(value)                 => s"(big number) $value" :: Nil
     case Verbatim(_, text)             => text.split("\r?\n").toList.map(printable)
@@ -103,14 +103,6 @@ private[cli] object RESPFormat {
       case c if c < ' ' || (c >= '\u007f' && c <= '\u009f') => f"\\x${c.toInt}%02x"
       case c                                                => c.toString
     }
-
-  // as Redis writes a double: a whole number without a fraction
-  private final def double(d: Double): String =
-    if (d.isNaN) "nan"
-    else if (d.isPosInfinity) "inf"
-    else if (d.isNegInfinity) "-inf"
-    else if (d == math.rint(d) && math.abs(d) < 1e17) BigDecimal(d).toBigInt.toString
-    else d.toString
 
   // as redis-cli shows a value: byte by byte, with the bytes that aren't printable ASCII as \xHH
   private final def quote(bytes: scodec.bits.ByteVector): String =

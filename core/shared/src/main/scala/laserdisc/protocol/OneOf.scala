@@ -90,7 +90,8 @@ object AlternativeRead extends AlternativeReadPlain {
   implicit final def nilArrNoneRead[A]: AlternativeRead[NilArr, Option[A]]     = AlternativeRead.nil(NilArr)(Right(None))
 
   private[protocol] final def nil[H, B](nil: RESP)(result: Either[String, B]): AlternativeRead[H, B] = new AlternativeRead[H, B] {
-    override final def read(resp: RESP): Option[Either[String, B]] = if (resp == nil) Some(result) else None
+    // protocol 3 has one null for both
+    override final def read(resp: RESP): Option[Either[String, B]] = if (resp == nil || resp == NullReply) Some(result) else None
   }
 
   private[protocol] final def of[H, B](S: RESPSub[H])(f: H => Either[RESPDecErr, B]): AlternativeRead[H, B] =

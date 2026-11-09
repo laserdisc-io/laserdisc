@@ -57,7 +57,21 @@ final class RESPFrameChunksSpec extends BaseSpec {
     "*3\r\n:1\r\n$-1\r\n+OK\r\n",
     "*2\r\n*2\r\n:1\r\n:2\r\n*0\r\n",
     "*2\r\n*1\r\n*1\r\n$1\r\na\r\n*-1\r\n",
-    "*1\r\n*1\r\n*1\r\n*1\r\n:1\r\n"
+    "*1\r\n*1\r\n*1\r\n*1\r\n:1\r\n",
+    // protocol 3
+    ",1.5\r\n",
+    ",-inf\r\n",
+    "#t\r\n",
+    "(3492890328409238509324850943850943825024385\r\n",
+    "_\r\n",
+    "!10\r\nERR broken\r\n",
+    "=15\r\ntxt:Some string\r\n",
+    "%0\r\n",
+    "%2\r\n+a\r\n:1\r\n$1\r\nb\r\n*2\r\n,2\r\n_\r\n",
+    "~2\r\n$1\r\nx\r\n$1\r\ny\r\n",
+    ">3\r\n$10\r\ninvalidate\r\n*1\r\n$3\r\nkey\r\n_\r\n",
+    "|1\r\n+ttl\r\n:3600\r\n$5\r\nvalue\r\n",
+    "*2\r\n|1\r\n+a\r\n#f\r\n:1\r\n%1\r\n~0\r\n>0\r\n"
   )
 
   test("a reply is found whatever size of chunks it arrives in") {
@@ -71,6 +85,22 @@ final class RESPFrameChunksSpec extends BaseSpec {
   test("replies one after the other are told apart whatever size of chunks they arrive in") {
     val all = bytes(replies.mkString)
     (1L to all.size).foreach(size => assertEquals(frames(all, size), replies.map(bytes(_).bits).toVector, s"in chunks of $size"))
+  }
+
+  test("a streamed aggregate or string, whose size isn't given in advance, isn't read") {
+    List("*?\r\n:1\r\n.\r\n", "$?\r\n;3\r\nabc\r\n;0\r\n", "%?\r\n.\r\n").foreach { reply =>
+      assertEquals(
+        EmptyFrame.append(bytes(reply).bits).left.map(_.getMessage.contains("streamed aggregate or string")),
+        Left(true),
+        reply
+      )
+    }
+  }
+
+  test("a map, a set or a push can't have a negative size, nor can a blob error or a verbatim string") {
+    List("%-1\r\n", "~-1\r\n", ">-1\r\n", "|-1\r\n", "!-1\r\n", "=-1\r\n").foreach { reply =>
+      assertEquals(EmptyFrame.append(bytes(reply).bits).left.map(_.getMessage.contains("at least 0")), Left(true), reply)
+    }
   }
 
   test("an array isn't complete when what arrives only completes one of its elements") {

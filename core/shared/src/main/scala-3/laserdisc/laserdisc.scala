@@ -34,8 +34,11 @@ final type Maybe[+A] = Either[Throwable, A]
 
 // Export all protocol
 export protocol.{Arr, Bulk, Err, Forever, NilArr, NullBulk, Num, OneOf, Protocol, RESP, RESPDecErr, Read, Show, Str, Value}
-final type NilArr   = protocol.NilArr.type
-final type NullBulk = protocol.NullBulk.type
+// protocol 3
+export protocol.{BigNum, Bool, Dbl, Dict, NullReply, Push, Uniq, Verbatim}
+final type NilArr    = protocol.NilArr.type
+final type NullBulk  = protocol.NullBulk.type
+final type NullReply = protocol.NullReply.type
 
 /** A reply that may be missing, as for a string, a number or a simple string: an `A`, or the null RESP2 sends instead */
 final type OrNullBulk[A] = OneOf[NullBulk *: A *: EmptyTuple]

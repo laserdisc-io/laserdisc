@@ -78,7 +78,7 @@ final class RESPCodecsSpec extends BaseSpec {
 
   private val smallNumGen: Gen[Int]         = chooseNum(0, 20)
   private val invalidProtocolGen: Gen[Char] = {
-    val exclusions = List('+', '-', ':', '$', '*')
+    val exclusions = List('+', '-', ':', '$', '*', '%', '~', '>', '|', ',', '#', '(', '_', '!', '=')
     choose[Char](0, 127).suchThat(!exclusions.contains(_))
   } :| "invalid protocol discriminator"
   private val stringGen: Gen[String]   = listOf(utf8BMPCharGen).map(_.mkString) :| "string"
@@ -96,9 +96,23 @@ final class RESPCodecsSpec extends BaseSpec {
         case Some(v) => Arr(v)
       }
     } :| "array RESP"
+  // protocol 3, with no NaN, as it isn't equal to itself
+  private def resp3Gen: Gen[RESP] =
+    lzy {
+      oneOf(
+        smallNumGen.flatMap(n => listOfN(n, zip(respGen, respGen))).map(Dict.apply),
+        smallNumGen.flatMap(n => listOfN(n, respGen)).map(Uniq.apply),
+        smallNumGen.flatMap(n => listOfN(n, respGen)).map(Push.apply),
+        oneOf(arbitrary[Double].suchThat(!_.isNaN), const(Double.PositiveInfinity), const(Double.NegativeInfinity)).map(Dbl.apply),
+        arbitrary[Boolean].map(Bool.apply),
+        arbitrary[BigInt].map(BigNum.apply),
+        const(NullReply),
+        zip(oneOf("txt", "mkd"), stringGen).map { case (f, t) => Verbatim(f, t) }
+      )
+    } :| "protocol 3 RESP"
   private def respGen: Gen[RESP] =
     lzy {
-      frequency(2 -> strGen, 1 -> errGen, 2 -> numGen, 4 -> genBulkGen, 1 -> genArrGen)
+      frequency(2 -> strGen, 1 -> errGen, 2 -> numGen, 4 -> genBulkGen, 1 -> genArrGen, 1 -> resp3Gen)
     } :| "RESP"
   private def respListGen: Gen[List[RESP]] = smallNumGen.flatMap(listOfN(_, respGen)) :| "list of RESPs"
 
@@ -212,6 +226,59 @@ final class RESPCodecsSpec extends BaseSpec {
 
   property("A RESP codec handling bulk strings roundtrips with no errors") {
     forAll((a: GenArr) => assertEquals(a.roundTrip, a))
+  }
+
+  property("A RESP codec handling protocol 3 values roundtrips with no errors") {
+    forAll(resp3Gen)(r => assertEquals(r.roundTrip, r))
+  }
+
+  test("A RESP codec reads a map's keys and values in order") {
+    assertEquals(s"%2$CRLF+a$CRLF:1$CRLF$$1${CRLF}b$CRLF*1${CRLF}_$CRLF".RESP, Dict(List(Str("a") -> Num(1), Bulk("b") -> Arr(NullReply))))
+    assertEquals(s"%0$CRLF".RESP, Dict(Nil))
+  }
+
+  test("A RESP codec reads sets and pushes") {
+    assertEquals(s"~2$CRLF$$1${CRLF}x$CRLF$$1${CRLF}y$CRLF".RESP, Uniq(List(Bulk("x"), Bulk("y"))))
+    assertEquals(s">2$CRLF$$10${CRLF}invalidate${CRLF}_$CRLF".RESP, Push(List(Bulk("invalidate"), NullReply)))
+  }
+
+  test("A RESP codec reads doubles, infinite ones and ones that aren't numbers") {
+    assertEquals(s",1.5$CRLF".RESP, Dbl(1.5))
+    assertEquals(s",3$CRLF".RESP, Dbl(3d))
+    assertEquals(s",1.23e+300$CRLF".RESP, Dbl(1.23e300))
+    assertEquals(s",inf$CRLF".RESP, Dbl(Double.PositiveInfinity))
+    assertEquals(s",-inf$CRLF".RESP, Dbl(Double.NegativeInfinity))
+    assert(s",nan$CRLF".RESP.exists { case Dbl(d) => d.isNaN; case _ => false })
+    assertLeftEquals(s",one$CRLF".RESP.leftMap(_.messageWithContext), "Expected double but found one")
+  }
+
+  test("A RESP codec reads booleans, big numbers and the null") {
+    assertEquals(s"#t$CRLF".RESP, Bool(true))
+    assertEquals(s"#f$CRLF".RESP, Bool(false))
+    assertLeftEquals(s"#x$CRLF".RESP.leftMap(_.messageWithContext), "Expected t or f but found x")
+    assertEquals(s"(3492890328409238509324850943850943825024385$CRLF".RESP, BigNum(BigInt("3492890328409238509324850943850943825024385")))
+    assertEquals(s"(-1$CRLF".RESP, BigNum(BigInt(-1)))
+    assertEquals(s"_$CRLF".RESP, NullReply)
+  }
+
+  test("A RESP codec reads a blob error as an error, and a verbatim string with its format") {
+    assertEquals(s"!22${CRLF}SYNTAX invalid${CRLF}syntax$CRLF".RESP, Err(s"SYNTAX invalid${CRLF}syntax"))
+    assertEquals(s"=15${CRLF}txt:Some string$CRLF".RESP, Verbatim("txt", "Some string"))
+    assertLeftEquals(
+      s"=4${CRLF}text$CRLF".RESP.leftMap(_.messageWithContext),
+      "Expected a verbatim string to start with its format, like txt:, but found text"
+    )
+  }
+
+  test("A RESP codec leaves out the attributes of a value, and reads the value") {
+    assertEquals(s"|1$CRLF+ttl$CRLF:3600$CRLF$$5${CRLF}value$CRLF".RESP, Bulk("value"))
+    assertEquals(s"*2$CRLF|1$CRLF+a$CRLF#f$CRLF:1$CRLF:2$CRLF".RESP, Arr(Num(1), Num(2)))
+  }
+
+  test("A RESP codec handling maps, sets and pushes fails when their size is negative") {
+    assertLeftEquals(s"%-1$CRLF".RESP.leftMap(_.messageWithContext), "size: failed to decode map of size -1")
+    assertLeftEquals(s"~-1$CRLF".RESP.leftMap(_.messageWithContext), "size: failed to decode set of size -1")
+    assertLeftEquals(s">-1$CRLF".RESP.leftMap(_.messageWithContext), "size: failed to decode push of size -1")
   }
 
   test("A Bulk keeps bytes that aren't text as they are, on the way in and out") {

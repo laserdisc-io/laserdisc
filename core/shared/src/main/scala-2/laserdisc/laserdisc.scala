@@ -70,6 +70,15 @@ package object laserdisc {
   final type Show[A]           = protocol.Show[A]
   final type RESPDecErr        = protocol.RESPDecErr
   final type Value             = protocol.Value
+  // protocol 3
+  final type Dict      = protocol.Dict
+  final type Uniq      = protocol.Uniq
+  final type Push      = protocol.Push
+  final type Dbl       = protocol.Dbl
+  final type Bool      = protocol.Bool
+  final type BigNum    = protocol.BigNum
+  final type NullReply = protocol.NullReply.type
+  final type Verbatim  = protocol.Verbatim
 
   // Object forwarders
   final val Arr        = protocol.Arr
@@ -84,6 +93,15 @@ package object laserdisc {
   final val Str        = protocol.Str
   final val RESPDecErr = protocol.RESPDecErr
   final val Value      = protocol.Value
+  // protocol 3
+  final val Dict      = protocol.Dict
+  final val Uniq      = protocol.Uniq
+  final val Push      = protocol.Push
+  final val Dbl       = protocol.Dbl
+  final val Bool      = protocol.Bool
+  final val BigNum    = protocol.BigNum
+  final val NullReply = protocol.NullReply
+  final val Verbatim  = protocol.Verbatim
 
   /** A reply that may be missing, as for a string, a number or a simple string: an `A`, or the null RESP2 sends instead */
   final type OrNullBulk[A] = OneOf[NullBulk *: A *: EmptyTuple]

@@ -67,8 +67,16 @@ package object fs2 {
   // how a send's batch is queued, and how long the send may take
   final type Env[F[_]] = (Batch[F] => F[Unit], FiniteDuration)
 
-  /** A client, opened with `RedisClient[F].to`, `toNodes` or `dedicated`: `send` sends commands and gives each one's result */
+  /** A client, opened with `RedisClient[F].to`, `toNodes` or `dedicated`: `send` sends commands and gives each one's result. Whether it
+    * speaks RESP2 or RESP3 isn't known from this type, so it sends every command but those that need RESP3
+    */
   final type RedisClient[F[_]] = Client[F, Env[F]]
+
+  /** A client that speaks RESP2, from `RedisClient.resp2[F]` or `RedisClient[F]` */
+  final type RedisClient2[F[_]] = RedisClient[F] { type Speaks = RESPVersion.RESP2 }
+
+  /** A client that speaks RESP3, from `RedisClient.resp3[F]`: it sends every command, those that need RESP3 included */
+  final type RedisClient3[F[_]] = RedisClient[F] { type Speaks = RESPVersion.RESP3 }
 
   // the requests of a send, each with a check for whether its reply arrived, and the action that waits for all the replies
   private[fs2] final type Prepared[F[_], Out] = (Vector[(Request[F], F[Boolean])], F[Out])

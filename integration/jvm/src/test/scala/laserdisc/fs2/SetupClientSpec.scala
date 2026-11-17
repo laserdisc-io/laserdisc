@@ -50,7 +50,7 @@ abstract class SetupClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(
   private val killById = (id: NonNegLong) => Protocol("CLIENT", "KILL" *: "ID" *: id *: EmptyTuple).as[Num, NonNegLong]
 
   test(s"a $dest client stays in its database when its connection is closed and it connects again") {
-    run(RedisClient[IO].to("127.0.0.1", p, resp = LiveServers.resp, database = Some(DbIndex(3))).use { inDb3 =>
+    run(LiveServers.connector.to("127.0.0.1", p, database = Some(DbIndex(3))).use { inDb3 =>
       IO {
         send(client, del("ld:setup"))
         send(inDb3, set("ld:setup", "in 3"))
@@ -67,11 +67,11 @@ abstract class SetupClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(
     val user = Key("ld-setup")
     assertEquals(send(client, Protocol("ACL", "SETUSER" *: user *: "on" *: ">secret" *: "~*" *: "+@all" *: EmptyTuple).as[Str, OK]), OK)
     try {
-      run(RedisClient[IO].to("127.0.0.1", p, resp = LiveServers.resp, credentials = Some(Credentials(user, Key("secret")))).use { loggedIn =>
+      run(LiveServers.connector.to("127.0.0.1", p, credentials = Some(Credentials(user, Key("secret")))).use { loggedIn =>
         // Dragonfly answers "User is ld-setup"
         IO(assert(send(loggedIn, acl.whoami).endsWith("ld-setup")))
       })
-      run(RedisClient[IO].to("127.0.0.1", p, resp = LiveServers.resp, credentials = Some(Credentials(user, Key("wrong")))).use { refused =>
+      run(LiveServers.connector.to("127.0.0.1", p, credentials = Some(Credentials(user, Key("wrong")))).use { refused =>
         refused.send(acl.whoami).attempt.map(_.flatMap(identity)).map {
           case Left(ConnectionSetupRefused(_, _)) => ()
           case other                              => fail(s"expected the login to be refused, got $other")

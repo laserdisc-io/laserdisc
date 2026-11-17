@@ -387,8 +387,9 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a RESP3 client says HELLO 3 first, logging in with it as the default user when given only a password, then selects the database") {
     recording(setup = "+OK\r\n").use { case (port, received) =>
-      RedisClient[IO]
-        .to("127.0.0.1", port, credentials = Some(Credentials("secret")), database = Some(DbIndex(2)), resp = RESPVersion.RESP3)
+      RedisClient
+        .resp3[IO]
+        .to("127.0.0.1", port, credentials = Some(Credentials("secret")), database = Some(DbIndex(2)))
         .use { client =>
           client.send(get[String]("k")).assertEquals(Right(Some("value"))) >>
             received.get.assertEquals(Vector(List("HELLO", "3", "AUTH", "default", "secret"), List("SELECT", "2"), List("GET", "k")))
@@ -398,7 +399,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a RESP3 client asks for protocol 3 in a HELLO of its own, which would otherwise switch the connection to protocol 2") {
     recording(setup = "+OK\r\n").use { case (port, received) =>
-      RedisClient[IO].to("127.0.0.1", port, resp = RESPVersion.RESP3).use { client =>
+      RedisClient.resp3[IO].to("127.0.0.1", port).use { client =>
         client.send(hello).attempt >> received.get.map(_.map(_.take(2))).assertEquals(Vector(List("HELLO", "3"), List("HELLO", "3")))
       }
     }
@@ -406,7 +407,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a server refusing HELLO 3, as one older than Redis 6 does, stops a RESP3 client with the server's reason") {
     recording(setup = "+OK\r\n", hello = "-ERR unknown command 'HELLO'\r\n").use { case (port, _) =>
-      RedisClient[IO].to("127.0.0.1", port, resp = RESPVersion.RESP3).use { client =>
+      RedisClient.resp3[IO].to("127.0.0.1", port).use { client =>
         client.send(get[String]("k")).attempt.map {
           case Right(Left(ConnectionSetupRefused(_, reason))) => assert(reason.getMessage.contains("unknown command"), reason.getMessage)
           case Left(ConnectionSetupRefused(_, reason))        => assert(reason.getMessage.contains("unknown command"), reason.getMessage)
@@ -423,7 +424,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
       }
     }
     pushesFirst.use { port =>
-      RedisClient[IO].to("127.0.0.1", port, resp = RESPVersion.RESP3).use { client =>
+      RedisClient.resp3[IO].to("127.0.0.1", port).use { client =>
         (client.send(get[String]("k")), client.send(get[String]("k"))).tupled.assertEquals(Right(Some("value")) -> Right(Some("value")))
       }
     }
@@ -431,7 +432,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a new RESP3 connection says HELLO 3 again, and is named again as hello named the one before") {
     resetting().use { case (port, received) =>
-      RedisClient[IO].to("127.0.0.1", port, resp = RESPVersion.RESP3).use { client =>
+      RedisClient.resp3[IO].to("127.0.0.1", port).use { client =>
         client.send(laserdisc.redis_6_2.connection.hello(ConnectionName("ld-hello"))).attempt >>
           reconnected(client).assertEquals("value") >>
           after(received, 2).assertEquals(Vector(List("HELLO", "3"), List("CLIENT", "SETNAME", "ld-hello"), List("GET", "k")))

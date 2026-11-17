@@ -22,6 +22,8 @@
 package laserdisc
 package fs2
 
+import scala.annotation.nowarn
+
 import _root_.fs2.{Chunk, CompositeFailure, Pipe, Stream}
 import _root_.fs2.interop.scodec.CodecError
 import _root_.fs2.io.net.Network
@@ -39,12 +41,25 @@ import scala.concurrent.duration.*
 
 object RedisClient {
 
-  /** Where opening a client starts, as in `RedisClient[IO].to("localhost", 6379)` */
-  @inline final def apply[F[_]: Async: Network: LogSelector]: RedisClientConnector[F] =
-    new RedisClientConnector[F]()
+  /** Where opening a client starts, as in `RedisClient[IO].to("localhost", 6379)`: a client that speaks RESP2, as `resp2` gives */
+  @inline final def apply[F[_]: Async: Network: LogSelector]: RedisClientConnector[F, RESPVersion.RESP2] = resp2[F]
 
-  /** What `RedisClient[F]` gives, to open a client with `to`, `toNodes` or `dedicated` */
-  final class RedisClientConnector[F[_]: Async: Network: LogSelector] private[fs2] () {
+  /** Where opening a client that speaks RESP2 starts, as in `RedisClient.resp2[IO].to("localhost", 6379)`: it sends every command but those
+    * that need RESP3
+    */
+  @inline final def resp2[F[_]: Async: Network: LogSelector]: RedisClientConnector[F, RESPVersion.RESP2] =
+    new RedisClientConnector(RESPVersion.RESP2)
+
+  /** Where opening a client that speaks RESP3 starts, as in `RedisClient.resp3[IO].to("localhost", 6379)`: each connection asks for RESP3
+    * with HELLO 3 before anything else, which needs Redis 6 or later, and the client sends every command, those that need RESP3 included
+    */
+  @inline final def resp3[F[_]: Async: Network: LogSelector]: RedisClientConnector[F, RESPVersion.RESP3] =
+    new RedisClientConnector(RESPVersion.RESP3)
+
+  /** What `RedisClient[F]`, `RedisClient.resp2[F]` or `RedisClient.resp3[F]` gives, to open a client speaking `V` with `to`, `toNodes` or
+    * `dedicated`
+    */
+  final class RedisClientConnector[F[_]: Async: Network: LogSelector, V <: RESPVersion] private[fs2] (speaking: V) {
 
     /** With credentials, each connection logs in before anything else, and with a database it selects it, so a client that reconnects is
       * logged in and in the same database. A server refusing either stops the client with [[ConnectionSetupRefused]], unless it refuses
@@ -59,19 +74,9 @@ object RedisClient {
         credentials: Option[Credentials] = None,
         database: Option[DbIndex] = None,
         tls: Option[Tls[F]] = None,
-        reconnect: Reconnect = Reconnect.default,
-        resp: RESPVersion = RESPVersion.RESP2
-    ): Resource[F, RedisClient[F]] =
-      toNodes(
-        NonEmptySet.one(RedisAddress(host, port)),
-        receiveBufferSizeBytes,
-        connectTimeout,
-        credentials,
-        database,
-        tls,
-        reconnect,
-        resp
-      )
+        reconnect: Reconnect = Reconnect.default
+    ): Resource[F, RedisClient[F] { type Speaks = V }] =
+      toNodes(NonEmptySet.one(RedisAddress(host, port)), receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect)
 
     /** Like `to`, trying each address in turn, in the set's order, with the same credentials, database and TLS for each */
     @inline final def toNodes(
@@ -81,11 +86,10 @@ object RedisClient {
         credentials: Option[Credentials] = None,
         database: Option[DbIndex] = None,
         tls: Option[Tls[F]] = None,
-        reconnect: Reconnect = Reconnect.default,
-        resp: RESPVersion = RESPVersion.RESP2
-    ): Resource[F, RedisClient[F]] =
-      connection(addresses.toSortedSet.toList, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, resp)
-        .flatMap(impl.mkClient(_))
+        reconnect: Reconnect = Reconnect.default
+    ): Resource[F, RedisClient[F] { type Speaks = V }] =
+      connection(addresses.toSortedSet.toList, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect)
+        .flatMap(impl.mkClient[F, V](_))
 
     /** A client of its own, for one caller at a time: it sends one command at a time, each once the one before it has returned, so it can
       * also send the commands under `blocking.forever`, which wait for as long as it takes. Cancelling one of those once it's sent closes
@@ -99,11 +103,10 @@ object RedisClient {
         credentials: Option[Credentials] = None,
         database: Option[DbIndex] = None,
         tls: Option[Tls[F]] = None,
-        reconnect: Reconnect = Reconnect.default,
-        resp: RESPVersion = RESPVersion.RESP2
-    ): Resource[F, DedicatedClient[F]] =
-      connection(Seq(RedisAddress(host, port)), receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, resp)
-        .flatMap(impl.mkDedicated(_))
+        reconnect: Reconnect = Reconnect.default
+    ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
+      connection(Seq(RedisAddress(host, port)), receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect)
+        .flatMap(impl.mkDedicated[F, V](_))
 
     private def connection(
         addresses: Seq[RedisAddress],
@@ -112,8 +115,7 @@ object RedisClient {
         credentials: Option[Credentials],
         database: Option[DbIndex],
         tls: Option[Tls[F]],
-        reconnect: Reconnect,
-        resp: RESPVersion
+        reconnect: Reconnect
     ): Resource[F, impl.Connection[F]] = {
       def redisChannel(address: RedisAddress, onConnected: F[Unit]): Pipe[F, RESP, RESP] =
         stream =>
@@ -123,7 +125,7 @@ object RedisClient {
             stream.through(RedisChannel(socketAddress, receiveBufferSizeBytes, connectTimeout, onConnected, secure))
           }
 
-      impl.connection(redisChannel, addresses, impl.setup(credentials, database, resp), reconnect, resp)
+      impl.connection(redisChannel, addresses, impl.setup(credentials, database, speaking), reconnect, speaking)
     }
   }
 
@@ -173,23 +175,29 @@ object RedisClient {
     }
 
     // once released, the client refuses new commands
-    def mkClient[F[_]: Concurrent](establishedConn: Connection[F]): Resource[F, RedisClient[F]] =
+    def mkClient[F[_]: Concurrent, V <: RESPVersion](establishedConn: Connection[F]): Resource[F, RedisClient[F] { type Speaks = V }] =
       Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map { released =>
         new RedisClient[F] {
+          override type Speaks = V
           override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
-              implicit handler: Handler.Aux[F, Env[F], In, Out]
+              implicit @nowarn ev0: Supported[V, In],
+              ev1: Handler.Aux[F, Env[F], In, Out]
           ): F[Out] =
             released.get.ifM(Concurrent[F].raiseError(ClientTerminated), establishedConn.send(in, timeout))
         }
       }
 
     // a dedicated client takes one command at a time, so a command waiting on the server holds up only its own caller's next one
-    def mkDedicated[F[_]: Concurrent](establishedConn: Connection[F]): Resource[F, DedicatedClient[F]] =
+    def mkDedicated[F[_]: Concurrent, V <: RESPVersion](
+        establishedConn: Connection[F]
+    ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
       Resource.eval(Mutex[F]).flatMap { mutex =>
         Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map { released =>
           new DedicatedClient[F] {
+            override type Speaks = V
             override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
-                implicit handler: Handler.Aux[F, Env[F], In, Out]
+                implicit @nowarn ev0: Supported[V, In],
+                ev1: Handler.Aux[F, Env[F], In, Out]
             ): F[Out] =
               released.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(establishedConn.send(in, timeout)))
 
@@ -202,13 +210,17 @@ object RedisClient {
 
     // what each connection sends before anything else: under RESP3, HELLO 3, logging in with it, and under RESP2, AUTH to log in; then
     // SELECT for the database
-    def setup(credentials: Option[Credentials], database: Option[DbIndex], resp: RESPVersion = RESPVersion.RESP2): List[Protocol[RESP]] = {
-      val login = resp match {
-        case RESPVersion.RESP2 =>
+    def setup(
+        credentials: Option[Credentials],
+        database: Option[DbIndex],
+        speaking: RESPVersion = RESPVersion.RESP2
+    ): List[Protocol[RESP]] = {
+      val login = speaking match {
+        case _: RESPVersion.RESP2 =>
           credentials.toList.map { case Credentials(user, password) =>
             Protocol("AUTH", user.map(_.value).toList :+ password.value).using(RESPRead.raw)
           }
-        case RESPVersion.RESP3 =>
+        case _: RESPVersion.RESP3 =>
           val auth = credentials.toList.flatMap { case Credentials(user, password) =>
             List("AUTH", user.fold("default")(_.value), password.value)
           }
@@ -268,7 +280,7 @@ object RedisClient {
         addresses: Seq[RedisAddress],
         setup: List[Protocol[RESP]] = Nil,
         reconnect: Reconnect = Reconnect.default,
-        resp: RESPVersion = RESPVersion.RESP2
+        speaking: RESPVersion = RESPVersion.RESP2
     )(implicit logSelector: LogSelector[F]): Resource[F, Connection[F]] =
       Resource.eval((Deferred[F, Either[Throwable, Unit]], Random.scalaUtilRandom[F]).tupled).flatMap { case (termSignal, random) =>
         Resource.eval(Queue.bounded[F, Batch[F]](1024)).flatMap { queue =>
@@ -306,7 +318,7 @@ object RedisClient {
                 def framesOf(request: Request[F]): Seq[RESP] =
                   request.protocol.frames.map {
                     case Arr(Bulk(name) :: Bulk(_) :: rest) if name.equalsIgnoreCase("HELLO") =>
-                      Arr(Bulk(name) :: Bulk(resp.number) :: rest)
+                      Arr(Bulk(name) :: Bulk(speaking.number) :: rest)
                     case frame => frame
                   }
 

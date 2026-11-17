@@ -39,11 +39,15 @@ import scala.reflect.ClassTag
 object LiveServers {
   private val offset: Int = sys.env.get("LASERDISC_PORT_OFFSET").fold(0)(_.toInt)
 
-  val resp: RESPVersion = sys.env.getOrElse("LASERDISC_RESP", "2") match {
-    case "2"   => RESPVersion.RESP2
-    case "3"   => RESPVersion.RESP3
+  val resp3: Boolean = sys.env.getOrElse("LASERDISC_RESP", "2") match {
+    case "2"   => false
+    case "3"   => true
     case other => sys.error(s"LASERDISC_RESP is $other, which isn't 2 or 3")
   }
+
+  // where the clients the tests open start, speaking the protocol of the run: they send only what works on both
+  def connector(implicit logs: _root_.log.effect.fs2.LogSelector[cats.effect.IO]): RedisClient.RedisClientConnector[cats.effect.IO, ? <: RESPVersion] =
+    if (resp3) RedisClient.resp3[cats.effect.IO] else RedisClient.resp2[cats.effect.IO]
 
   def port(p: Port): Port = Port.unsafeFrom(p.value + offset)
 
@@ -101,7 +105,7 @@ abstract class LaserdiscFs2Suite(p: Port) extends FunSuite {
   protected final var client: RedisClient[IO] = null
 
   override final def beforeAll(): Unit = {
-    val (cl, cu) = RedisClient[IO].to("127.0.0.1", p, resp = LiveServers.resp).allocated.unsafeRunSync()(using runtime)
+    val (cl, cu) = LiveServers.connector.to("127.0.0.1", p).allocated.unsafeRunSync()(using runtime)
     cleanUp = cu
     client = cl
   }

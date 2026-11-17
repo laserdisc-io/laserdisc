@@ -20,14 +20,23 @@
  */
 
 package laserdisc
-package fs2
+package protocol
 
-/** The protocol a client speaks with the server: RESP2, which every server speaks, or RESP3, from Redis 6. With RESP3, each connection asks
-  * for it with HELLO 3 before anything else
-  */
-sealed abstract class RESPVersion(private[fs2] val number: String) extends Product with Serializable
+// what the error says when a command needs RESP3 and the client doesn't speak it, the same on Scala 2 and Scala 3
+private[laserdisc] object NeedsRESP3 {
+  def message(name: Option[String], written: Option[String], index: Int, count: Int): String = {
+    val what = (name, written) match {
+      case (Some(n), Some(w)) => s"$n ($w)"
+      case (Some(n), None)    => n
+      case (None, Some(w))    => w
+      case (None, None)       => "A command"
+    }
+    val where = if (count > 1) s", the ${ordinal(index + 1)} command of this send," else ""
+    s"$what$where needs RESP3: open the client with RedisClient.resp3, and take a RedisClient3 where you send it"
+  }
 
-object RESPVersion {
-  case object RESP2 extends RESPVersion("2")
-  case object RESP3 extends RESPVersion("3")
+  private def ordinal(n: Int): String = {
+    val suffix = if (n % 100 >= 11 && n % 100 <= 13) "th" else List("th", "st", "nd", "rd").lift(n % 10).getOrElse("th")
+    s"$n$suffix"
+  }
 }

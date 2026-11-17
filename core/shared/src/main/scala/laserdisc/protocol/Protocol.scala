@@ -22,11 +22,18 @@
 package laserdisc
 package protocol
 
+import scala.annotation.nowarn
+
 /** A command, or a transaction of commands, to send with a client, whose reply is read as an `A`. A version's import, such as
   * `laserdisc.redis_8_10`, has its commands
   */
 // covariant, so that a later version of a command can reply with more
-sealed trait Protocol[+A] {
+sealed trait Protocol[+A] { self =>
+
+  /** The protocol the command needs: left abstract, as for most commands, it works on both RESP2 and RESP3, and a command that only works
+    * on RESP3 sets it to [[RESPVersion.RESP3]], so that only a client speaking RESP3 sends it
+    */
+  type Needs <: RESPVersion
 
   /** What is sent to Redis, which replies to each one */
   private[laserdisc] def frames: Seq[RESP]
@@ -34,7 +41,10 @@ sealed trait Protocol[+A] {
   /** Reads the replies to [[frames]], one for each */
   private[laserdisc] def decodeReplies(replies: Seq[RESP]): Maybe[A]
 
-  def map[B](f: A => B): Protocol[B]
+  /** The same command, its reply read as a `B`, needing what it did. `N` is always `Needs`: written as a type parameter, so that Scala 2.12
+    * can map a command that isn't a stable value
+    */
+  def map[B, N >: Needs <: Needs](f: A => B): Protocol[B] { type Needs = N }
 }
 
 object Protocol {
@@ -53,16 +63,18 @@ object Protocol {
     override private[laserdisc] final def frames: Seq[RESP]                           = Seq(encode)
     override private[laserdisc] final def decodeReplies(replies: Seq[RESP]): Maybe[A] = decode(replies.head)
 
-    override final def map[B](f: A => B): Single[B] =
+    override final def map[B, N >: Needs <: Needs](f: A => B): Single[B] { type Needs = N } =
       new Single[B] {
+        override type Needs = N
         override def command: String              = self.command
         override def parameters: Seq[Bulk]        = self.parameters
         override def decode(resp: RESP): Maybe[B] = self.decode(resp).map(f(_))
       }
 
     // the same command, with the parameter at index set to value
-    private[protocol] final def withParameter(index: Int, value: String): Single[A] =
+    private[protocol] final def withParameter(index: Int, value: String): Single[A] { type Needs = self.Needs } =
       new Single[A] {
+        override type Needs = self.Needs
         override val command: String              = self.command
         override val parameters: Seq[Bulk]        = self.parameters.updated(index, Bulk(value))
         override def decode(resp: RESP): Maybe[A] = self.decode(resp)
@@ -77,8 +89,9 @@ object Protocol {
   sealed trait Multi[+A] extends Protocol[A] { self =>
     def protocols: List[Single[Any]]
 
-    override final def map[B](f: A => B): Multi[B] =
+    override final def map[B, N >: Needs <: Needs](f: A => B): Multi[B] { type Needs = N } =
       new Multi[B] {
+        override type Needs = N
         override def protocols: List[Single[Any]] = self.protocols
 
         override private[laserdisc] def frames: Seq[RESP]                           = self.frames
@@ -86,7 +99,30 @@ object Protocol {
       }
 
     override final def toString: String = s"Protocol(MULTI ${protocols.map(_.command).mkString(" ")} EXEC)"
+
+    // the same transaction, needing N: what its commands need, as found where it was built from them
+    private[protocol] final def needing[N <: RESPVersion]: Multi[A] { type Needs = N } =
+      new Multi[A] {
+        override type Needs = N
+        override def protocols: List[Single[Any]] = self.protocols
+
+        override private[laserdisc] def frames: Seq[RESP]                           = self.frames
+        override private[laserdisc] def decodeReplies(replies: Seq[RESP]): Maybe[A] = self.decodeReplies(replies)
+      }
   }
+
+  // the same command, needing RESP3, for one that only works under RESP3: N, the name the server knows it by as a literal type (a witness
+  // type on Scala 2), is what the error says when a client that doesn't speak RESP3 is given it
+  private[laserdisc] final def needingRESP3[A, N <: String](
+      single: Single[A]
+  ): Single[A] { type Needs = RESPVersion.RESP3; type Name = N } =
+    new Single[A] {
+      override type Needs = RESPVersion.RESP3
+      type Name           = N
+      override val command: String              = single.command
+      override val parameters: Seq[Bulk]        = single.parameters
+      override def decode(resp: RESP): Maybe[A] = single.decode(resp)
+    }
 
   sealed abstract class PartiallyAppliedProtocol[L: RESPParamWrite](
       private final val command: String,
@@ -141,10 +177,15 @@ object Protocol {
   }
 
   /** A transaction of the commands in `in`, a tuple of one or more [[Single]] commands: MULTI, the commands, then EXEC. It's read as `None`
-    * when a watched key changed and nothing ran, and otherwise as a tuple of each command's result.
+    * when a watched key changed and nothing ran, and otherwise as a tuple of each command's result. It needs RESP3 when one of its commands
+    * does.
     */
-  final def multi[In <: NonEmptyTuple, Out <: Tuple](in: In)(implicit M: MultiResults.Aux[In, Out]): Multi[Option[Out]] =
+  final def multi[In <: NonEmptyTuple, Out <: Tuple, N <: RESPVersion](in: In)(
+      implicit M: MultiResults.Aux[In, Out],
+      @nowarn needs: TransactionNeeds.Aux[In, N]
+  ): Multi[Option[Out]] { type Needs = N } =
     new Multi[Option[Out]] {
+      override type Needs = N
       override final val protocols: List[Single[Any]] = M.protocols(in)
 
       private def decodeExec(resp: RESP): Maybe[Option[Out]] = resp match {

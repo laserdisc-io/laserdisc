@@ -141,13 +141,23 @@ object ServerInspection {
   /** MEMORY STATS: the figures for the whole server, and those of each database, as text since they mix whole and decimal numbers */
   final case class MemoryStats(values: Map[String, String], databases: Map[Int, Map[String, String]])
   private[protocol] final val memoryStats: Read[Record, MemoryStats] = {
-    implicit val value: Read[RESP, String] = Read.instancePF("a number") { case Num(n) => n.toString; case Bulk(s) => s }
-    val database                           = Read[Record, Map[String, String]]
-    val Db                                 = raw"db\.(\d+)".r
+    // RESP3 sends a percentage as a double, and a database's figures as a map
+    implicit val value: Read[RESP, String] = Read.instancePF("a number") {
+      case Num(n)  => Show[Long].show(n)
+      case Bulk(s) => s
+      case Dbl(d)  => Dbl.text(d)
+    }
+    val database                              = Read[Record, Map[String, String]]
+    val Db                                    = raw"db\.(\d+)".r
+    def figures(fs: RESP): Option[List[RESP]] = fs match {
+      case Arr(elements) => Some(elements)
+      case Dict(entries) => Some(entries.flatMap { case (k, v) => List(k, v) })
+      case _             => None
+    }
     Read.record("memory stats") {
       _.others(Set.empty).foldLeft[Either[RESPDecErr, MemoryStats]](Right(MemoryStats(Map.empty, Map.empty))) {
-        case (Right(stats), (k @ Db(n), fs: Arr)) =>
-          database.read(new Arr.OfPairs(fs.elements)) match {
+        case (Right(stats), (k @ Db(n), fs)) if figures(fs).isDefined =>
+          database.read(new Arr.OfPairs(figures(fs).getOrElse(Nil))) match {
             case Right(d) => Right(stats.copy(databases = stats.databases + (n.toInt -> d)))
             case Left(e)  => Left(RESPDecErr(s"field $k: ${e.message}"))
           }

@@ -91,6 +91,18 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
       values == Map("peak.allocated" -> "5418656", "dataset.percentage" -> "98.03681182861328") &&
       databases == Map(0 -> Map("overhead.hashtable.main" -> "1896", "overhead.hashtable.expires" -> "328"))
     }
+    // under RESP3, the stats and each database's figures are maps, and a percentage is a double
+    val stats3 = Dict(
+      List(
+        Bulk("peak.allocated")     -> Num(5418656L),
+        Bulk("db.0")               -> Dict(List(Bulk("overhead.hashtable.main") -> Num(1896L))),
+        Bulk("dataset.percentage") -> Dbl(98.5)
+      )
+    )
+    memory.stats.decode(stats3).onRight { case MemoryStats(values, databases) =>
+      values == Map("peak.allocated" -> "5418656", "dataset.percentage" -> "98.5") &&
+      databases == Map(0 -> Map("overhead.hashtable.main" -> "1896"))
+    }
   }
 
   test("The Server protocol using command reads the information of commands, as Redis 6.2 and Redis 7.0 send it") {

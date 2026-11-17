@@ -33,10 +33,17 @@ import scala.concurrent.ExecutionContext.fromExecutor
 import scala.reflect.ClassTag
 
 /** The servers these tests run against: each version's import is tested against its own server by setting LASERDISC_REDIS_IMPORT or
-  * LASERDISC_VALKEY_IMPORT, and LASERDISC_PORT_OFFSET moves every port, so that they can run next to other servers
+  * LASERDISC_VALKEY_IMPORT, LASERDISC_PORT_OFFSET moves every port, so that they can run next to other servers, and LASERDISC_RESP, 2 or
+  * 3, is the protocol the clients speak
   */
 object LiveServers {
   private val offset: Int = sys.env.get("LASERDISC_PORT_OFFSET").fold(0)(_.toInt)
+
+  val resp: RESPVersion = sys.env.getOrElse("LASERDISC_RESP", "2") match {
+    case "2"   => RESPVersion.RESP2
+    case "3"   => RESPVersion.RESP3
+    case other => sys.error(s"LASERDISC_RESP is $other, which isn't 2 or 3")
+  }
 
   def port(p: Port): Port = Port.unsafeFrom(p.value + offset)
 
@@ -94,7 +101,7 @@ abstract class LaserdiscFs2Suite(p: Port) extends FunSuite {
   protected final var client: RedisClient[IO] = null
 
   override final def beforeAll(): Unit = {
-    val (cl, cu) = RedisClient[IO].to("127.0.0.1", p).allocated.unsafeRunSync()(using runtime)
+    val (cl, cu) = RedisClient[IO].to("127.0.0.1", p, resp = LiveServers.resp).allocated.unsafeRunSync()(using runtime)
     cleanUp = cu
     client = cl
   }

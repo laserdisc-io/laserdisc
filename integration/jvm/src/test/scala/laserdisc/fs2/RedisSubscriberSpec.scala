@@ -71,7 +71,7 @@ abstract class RedisSubscriberSpec(p: Port, dest: String, connection: protocol.C
   protected final def tracking(c: laserdisc.protocol.ClientCommands): Unit = {
     val options = laserdisc.redis_6_2.servertypes.trackingOptions
     val checked = RedisSubscriber[IO].identified("127.0.0.1", p, c.invalidations).use { case (id, notices) =>
-      RedisClient[IO].to("127.0.0.1", p).use { own =>
+      RedisClient[IO].to("127.0.0.1", p, resp = LiveServers.resp).use { own =>
         def ok[A](protocol: Protocol[A]) = own.send(protocol).flatMap(IO.fromEither)
         for {
           _     <- ok(publisher.set(Key("sub:t"), "1"))
@@ -155,13 +155,13 @@ abstract class RedisSubscriberSpec(p: Port, dest: String, connection: protocol.C
   }
 
   test(s"a $dest client says hello, names its connection and reads what the server says") {
-    val named = RedisClient[IO].to("127.0.0.1", p).use { own =>
+    val named = RedisClient[IO].to("127.0.0.1", p, resp = LiveServers.resp).use { own =>
       own.send(connection.hello(ConnectionName("ld-hello"))).flatMap(IO.fromEither) product own
         .send(publisher.client.getname)
         .flatMap(IO.fromEither)
     }
     val (info, name) = run(named)
-    assertEquals(info.protocol, 2L)
+    assertEquals(info.protocol, LiveServers.resp.number.toLong)
     assert(info.id.value > 0L)
     assertEquals(name.map(_.value), Some("ld-hello"))
   }

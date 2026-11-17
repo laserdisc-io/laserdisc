@@ -158,6 +158,16 @@ ThisBuild / githubWorkflowAddedJobs ++= List(
         name = Some("Check headers and formatting, and run the tests")
       )
   ),
+  // the live tests again with clients that speak RESP3, on the JVM, where they read LASERDISC_RESP
+  WorkflowJob(
+    id = "integration-resp3",
+    name = "Integration tests under RESP3",
+    scalas = List(scala_3),
+    javas = List(githubWorkflowJavaVersions.value.head),
+    env = Map("LASERDISC_RESP" -> "3"),
+    steps = githubWorkflowJobSetup.value.toList ++ startUpRedisServers :+
+      WorkflowStep.Sbt(List("integration/test"), name = Some("Run the tests"))
+  ),
   // each version's import against a server of that version: see test-setup/matrix.sh
   WorkflowJob(
     id = "server-versions",
@@ -203,7 +213,7 @@ ThisBuild / githubWorkflowAddedJobs ++= List(
     id = "ci-passed",
     name = "CI passed",
     cond = Some("always()"),
-    needs = List("build", "integration", "server-versions", "coverage", "site"),
+    needs = List("build", "integration", "integration-resp3", "server-versions", "coverage", "site"),
     scalas = List("2.13"),
     javas = List(JavaSpec.temurin("17")),
     env = Map("RESULTS" -> "${{ join(needs.*.result, ' ') }}"),

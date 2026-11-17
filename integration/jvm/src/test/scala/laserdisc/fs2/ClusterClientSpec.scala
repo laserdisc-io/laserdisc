@@ -77,7 +77,7 @@ abstract class ClusterClientSpec(p: Port, dest: String, cluster: Cluster6_2) ext
 
   protected final def send[A](protocol: Protocol[A]): A       = result("master", client.send(protocol))
   private def sendTo[A](port: Port)(protocol: Protocol[A]): A =
-    result(s"on $port", RedisClient[IO].to("127.0.0.1", port).use(_.send(protocol)))
+    result(s"on $port", RedisClient[IO].to("127.0.0.1", port, resp = LiveServers.resp).use(_.send(protocol)))
 
   private def waitUntil(what: String)(done: =>Boolean): Unit = {
     @tailrec def retry(attempts: Int): Unit =

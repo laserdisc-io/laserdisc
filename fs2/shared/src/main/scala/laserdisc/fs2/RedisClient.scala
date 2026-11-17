@@ -59,9 +59,19 @@ object RedisClient {
         credentials: Option[Credentials] = None,
         database: Option[DbIndex] = None,
         tls: Option[Tls[F]] = None,
-        reconnect: Reconnect = Reconnect.default
+        reconnect: Reconnect = Reconnect.default,
+        resp: RESPVersion = RESPVersion.RESP2
     ): Resource[F, RedisClient[F]] =
-      toNodes(NonEmptySet.one(RedisAddress(host, port)), receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect)
+      toNodes(
+        NonEmptySet.one(RedisAddress(host, port)),
+        receiveBufferSizeBytes,
+        connectTimeout,
+        credentials,
+        database,
+        tls,
+        reconnect,
+        resp
+      )
 
     /** Like `to`, trying each address in turn, in the set's order, with the same credentials, database and TLS for each */
     @inline final def toNodes(
@@ -71,9 +81,10 @@ object RedisClient {
         credentials: Option[Credentials] = None,
         database: Option[DbIndex] = None,
         tls: Option[Tls[F]] = None,
-        reconnect: Reconnect = Reconnect.default
+        reconnect: Reconnect = Reconnect.default,
+        resp: RESPVersion = RESPVersion.RESP2
     ): Resource[F, RedisClient[F]] =
-      connection(addresses.toSortedSet.toList, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect)
+      connection(addresses.toSortedSet.toList, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, resp)
         .flatMap(impl.mkClient(_))
 
     /** A client of its own, for one caller at a time: it sends one command at a time, each once the one before it has returned, so it can
@@ -88,9 +99,10 @@ object RedisClient {
         credentials: Option[Credentials] = None,
         database: Option[DbIndex] = None,
         tls: Option[Tls[F]] = None,
-        reconnect: Reconnect = Reconnect.default
+        reconnect: Reconnect = Reconnect.default,
+        resp: RESPVersion = RESPVersion.RESP2
     ): Resource[F, DedicatedClient[F]] =
-      connection(Seq(RedisAddress(host, port)), receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect)
+      connection(Seq(RedisAddress(host, port)), receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, resp)
         .flatMap(impl.mkDedicated(_))
 
     private def connection(
@@ -100,7 +112,8 @@ object RedisClient {
         credentials: Option[Credentials],
         database: Option[DbIndex],
         tls: Option[Tls[F]],
-        reconnect: Reconnect
+        reconnect: Reconnect,
+        resp: RESPVersion
     ): Resource[F, impl.Connection[F]] = {
       def redisChannel(address: RedisAddress, onConnected: F[Unit]): Pipe[F, RESP, RESP] =
         stream =>
@@ -110,7 +123,7 @@ object RedisClient {
             stream.through(RedisChannel(socketAddress, receiveBufferSizeBytes, connectTimeout, onConnected, secure))
           }
 
-      impl.connection(redisChannel, addresses, impl.setup(credentials, database), reconnect)
+      impl.connection(redisChannel, addresses, impl.setup(credentials, database, resp), reconnect, resp)
     }
   }
 
@@ -187,11 +200,22 @@ object RedisClient {
         }
       }
 
-    // what each connection sends before anything else: AUTH to log in, then SELECT for the database
-    def setup(credentials: Option[Credentials], database: Option[DbIndex]): List[Protocol[RESP]] =
-      credentials.toList.map { case Credentials(user, password) =>
-        Protocol("AUTH", user.map(_.value).toList :+ password.value).using(RESPRead.raw)
-      } ++ database.toList.map(index => Protocol("SELECT", index).using(RESPRead.raw))
+    // what each connection sends before anything else: under RESP3, HELLO 3, logging in with it, and under RESP2, AUTH to log in; then
+    // SELECT for the database
+    def setup(credentials: Option[Credentials], database: Option[DbIndex], resp: RESPVersion = RESPVersion.RESP2): List[Protocol[RESP]] = {
+      val login = resp match {
+        case RESPVersion.RESP2 =>
+          credentials.toList.map { case Credentials(user, password) =>
+            Protocol("AUTH", user.map(_.value).toList :+ password.value).using(RESPRead.raw)
+          }
+        case RESPVersion.RESP3 =>
+          val auth = credentials.toList.flatMap { case Credentials(user, password) =>
+            List("AUTH", user.fold("default")(_.value), password.value)
+          }
+          List(Protocol("HELLO", "3" :: auth).using(RESPRead.raw))
+      }
+      login ++ database.toList.map(index => Protocol("SELECT", index).using(RESPRead.raw))
+    }
 
     private final val setupTimeout = 30.seconds
 
@@ -243,7 +267,8 @@ object RedisClient {
         redisNetChannel: (RedisAddress, F[Unit]) => Pipe[F, RESP, RESP],
         addresses: Seq[RedisAddress],
         setup: List[Protocol[RESP]] = Nil,
-        reconnect: Reconnect = Reconnect.default
+        reconnect: Reconnect = Reconnect.default,
+        resp: RESPVersion = RESPVersion.RESP2
     )(implicit logSelector: LogSelector[F]): Resource[F, Connection[F]] =
       Resource.eval((Deferred[F, Either[Throwable, Unit]], Random.scalaUtilRandom[F]).tupled).flatMap { case (termSignal, random) =>
         Resource.eval(Queue.bounded[F, Batch[F]](1024)).flatMap { queue =>
@@ -276,13 +301,22 @@ object RedisClient {
                   Ascii.upper(name)
                 }
 
+                // a HELLO asks for the connection's protocol, as one asking for the other would switch the connection to it, and its replies
+                // would no longer be read as they come
+                def framesOf(request: Request[F]): Seq[RESP] =
+                  request.protocol.frames.map {
+                    case Arr(Bulk(name) :: Bulk(_) :: rest) if name.equalsIgnoreCase("HELLO") =>
+                      Arr(Bulk(name) :: Bulk(resp.number) :: rest)
+                    case frame => frame
+                  }
+
                 // replies come in order, so a request isn't due before those sent ahead of it, like a blocking command still waiting
                 def dueAfter(in: Vector[InFlight[F]], due: FiniteDuration): FiniteDuration = in.lastOption.fold(due)(_.due max due)
 
                 def sending(due: FiniteDuration, requests: List[Request[F]]): F[Chunk[RESP]] =
                   if (requests.isEmpty) Chunk.empty[RESP].pure[F]
                   else {
-                    val frames = requests.map(_.protocol.frames)
+                    val frames = requests.map(framesOf)
                     inFlight.modify { in =>
                       val sent =
                         requests.zip(frames).map { case (request, fs) => InFlight(request, dueAfter(in, due), fs.size, Vector.empty) }
@@ -303,7 +337,7 @@ object RedisClient {
                     request: Request[F]
                 ): Stream[F, RESP] =
                   Stream.eval(Deferred[F, Boolean]).flatMap { accepted =>
-                    val frames = request.protocol.frames
+                    val frames = framesOf(request)
                     val multi  = Request[F, RESP](
                       transactionMulti,
                       {
@@ -464,7 +498,7 @@ object RedisClient {
                       case ("READONLY" :: Nil, Some(Str("OK")))                      => set(_.copy(readonly = again(words)))
                       case ("READWRITE" :: Nil, Some(Str("OK")))                     => set(_.copy(readonly = None))
                       case ("CLIENT" :: "SETNAME" :: _, Some(Str("OK")))             => set(_.copy(name = again(words)))
-                      case ("HELLO" :: _, Some(Arr(_)))                              =>
+                      case ("HELLO" :: _, Some(Arr(_) | Dict(_)))                    =>
                         val at = upper.indexOf("SETNAME")
                         if (at >= 0 && at + 1 < words.size) set(_.copy(name = again(List("CLIENT", "SETNAME", words(at + 1)))))
                         else Concurrent[F].unit
@@ -556,8 +590,9 @@ object RedisClient {
                         Request[F, RESP](
                           protocol,
                           {
-                            case Right(Str("OK")) => done
-                            case Right(other)     => stop(ConnectionSetupRefused(address, RESPDecErr(s"Expected OK but got: $other")))
+                            case Right(Str("OK"))                                                          => done
+                            case Right(Dict(_) | Arr(_)) if wordsOf(protocol).headOption.contains("HELLO") => done
+                            case Right(other) => stop(ConnectionSetupRefused(address, RESPDecErr(s"Expected OK but got: $other")))
                             case Left(refused: Err) if refusedForNow(refused) =>
                               Temporal[F].raiseError(ConnectionSetupRefused(address, refused))
                             case Left(refused: Err) => stop(ConnectionSetupRefused(address, refused))
@@ -625,6 +660,9 @@ object RedisClient {
                       .unchunks)
                       .through(redisNetChannel(address, onConnected))
                       .evalMap {
+                        // a push isn't a reply to anything sent, and a client doesn't deliver it
+                        case push: Push =>
+                          log.debug(s"Dropped a push from $address, which a client doesn't deliver: ${RedisChannel.impl.described(push)}")
                         // a server with too many clients says so to the first command, without running it, and closes the connection: that's
                         // a connection refused for now, as when it says so to the setup, not one that answered
                         case full: Err if full.message == MaxClients =>

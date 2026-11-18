@@ -431,6 +431,52 @@ final class CLISpec extends CatsEffectSuite {
     }
   }
 
+  test(
+    "given -3, it shows a notice that comes while a command waits before its reply, every key's and an unreadable one, until CLIENT TRACKING OFF"
+  ) {
+    // early: the notice, then the reply a moment later; late: the reply, then the notice a moment later
+    val tracking = FakeRedisServer { (_, commands) =>
+      commands.flatMap {
+        case Arr(Bulk("HELLO") :: _)                => Stream.emit(helloReply)
+        case Arr(Bulk("GET") :: Bulk("early") :: _) =>
+          Stream.emit(notice("early")) ++ Stream.sleep_[IO](300.millis) ++ Stream.emit(bulk("v"))
+        case Arr(Bulk("GET") :: Bulk(k) :: _) =>
+          val late = k match {
+            case "all" => ">2\r\n$10\r\ninvalidate\r\n_\r\n"
+            case "bad" => ">2\r\n$10\r\ninvalidate\r\n:1\r\n"
+            case _     => notice(k)
+          }
+          Stream.emit(bulk("v")) ++ Stream.sleep_[IO](300.millis) ++ Stream.emit(late)
+        case Arr(Bulk(name) :: _) => Stream.emit(if (name == "CLIENT") "+OK\r\n" else s"+$name\r\n")
+        case other                => Stream.raiseError[IO](new Exception(s"unexpected command $other"))
+      }
+    }
+    tracking.use { port =>
+      IO.ref(Vector.empty[Byte]).flatMap { screen =>
+        def line(text: String) = Stream.chunk(Chunk.array(text.getBytes(UTF_8))).covary[IO]
+        // each line after the one before it, and its notice, are done
+        val typed = line("CLIENT TRACKING ON\nGET early\nGET all\n") ++ Stream.sleep_[IO](1.second) ++ line("GET bad\n") ++
+          Stream.sleep_[IO](1.second) ++ line("CLIENT TRACKING OFF\nGET c\n") ++ Stream.sleep_[IO](1.second) ++ line("PING")
+        val shown = (bytes: Stream[IO, Byte]) => bytes.chunks.foreach(chunk => screen.update(_ ++ chunk.toList))
+
+        CLI.impl.session(List("127.0.0.1", port.value.toString, "-3"), Map.empty, typed, shown, 20.seconds).flatMap { code =>
+          screen.get.map { bytes =>
+            val prompt = s"127.0.0.1:${port.value}> "
+            val v      = "\"v\""
+            val text   = afterLogo(new String(bytes.toArray, UTF_8).replaceAll("\\[[0-9.,]+ms\\]", "[]"))
+            assertEquals(code, ExitCode.Success)
+            assert(text.contains("<<< ERROR Unexpected tracking notice"), text)
+            assertEquals(
+              text.replaceAll("<<< ERROR [^\n]*", "<<< ERROR"),
+              s"$prompt<<< OK - []\n$prompt<<< invalidate: early\n<<< $v - []\n$prompt<<< $v - []\n$prompt\n<<< invalidate: everything\n" +
+                s"$prompt<<< $v - []\n$prompt\n<<< ERROR\n$prompt<<< OK - []\n$prompt<<< $v - []\n$prompt<<< PING - []\n$prompt\n"
+            )
+          }
+        }
+      }
+    }
+  }
+
   test("a command typed with a wait of 0 waits for as long as it takes, and one with a wait gets its wait on top of the timeout") {
     IO.ref(List.empty[List[String]]).flatMap { sent =>
       val slow = FakeRedisServer { (_, commands) =>

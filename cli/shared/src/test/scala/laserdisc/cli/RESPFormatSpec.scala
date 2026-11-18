@@ -110,4 +110,24 @@ final class RESPFormatSpec extends FunSuite {
       List("1# \"ld:x\" => ", "   1) 1) \"1-1\"", "      2) 1) \"f\"", "         2) \"v\"").mkString("\n")
     )
   }
+
+  test("puts a map's value on the lines below its key when it's a set, a push or a map that takes more than one") {
+    val two                = List(Bulk("a"), Bulk("b"))
+    def under(value: RESP) = RESPFormat.format(Dict(List(Bulk("k") -> value)))
+
+    assertEquals(under(Uniq(two)), List("1# \"k\" => ", "   1~ \"a\"", "   2~ \"b\"").mkString("\n"))
+    assertEquals(under(Push(two)), List("1# \"k\" => ", "   1) \"a\"", "   2) \"b\"").mkString("\n"))
+    assertEquals(under(Uniq(List(Arr(two)))), List("1# \"k\" => ", "   1~ 1) \"a\"", "      2) \"b\"").mkString("\n"))
+    assertEquals(under(Push(List(Arr(two)))), List("1# \"k\" => ", "   1) 1) \"a\"", "      2) \"b\"").mkString("\n"))
+    assertEquals(
+      under(Dict(List(Bulk("x") -> Arr(two)))),
+      List("1# \"k\" => ", "   1# \"x\" => ", "      1) \"a\"", "      2) \"b\"").mkString("\n")
+    )
+    assertEquals(
+      under(Dict(List(Bulk("x") -> Num(1), Bulk("y") -> Num(2)))),
+      List("1# \"k\" => ", "   1# \"x\" => (integer) 1", "   2# \"y\" => (integer) 2").mkString("\n")
+    )
+    // one that takes a line stays on the key's
+    assertEquals(under(Uniq(List(Bulk("a")))), "1# \"k\" => 1~ \"a\"")
+  }
 }

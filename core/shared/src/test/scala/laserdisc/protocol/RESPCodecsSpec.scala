@@ -89,20 +89,26 @@ final class RESPCodecsSpec extends BaseSpec {
     case None    => NullBulk
     case Some(s) => Bulk(s)
   } :| "bulk string RESP"
-  private def genArrGen: Gen[GenArr] =
+  // replies nest no deeper than this: an array, a map, a set or a push holds more than one reply of its kind on average, so without a limit
+  // one of them now and then grows without end
+  private val maxDepth = 3
+
+  private def genArrGen: Gen[GenArr]             = genArrGen(0)
+  private def genArrGen(depth: Int): Gen[GenArr] =
     smallNumGen.flatMap { size =>
-      option(listOfN(size, respGen)).map {
+      option(listOfN(size, respGen(depth + 1))).map {
         case None    => NilArr
         case Some(v) => Arr(v)
       }
     } :| "array RESP"
   // protocol 3, with no NaN, as it isn't equal to itself
-  private def resp3Gen: Gen[RESP] =
+  private def resp3Gen: Gen[RESP]             = resp3Gen(0)
+  private def resp3Gen(depth: Int): Gen[RESP] =
     lzy {
       oneOf(
-        smallNumGen.flatMap(n => listOfN(n, zip(respGen, respGen))).map(Dict.apply),
-        smallNumGen.flatMap(n => listOfN(n, respGen)).map(Uniq.apply),
-        smallNumGen.flatMap(n => listOfN(n, respGen)).map(Push.apply),
+        smallNumGen.flatMap(n => listOfN(n, zip(respGen(depth + 1), respGen(depth + 1)))).map(Dict.apply),
+        smallNumGen.flatMap(n => listOfN(n, respGen(depth + 1))).map(Uniq.apply),
+        smallNumGen.flatMap(n => listOfN(n, respGen(depth + 1))).map(Push.apply),
         oneOf(arbitrary[Double].suchThat(!_.isNaN), const(Double.PositiveInfinity), const(Double.NegativeInfinity)).map(Dbl.apply),
         arbitrary[Boolean].map(Bool.apply),
         arbitrary[BigInt].map(BigNum.apply),
@@ -110,9 +116,11 @@ final class RESPCodecsSpec extends BaseSpec {
         zip(oneOf("txt", "mkd"), stringGen).map { case (f, t) => Verbatim(f, t) }
       )
     } :| "protocol 3 RESP"
-  private def respGen: Gen[RESP] =
+  private def respGen: Gen[RESP]             = respGen(0)
+  private def respGen(depth: Int): Gen[RESP] =
     lzy {
-      frequency(2 -> strGen, 1 -> errGen, 2 -> numGen, 4 -> genBulkGen, 1 -> genArrGen, 1 -> resp3Gen)
+      if (depth >= maxDepth) frequency(2 -> strGen, 1 -> errGen, 2 -> numGen, 4 -> genBulkGen)
+      else frequency(2                   -> strGen, 1 -> errGen, 2 -> numGen, 4 -> genBulkGen, 1 -> genArrGen(depth), 1 -> resp3Gen(depth))
     } :| "RESP"
   private def respListGen: Gen[List[RESP]] = smallNumGen.flatMap(listOfN(_, respGen)) :| "list of RESPs"
 

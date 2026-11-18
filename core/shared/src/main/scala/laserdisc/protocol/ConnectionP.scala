@@ -47,7 +47,8 @@ trait ConnectionBaseP extends Features {
 
   private final lazy val helloCore = RESPRead.instance(ServerInspection.helloCore)
 
-  protected final def helloWith[H](params: List[String], read: RESPRead[H]): Single[H] = Protocol("HELLO", "2" :: params).using(read)
+  protected final def helloWith[K, H](params: List[String], read: RESPRead.Aux[K, H]): Single[H] =
+    Protocol("HELLO", "2" :: params).as(using read)
 
   final val ping: Single[PONG]                                  = Protocol("PING", EmptyTuple).as[Str, PONG]
   final def ping[A: Show: Read[Bulk, _]](message: A): Single[A] = Protocol("PING", message).as[Bulk, A]

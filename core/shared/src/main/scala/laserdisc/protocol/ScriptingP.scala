@@ -169,7 +169,7 @@ trait ScriptCoreCommands extends Features {
   def flush(mode: FlushMode): Single[OK] = Protocol("SCRIPT", "FLUSH" *: mode *: EmptyTuple).as[Str, OK]
 
   /** Puts the script in the cache, without running it, and replies with its SHA1 digest, for EVALSHA */
-  def load(script: String): Single[Sha1] = Protocol("SCRIPT", "LOAD" :: script :: Nil).using(RESPRead.instance(ScriptingP.sha1))
+  def load(script: String): Single[Sha1] = Protocol("SCRIPT", "LOAD" :: script :: Nil).as(using RESPRead.instance(ScriptingP.sha1))
 }
 
 /** SCRIPT with KILL, under `script`. Redis 6.2 */
@@ -203,7 +203,7 @@ trait ScriptingCoreP extends Features {
 
   private[protocol] final def run[R, A](command: String, first: String, keys: List[Key], args: List[Value])(
       R: RESPRead.Aux[R, A]
-  ): Single[A] = Protocol(command, Bulk(first) :: keysAndArgs(keys, args)).using(R)
+  ): Single[A] = Protocol(command, Bulk(first) :: keysAndArgs(keys, args)).as(using R)
 
   final def eval[R, A](script: String)(implicit R: RESPRead.Aux[R, A]): Single[A]                      = run("EVAL", script, Nil, Nil)(R)
   final def eval[R, A](script: String, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single[A] =
@@ -265,12 +265,12 @@ trait FunctionCommands extends Features {
   private final val libraries = RESPRead.instance(ScriptingP.libraries)
 
   /** The libraries, or those whose name matches the pattern */
-  val list: Single[Seq[Library]]                       = Protocol("FUNCTION", "LIST").using(libraries)
+  val list: Single[Seq[Library]]                       = Protocol("FUNCTION", "LIST").as(using libraries)
   def list(pattern: GlobPattern): Single[Seq[Library]] =
-    Protocol("FUNCTION", "LIST" *: "LIBRARYNAME" *: pattern *: EmptyTuple).using(libraries)
-  def list(withCode: WithCode): Single[Seq[Library]] = Protocol("FUNCTION", "LIST" *: withCode *: EmptyTuple).using(libraries)
+    Protocol("FUNCTION", "LIST" *: "LIBRARYNAME" *: pattern *: EmptyTuple).as(using libraries)
+  def list(withCode: WithCode): Single[Seq[Library]] = Protocol("FUNCTION", "LIST" *: withCode *: EmptyTuple).as(using libraries)
   def list(pattern: GlobPattern, withCode: WithCode): Single[Seq[Library]] =
-    Protocol("FUNCTION", "LIST" *: "LIBRARYNAME" *: pattern *: withCode *: EmptyTuple).using(libraries)
+    Protocol("FUNCTION", "LIST" *: "LIBRARYNAME" *: pattern *: withCode *: EmptyTuple).as(using libraries)
 
   /** Loads a library from its code, which starts with `#!lua name=<library>`, and replies with the library's name */
   def load(code: String): Single[Key]                   = Protocol("FUNCTION", "LOAD" :: code :: Nil).as[Bulk, Key]
@@ -281,7 +281,7 @@ trait FunctionCommands extends Features {
   def restore(payload: Bulk, policy: RestorePolicy): Single[OK] =
     Protocol("FUNCTION", "RESTORE" *: payload *: policy *: EmptyTuple).as[Str, OK]
 
-  val stats: Single[Stats] = Protocol("FUNCTION", "STATS").using(RESPRead.instance(ScriptingP.stats))
+  val stats: Single[Stats] = Protocol("FUNCTION", "STATS").as(using RESPRead.instance(ScriptingP.stats))
 }
 
 /** EVAL_RO and EVALSHA_RO: Redis 7.0 */

@@ -467,16 +467,16 @@ trait ClusterCoreP extends Features {
 
   final def keyslot(key: Key): Single[Slot] = Protocol("CLUSTER", "KEYSLOT" *: key *: EmptyTuple).as[Num, Slot]
 
-  val nodes: Single[ClusterP.Nodes6_2] = Protocol("CLUSTER", "NODES").using(RESPRead.instance(ClusterP.Nodes.nodes6_2))
+  val nodes: Single[ClusterP.Nodes6_2] = Protocol("CLUSTER", "NODES").as(using RESPRead.instance(ClusterP.Nodes.nodes6_2))
 
   final val readonly: Single[OK] = Protocol("READONLY", EmptyTuple).as[Str, OK]
 
   final val readwrite: Single[OK] = Protocol("READWRITE", EmptyTuple).as[Str, OK]
 
   // the nodes of CLUSTER SLOTS as Redis 6.2 and KeyDB send them, or with the metadata servers send from Redis 7.0
-  val slots: Single[ClusterP.Slots6_2] = Protocol("CLUSTER", "SLOTS").using(RESPRead.instance(ClusterP.Slots.anyNodes))
+  val slots: Single[ClusterP.Slots6_2] = Protocol("CLUSTER", "SLOTS").as(using RESPRead.instance(ClusterP.Slots.anyNodes))
 
-  final val myid: Single[NodeId] = Protocol("CLUSTER", "MYID").using(RESPRead.instance(ClusterManagement.nodeIdOfText))
+  final val myid: Single[NodeId] = Protocol("CLUSTER", "MYID").as(using RESPRead.instance(ClusterManagement.nodeIdOfText))
 }
 
 trait ClusterBaseP extends ClusterCoreP {
@@ -530,7 +530,7 @@ trait ClusterBaseP extends ClusterCoreP {
   final def meet(ip: IpAddress, port: Port): Single[OK] = Protocol("CLUSTER", "MEET" *: ip *: port *: EmptyTuple).as[Str, OK]
 
   def replicas(nodeId: NodeId): Single[ClusterP.Nodes6_2] =
-    Protocol("CLUSTER", "REPLICAS" *: nodeId *: EmptyTuple).using(RESPRead.instance(ClusterP.Nodes.nodesOfArr6_2))
+    Protocol("CLUSTER", "REPLICAS" *: nodeId *: EmptyTuple).as(using RESPRead.instance(ClusterP.Nodes.nodesOfArr6_2))
 
   final def replicate(nodeId: NodeId): Single[OK] = Protocol("CLUSTER", "REPLICATE" *: nodeId *: EmptyTuple).as[Str, OK]
 
@@ -547,7 +547,7 @@ trait ClusterBaseP extends ClusterCoreP {
     Protocol("CLUSTER", "SETSLOT" *: slot *: mode *: node *: EmptyTuple).as[Str, OK]
 
   def slaves(nodeId: NodeId): Single[ClusterP.Nodes6_2] =
-    Protocol("CLUSTER", "SLAVES" *: nodeId *: EmptyTuple).using(RESPRead.instance(ClusterP.Nodes.nodesOfArr6_2))
+    Protocol("CLUSTER", "SLAVES" *: nodeId *: EmptyTuple).as(using RESPRead.instance(ClusterP.Nodes.nodesOfArr6_2))
 
   /** Gives this node a new config epoch, and replies with the server's message: BUMPED or STILL, with the epoch */
   final val bumpepoch: Single[String] = Protocol("CLUSTER", "BUMPEPOCH").as[Str, String]
@@ -558,13 +558,13 @@ trait ClusterBaseP extends ClusterCoreP {
 
 /** CLUSTER NODES, REPLICAS and SLAVES with the hostname each node announces, and CLUSTER SLOTS with each node's metadata: Redis 7.0 */
 trait ClusterSlotsMetadataP extends ClusterBaseP {
-  override val nodes: Single[ClusterP.Nodes7_0] = Protocol("CLUSTER", "NODES").using(RESPRead.instance(ClusterP.Nodes.nodes7_0))
+  override val nodes: Single[ClusterP.Nodes7_0] = Protocol("CLUSTER", "NODES").as(using RESPRead.instance(ClusterP.Nodes.nodes7_0))
   override val slots: Single[ClusterP.Slots7_0] =
-    Protocol("CLUSTER", "SLOTS").using(RESPRead.instance(ClusterP.Slots.nodesWithMetadata))
+    Protocol("CLUSTER", "SLOTS").as(using RESPRead.instance(ClusterP.Slots.nodesWithMetadata))
   override def replicas(nodeId: NodeId): Single[ClusterP.Nodes7_0] =
-    Protocol("CLUSTER", "REPLICAS" *: nodeId *: EmptyTuple).using(RESPRead.instance(ClusterP.Nodes.nodesOfArr7_0))
+    Protocol("CLUSTER", "REPLICAS" *: nodeId *: EmptyTuple).as(using RESPRead.instance(ClusterP.Nodes.nodesOfArr7_0))
   override def slaves(nodeId: NodeId): Single[ClusterP.Nodes7_0] =
-    Protocol("CLUSTER", "SLAVES" *: nodeId *: EmptyTuple).using(RESPRead.instance(ClusterP.Nodes.nodesOfArr7_0))
+    Protocol("CLUSTER", "SLAVES" *: nodeId *: EmptyTuple).as(using RESPRead.instance(ClusterP.Nodes.nodesOfArr7_0))
 }
 
 trait ClusterP

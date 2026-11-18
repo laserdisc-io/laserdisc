@@ -248,9 +248,9 @@ trait ClusterScanP extends Features {
     * serving that slot, while a client connected to one node can only walk what that node serves
     */
   final def clusterscan(cursor: ScanCursor): Single[Scan] =
-    Protocol("CLUSTERSCAN", cursor.value :: Nil).using(RESPRead.instance(ClusterManagement.scan))
+    Protocol("CLUSTERSCAN", cursor.value :: Nil).as(using RESPRead.instance(ClusterManagement.scan))
   final def clusterscan(cursor: ScanCursor, options: ScanOptions): Single[Scan] =
-    Protocol("CLUSTERSCAN", cursor.value :: options.params).using(RESPRead.instance(ClusterManagement.scan))
+    Protocol("CLUSTERSCAN", cursor.value :: options.params).as(using RESPRead.instance(ClusterManagement.scan))
 }
 
 /** CLUSTER SHARDS, CLUSTER LINKS, CLUSTER ADDSLOTSRANGE and CLUSTER DELSLOTSRANGE: Redis 7.0 */
@@ -259,13 +259,13 @@ trait ClusterShardsCoreP extends Features {
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("CLUSTER SHARDS")
 
-  val shards: Single[Seq[Shard7_0]] = Protocol("CLUSTER", "SHARDS").using(RESPRead.instance(ClusterManagement.shards7_0))
+  val shards: Single[Seq[Shard7_0]] = Protocol("CLUSTER", "SHARDS").as(using RESPRead.instance(ClusterManagement.shards7_0))
 }
 
 /** CLUSTER SHARDS with each shard's id: Valkey 9.1 */
 trait ClusterShardIdP extends ClusterShardsCoreP {
   override val shards: Single[Seq[ClusterManagement.ShardValkey9_1]] =
-    Protocol("CLUSTER", "SHARDS").using(RESPRead.instance(ClusterManagement.shardsValkey9_1))
+    Protocol("CLUSTER", "SHARDS").as(using RESPRead.instance(ClusterManagement.shardsValkey9_1))
 }
 
 trait ClusterShardsP extends ClusterShardsCoreP {
@@ -280,7 +280,7 @@ trait ClusterShardsP extends ClusterShardsCoreP {
   final def delslotsrange(ranges: OneOrMore[(Slot, Slot)]): Single[OK] =
     Protocol("CLUSTER", "DELSLOTSRANGE" :: slotRanges(ranges)).as[Str, OK]
 
-  final val links: Single[Seq[ClusterLink]] = Protocol("CLUSTER", "LINKS").using(RESPRead.instance(ClusterManagement.links))
+  final val links: Single[Seq[ClusterLink]] = Protocol("CLUSTER", "LINKS").as(using RESPRead.instance(ClusterManagement.links))
 }
 
 /** CLUSTER MYSHARDID: Redis 7.2 */
@@ -300,17 +300,17 @@ trait ClusterSlotStatsP extends Features {
 
   /** The figures of each slot from `from` to `to` that this node serves */
   final def slotstats(from: Slot, to: Slot): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "SLOTSRANGE" *: from *: to *: EmptyTuple).using(stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "SLOTSRANGE" *: from *: to *: EmptyTuple).as(using stats)
 
   /** The figures of this node's slots, ordered by a metric */
   final def slotstats(metric: SlotStatsMetric): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: EmptyTuple).using(stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: EmptyTuple).as(using stats)
   final def slotstats(metric: SlotStatsMetric, limit: PosInt): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: "LIMIT" *: limit *: EmptyTuple).using(stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: "LIMIT" *: limit *: EmptyTuple).as(using stats)
   final def slotstats(metric: SlotStatsMetric, direction: Direction): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: direction *: EmptyTuple).using(stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: direction *: EmptyTuple).as(using stats)
   final def slotstats(metric: SlotStatsMetric, limit: PosInt, direction: Direction): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: "LIMIT" *: limit *: direction *: EmptyTuple).using(stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: "LIMIT" *: limit *: direction *: EmptyTuple).as(using stats)
 }
 
 /** CLUSTER SLOT-STATS ordered by memory: Redis 8.4 */
@@ -321,13 +321,13 @@ trait ClusterSlotStatsMemoryP extends Features {
 
   /** The figures of this node's slots, ordered by the memory they use. This needs the server's `cluster-slot-stats-enabled` setting */
   final val slotstatsbymemory: Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: EmptyTuple).using(stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: EmptyTuple).as(using stats)
   final def slotstatsbymemory(limit: PosInt): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: "LIMIT" *: limit *: EmptyTuple).using(stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: "LIMIT" *: limit *: EmptyTuple).as(using stats)
   final def slotstatsbymemory(direction: Direction): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: direction *: EmptyTuple).using(stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: direction *: EmptyTuple).as(using stats)
   final def slotstatsbymemory(limit: PosInt, direction: Direction): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: "LIMIT" *: limit *: direction *: EmptyTuple).using(stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: "LIMIT" *: limit *: direction *: EmptyTuple).as(using stats)
 }
 
 /** CLUSTER MIGRATION and TRIMSLOTS: Redis 8.4 */
@@ -350,9 +350,9 @@ trait ClusterMigrationP extends Features {
 
     /** The migrations in progress, or the one with that id */
     val status: Single[Seq[SlotMigration]] =
-      Protocol("CLUSTER", "MIGRATION" :: "STATUS" :: "ALL" :: Nil).using(RESPRead.instance(ClusterManagement.slotMigrations))
+      Protocol("CLUSTER", "MIGRATION" :: "STATUS" :: "ALL" :: Nil).as(using RESPRead.instance(ClusterManagement.slotMigrations))
     def status(id: Key): Single[Seq[SlotMigration]] =
-      Protocol("CLUSTER", "MIGRATION" :: "STATUS" :: "ID" :: id.value :: Nil).using(RESPRead.instance(ClusterManagement.slotMigrations))
+      Protocol("CLUSTER", "MIGRATION" :: "STATUS" :: "ID" :: id.value :: Nil).as(using RESPRead.instance(ClusterManagement.slotMigrations))
   }
 
   /** Deletes the keys of the slots in each range from this node */
@@ -408,7 +408,7 @@ trait ClusterSlotMigrationsP extends Features {
 
   /** The migrations in progress and those finished recently */
   final val getslotmigrations: Single[Seq[SlotMigration]] =
-    Protocol("CLUSTER", "GETSLOTMIGRATIONS").using(RESPRead.instance(ClusterManagement.slotMigrations))
+    Protocol("CLUSTER", "GETSLOTMIGRATIONS").as(using RESPRead.instance(ClusterManagement.slotMigrations))
 
   final val cancelslotmigrations: Single[OK] = Protocol("CLUSTER", "CANCELSLOTMIGRATIONS").as[Str, OK]
 
@@ -431,7 +431,7 @@ trait ServerBackupP extends Features {
   object backup {
     val help: Single[Seq[String]]    = Protocol.help("BACKUP")
     val start: Single[OK]            = Protocol("BACKUP", "START").as[Str, OK]
-    val status: Single[BackupStatus] = Protocol("BACKUP", "STATUS").using(RESPRead.instance(ClusterManagement.backupStatus))
+    val status: Single[BackupStatus] = Protocol("BACKUP", "STATUS").as(using RESPRead.instance(ClusterManagement.backupStatus))
     val list: Single[Seq[String]]    = Protocol("BACKUP", "LIST").as[Arr.Of[Bulk], Seq[String]]
     val seal: Single[OK]             = Protocol("BACKUP", "SEAL").as[Str, OK]
     val abort: Single[OK]            = Protocol("BACKUP", "ABORT").as[Str, OK]

@@ -53,7 +53,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
         RedisClient[IO].to("127.0.0.1", port).use { client =>
           val feeds = List("subscribe", "PSUBSCRIBE", "SSUBSCRIBE", "MONITOR", "UNSUBSCRIBE")
           for {
-            refused <- feeds.traverse(f => client.send(Protocol(f, List("c")).using(protocol.RESPRead.raw)))
+            refused <- feeds.traverse(f => client.send(Protocol(f, List("c")).as(using protocol.RESPRead.raw)))
             after   <- client.send(get[String]("k"))
             sent    <- received.get
           } yield {
@@ -473,7 +473,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
           RedisClient[IO].to("127.0.0.1", port).use { client =>
             for {
               _ <- client.send(watch("k"), 2.seconds)
-              _ <- client.send(Protocol(command, EmptyTuple).using(laserdisc.protocol.RESPRead.raw), 2.seconds)
+              _ <- client.send(Protocol(command, EmptyTuple).as(using laserdisc.protocol.RESPRead.raw), 2.seconds)
               _ <- untilReplied(
                 client
                   .send(get[String]("k"), 2.seconds)

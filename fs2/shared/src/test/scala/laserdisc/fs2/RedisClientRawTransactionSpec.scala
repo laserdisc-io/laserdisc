@@ -37,7 +37,7 @@ final class RedisClientRawTransactionSpec extends CatsEffectSuite {
 
   override val munitIOTimeout: Duration = 30.seconds
 
-  private def typed(words: String*): Protocol[RESP] = Protocol(words.head, words.tail.toList).using(RESPRead.raw)
+  private def typed(words: String*): Protocol[RESP] = Protocol(words.head, words.tail.toList).as(using RESPRead.raw)
 
   private def words(command: RESP): List[String] =
     command match {

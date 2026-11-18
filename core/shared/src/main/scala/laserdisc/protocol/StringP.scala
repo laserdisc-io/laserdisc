@@ -344,7 +344,7 @@ trait StringBaseP extends Features {
     Protocol("BITCOUNT", key *: start *: end *: EmptyTuple).as[Num, NonNegLong]
 
   final def bitfield(key: Key, steps: BitField): Single[Seq[Option[Long]]] =
-    Protocol("BITFIELD", key *: steps.params *: EmptyTuple).using(RESPRead.instance(StringP.bitFieldResults))
+    Protocol("BITFIELD", key *: steps.params *: EmptyTuple).as(using RESPRead.instance(StringP.bitFieldResults))
 
   final def bitfieldro(key: Key, gets: OneOrMore[(BitField.Encoding, BitField.Offset)]): Single[Seq[Long]] =
     Protocol("BITFIELD_RO", key *: gets.value.flatMap { case (e, o) => List("GET", e.param, o.param) } *: EmptyTuple)
@@ -356,11 +356,11 @@ trait StringBaseP extends Features {
   final def bitopnot(key: Key, destinationKey: Key): Single[NonNegInt] =
     Protocol("BITOP", "NOT" :: destinationKey.value :: key.value :: Nil).as[Num, NonNegInt]
 
-  final def bitpos(key: Key, bit: Bit): Single[Option[NonNegLong]] = Protocol("BITPOS", key *: bit *: EmptyTuple).using(minusOneIsNone)
+  final def bitpos(key: Key, bit: Bit): Single[Option[NonNegLong]] = Protocol("BITPOS", key *: bit *: EmptyTuple).as(using minusOneIsNone)
   final def bitpos(key: Key, bit: Bit, start: Index): Single[Option[NonNegLong]] =
-    Protocol("BITPOS", key *: bit *: start *: EmptyTuple).using(minusOneIsNone)
+    Protocol("BITPOS", key *: bit *: start *: EmptyTuple).as(using minusOneIsNone)
   final def bitpos(key: Key, bit: Bit, start: Index, end: Index): Single[Option[NonNegLong]] =
-    Protocol("BITPOS", key *: bit *: start *: end *: EmptyTuple).using(minusOneIsNone)
+    Protocol("BITPOS", key *: bit *: start *: end *: EmptyTuple).as(using minusOneIsNone)
 
   final def decr[A: Read[Num, _]](key: Key): Single[A] = Protocol("DECR", key).as[Num, A]
 
@@ -498,7 +498,7 @@ trait StringBitUnitP extends Features {
     Protocol("BITCOUNT", key *: start *: end *: unit *: EmptyTuple).as[Num, NonNegLong]
 
   final def bitpos(key: Key, bit: Bit, start: Index, end: Index, unit: BitUnit): Single[Option[NonNegLong]] =
-    Protocol("BITPOS", key *: bit *: start *: end *: unit *: EmptyTuple).using(RESPRead.instance(Read.numMinusOneIsNone[NonNegLong]))
+    Protocol("BITPOS", key *: bit *: start *: end *: unit *: EmptyTuple).as(using RESPRead.instance(Read.numMinusOneIsNone[NonNegLong]))
 }
 
 /** STRALGO LCS: Redis 6.2 and KeyDB. Redis 7.0 replaced it with LCS */
@@ -518,13 +518,13 @@ trait StringAlgoP extends Features {
 
   /** Where the matches are in each value, with their lengths */
   final def stralgolcsidx(input: StrAlgoInput): Single[LcsMatches] =
-    Protocol("STRALGO", "LCS" *: input.params *: List("IDX", "WITHMATCHLEN") *: EmptyTuple).using(RESPRead.instance(StringP.lcsMatches))
+    Protocol("STRALGO", "LCS" *: input.params *: List("IDX", "WITHMATCHLEN") *: EmptyTuple).as(using RESPRead.instance(StringP.lcsMatches))
   final def stralgolcsidx(input: StrAlgoInput, minMatchLength: PosInt): Single[LcsMatches] =
     Protocol(
       "STRALGO",
       "LCS" *: input.params *: List("IDX", "MINMATCHLEN", Show[PosInt].show(minMatchLength), "WITHMATCHLEN") *: EmptyTuple
     )
-      .using(RESPRead.instance(StringP.lcsMatches))
+      .as(using RESPRead.instance(StringP.lcsMatches))
 }
 
 /** LCS: Redis 7.0 */
@@ -542,10 +542,10 @@ trait StringLcsP extends Features {
 
   /** Where the matches are in each value, with their lengths */
   final def lcsidx(key1: Key, key2: Key): Single[LcsMatches] =
-    Protocol("LCS", key1.value :: key2.value :: "IDX" :: "WITHMATCHLEN" :: Nil).using(RESPRead.instance(StringP.lcsMatches))
+    Protocol("LCS", key1.value :: key2.value :: "IDX" :: "WITHMATCHLEN" :: Nil).as(using RESPRead.instance(StringP.lcsMatches))
   final def lcsidx(key1: Key, key2: Key, minMatchLength: PosInt): Single[LcsMatches] =
     Protocol("LCS", key1 *: key2 *: "IDX" *: "MINMATCHLEN" *: minMatchLength *: "WITHMATCHLEN" *: EmptyTuple)
-      .using(RESPRead.instance(StringP.lcsMatches))
+      .as(using RESPRead.instance(StringP.lcsMatches))
 }
 
 /** BITOP with DIFF, DIFF1, ANDOR and ONE: Redis 8.2 */
@@ -613,15 +613,15 @@ trait StringIncrExP extends Features {
   private final val doubles = RESPRead.instance(StringP.incrementedDouble)
 
   /** Adds 1, starting from 0 when the key doesn't exist */
-  final def increx(key: Key): Single[Incremented[Long]]                  = Protocol("INCREX", key).using(longs)
+  final def increx(key: Key): Single[Incremented[Long]]                  = Protocol("INCREX", key).as(using longs)
   final def increx(key: Key, increment: Long): Single[Incremented[Long]] =
-    Protocol("INCREX", key *: "BYINT" *: increment *: EmptyTuple).using(longs)
+    Protocol("INCREX", key *: "BYINT" *: increment *: EmptyTuple).as(using longs)
   final def increx(key: Key, increment: Long, options: IncrExOptions[Long]): Single[Incremented[Long]] =
-    Protocol("INCREX", key *: "BYINT" *: increment *: options.params *: EmptyTuple).using(longs)
+    Protocol("INCREX", key *: "BYINT" *: increment *: options.params *: EmptyTuple).as(using longs)
   final def increx(key: Key, increment: ValidDouble): Single[Incremented[Double]] =
-    Protocol("INCREX", key *: "BYFLOAT" *: increment *: EmptyTuple).using(doubles)
+    Protocol("INCREX", key *: "BYFLOAT" *: increment *: EmptyTuple).as(using doubles)
   final def increx(key: Key, increment: ValidDouble, options: IncrExOptions[ValidDouble]): Single[Incremented[Double]] =
-    Protocol("INCREX", key *: "BYFLOAT" *: increment *: options.params *: EmptyTuple).using(doubles)
+    Protocol("INCREX", key *: "BYFLOAT" *: increment *: options.params *: EmptyTuple).as(using doubles)
 }
 
 trait StringP

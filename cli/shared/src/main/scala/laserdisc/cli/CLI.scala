@@ -323,7 +323,7 @@ object CLI extends IOApp { self =>
                   val name = new String(command.toArray, UTF_8)
                   refusal(name, args.map(arg => new String(arg.toArray, UTF_8)), options.resp3) match {
                     case Some(reason) => Stream.exec(prompt(s"(error) $reason$LF"))
-                    case None         => Stream.emit(Protocol(name, args.map(Bulk(_))).using(RESPRead.raw))
+                    case None         => Stream.emit(Protocol(name, args.map(Bulk(_))).as(using RESPRead.raw))
                   }
               }
 

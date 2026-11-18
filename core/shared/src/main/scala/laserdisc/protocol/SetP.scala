@@ -73,7 +73,7 @@ trait SetBaseP extends Features {
   final def sadd[A: Show](key: Key, members: OneOrMore[A]): Single[NonNegInt] =
     Protocol("SADD", key *: members.value *: EmptyTuple).as[Num, NonNegInt]
 
-  final def scard(key: Key): Single[Option[PosInt]] = Protocol("SCARD", key).using(zeroIsNone)
+  final def scard(key: Key): Single[Option[PosInt]] = Protocol("SCARD", key).as(using zeroIsNone)
 
   final def sdiff[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] = Protocol("SDIFF", keys.value).as[Arr.Of[Bulk], Seq[A]]
 

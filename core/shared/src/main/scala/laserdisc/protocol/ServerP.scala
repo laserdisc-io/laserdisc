@@ -704,14 +704,13 @@ trait ClientTrackingCommands extends Features {
   def caching(on: Boolean): Single[OK] = Protocol("CLIENT", "CACHING" :: (if (on) "YES" else "NO") :: Nil).as[Str, OK]
 
   /** The connection that gets this one's notices, or `None` when there isn't one */
-  val getredir: Single[Option[NonNegLong]] = Protocol("CLIENT", "GETREDIR").using(
-    RESPRead.instance(Read.instance[Num, Option[NonNegLong]] {
-      case Num(-1L) | Num(0L) => Right(None)
-      case other              => Read[Num, NonNegLong].read(other).map(Some(_))
-    })
-  )
+  val getredir: Single[Option[NonNegLong]] =
+    Protocol("CLIENT", "GETREDIR").as(using RESPRead.instance(Read.instance[Num, Option[NonNegLong]] {
+        case Num(-1L) | Num(0L) => Right(None)
+        case other              => Read[Num, NonNegLong].read(other).map(Some(_))
+      }))
 
-  val trackinginfo: Single[TrackingInfo] = Protocol("CLIENT", "TRACKINGINFO").using(RESPRead.instance(ServerP.trackingInfo))
+  val trackinginfo: Single[TrackingInfo] = Protocol("CLIENT", "TRACKINGINFO").as(using RESPRead.instance(ServerP.trackingInfo))
 }
 
 /** CLIENT: Redis 6.2 */
@@ -889,7 +888,7 @@ trait ConfigManyCommands extends Features {
 trait ServerInfoSectionsP extends Features {
   protected def laterInfoSections: List[ServerP.LaterInfoSection] = Nil
 
-  protected final def infoRead: RESPRead[ServerP.Info] = RESPRead.instance(ServerP.Info.read(laterInfoSections))
+  protected final def infoRead: RESPRead.Aux[Bulk, ServerP.Info] = RESPRead.instance(ServerP.Info.read(laterInfoSections))
 }
 
 trait ServerCoreP extends ServerInspectionCoreP with MonitorP with ServerInfoSectionsP {
@@ -933,8 +932,8 @@ trait ServerCoreP extends ServerInspectionCoreP with MonitorP with ServerInfoSec
 
   final val flushdbsync: Single[OK] = Protocol("FLUSHDB", "SYNC").as[Str, OK]
 
-  final val info: Single[Info]                       = Protocol("INFO", EmptyTuple).using(infoRead)
-  final def info(section: InfoSection): Single[Info] = Protocol("INFO", section).using(infoRead)
+  final val info: Single[Info]                       = Protocol("INFO", EmptyTuple).as(using infoRead)
+  final def info(section: InfoSection): Single[Info] = Protocol("INFO", section).as(using infoRead)
 
   final val lastsave: Single[NonNegLong] = Protocol("LASTSAVE", EmptyTuple).as[Num, NonNegLong]
 
@@ -970,7 +969,7 @@ trait ServerBaseP extends ServerCoreP with ServerInspectionBaseP {
       "ROLE"
     ) ++ client.supported ++ config.supported ++ latency.supported ++ command.supported ++ acl.supported
 
-  final val role: Single[Role] = Protocol("ROLE", EmptyTuple).using(RESPRead.instance(Role.roleRead))
+  final val role: Single[Role] = Protocol("ROLE", EmptyTuple).as(using RESPRead.instance(Role.roleRead))
 
   /** A piece of art made by the server, and its version, as text. It's in every server below but KeyDB */
   final val lolwut: Single[String]                  = Protocol("LOLWUT", EmptyTuple).as[Bulk, String]
@@ -1041,10 +1040,10 @@ trait ServerInfoManyP extends ServerInfoSectionsP {
   override protected def laterInfoSections: List[ServerP.LaterInfoSection] =
     ServerP.InfoSections.latencystats :: super.laterInfoSections
 
-  final def info(sections: OneOrMore[InfoSection]): Single[Info] = Protocol("INFO", sections.value).using(infoRead)
+  final def info(sections: OneOrMore[InfoSection]): Single[Info] = Protocol("INFO", sections.value).as(using infoRead)
   final def info(section1: InfoSection, section2: InfoSection, sections: InfoSection*): Single[Info] =
     info(OneOrMore.unsafeFrom(section1 :: section2 :: sections.toList))
-  final def info(section: LatencyStatsSection): Single[Info] = Protocol("INFO", section).using(infoRead)
+  final def info(section: LatencyStatsSection): Single[Info] = Protocol("INFO", section).as(using infoRead)
 }
 
 /** SHUTDOWN with NOW, FORCE and ABORT, and INFO with several sections: Redis 7.0 */
@@ -1062,7 +1061,7 @@ trait ServerInfoRedis8P extends ServerInfoSectionsP {
   override protected def laterInfoSections: List[ServerP.LaterInfoSection] =
     ServerP.InfoSections.threads :: ServerP.InfoSections.keysizes :: super.laterInfoSections
 
-  final def info(section: Redis8Section): Single[Info] = Protocol("INFO", section).using(infoRead)
+  final def info(section: Redis8Section): Single[Info] = Protocol("INFO", section).as(using infoRead)
 }
 
 /** HOTKEYS and INFO HOTKEYS: Redis 8.6 */
@@ -1075,7 +1074,7 @@ trait ServerHotKeysP extends ServerInfoSectionsP {
 
   object hotkeys extends HotKeysCommands
 
-  final def info(section: HotKeysSection): Single[Info] = Protocol("INFO", section).using(infoRead)
+  final def info(section: HotKeysSection): Single[Info] = Protocol("INFO", section).as(using infoRead)
 }
 
 /** COMMANDLOG: Valkey 8.1 */
@@ -1091,7 +1090,7 @@ trait ServerInfoTlsP extends ServerInfoSectionsP {
 
   override protected def laterInfoSections: List[ServerP.LaterInfoSection] = ServerP.InfoSections.tls :: super.laterInfoSections
 
-  final def info(section: TlsSection): Single[Info] = Protocol("INFO", section).using(infoRead)
+  final def info(section: TlsSection): Single[Info] = Protocol("INFO", section).as(using infoRead)
 }
 
 /** BGSAVE CANCEL: Valkey 8.1 */

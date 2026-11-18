@@ -218,7 +218,7 @@ object Acl {
   ) extends AclUserValkey9_1
 
   // Dragonfly replies in simple strings, with a string of rules or an empty array for none
-  private[protocol] final val maybeUserDragonfly: RESPRead[Option[AclUser6_2]] = {
+  private[protocol] final val maybeUserDragonfly: RESPRead.Aux[OrNullBulk[Arr], Option[AclUser6_2]] = {
     def text(resp: RESP): String = resp match {
       case Str(s)  => s
       case Bulk(s) => s
@@ -258,13 +258,13 @@ object Acl {
     } yield AclSelectorOfValkey9_1(sel.commands, sel.keys, sel.channels, databases)
   }
   // no such user is a null bulk string
-  private final def maybeUser[U](read: Read[Record, U]): RESPRead[Option[U]] = {
+  private final def maybeUser[U](read: Read[Record, U]): RESPRead.Aux[OrNullBulk[Record], Option[U]] = {
     implicit val user: Read[Record, U] = read
     RESPRead[OrNullBulk[Record], Option[U]]
   }
 
   // what Redis 6.2 replies, which also takes what later versions reply, so that a server can be upgraded before the import moves on
-  private[protocol] final val maybeUser6_2: RESPRead[Option[AclUser6_2]] = maybeUser(Read.record("ACL user") { f =>
+  private[protocol] final val maybeUser6_2: RESPRead.Aux[OrNullBulk[Record], Option[AclUser6_2]] = maybeUser(Read.record("ACL user") { f =>
     for {
       flags     <- f[Arr.Of[Bulk], Seq[String]]("flags")
       passwords <- f[Arr.Of[Bulk], Seq[String]]("passwords")
@@ -283,7 +283,7 @@ object Acl {
       keys      <- f.bulk[String]("keys")
       channels  <- f.bulk[String]("channels")
     } yield AclUserOf6_2(flags, passwords, commands, keys, channels)
-  private[protocol] final val maybeUser7_0: RESPRead[Option[AclUser7_0]] = maybeUser(Read.record("ACL user") { f =>
+  private[protocol] final val maybeUser7_0: RESPRead.Aux[OrNullBulk[Record], Option[AclUser7_0]] = maybeUser(Read.record("ACL user") { f =>
     for {
       u         <- user7_0(f)
       selectors <- f[Records, Seq[AclSelector7_0]]("selectors")
@@ -291,13 +291,15 @@ object Acl {
   })
 
   // Valkey 9.1 adds the databases, to the user and to each selector
-  private[protocol] final val maybeUserValkey9_1: RESPRead[Option[AclUserValkey9_1]] = maybeUser(Read.record("ACL user") { f =>
-    for {
-      u         <- user7_0(f)
-      selectors <- f[Records, Seq[AclSelectorValkey9_1]]("selectors")
-      databases <- f.bulk[String]("databases")
-    } yield AclUserOfValkey9_1(u.flags, u.passwords, u.commands, u.keys, u.channels, selectors, databases)
-  })
+  private[protocol] final val maybeUserValkey9_1: RESPRead.Aux[OrNullBulk[Record], Option[AclUserValkey9_1]] = maybeUser(
+    Read.record("ACL user") { f =>
+      for {
+        u         <- user7_0(f)
+        selectors <- f[Records, Seq[AclSelectorValkey9_1]]("selectors")
+        databases <- f.bulk[String]("databases")
+      } yield AclUserOfValkey9_1(u.flags, u.passwords, u.commands, u.keys, u.channels, selectors, databases)
+    }
+  )
 
   /** An entry of ACL LOG: what was denied (`reason` like `auth` or `command`, `object` the command, key or channel), to whom, how many
     * times and how long ago
@@ -384,7 +386,7 @@ object Acl {
   ) extends AclLogEntryDragonfly
 
   // Dragonfly replies in simple strings, without a count or a context, and with only when the entry was created
-  private[protocol] final val logEntriesDragonfly: RESPRead[Seq[AclLogEntryDragonfly]] = {
+  private[protocol] final val logEntriesDragonfly: RESPRead.Aux[Arr, Seq[AclLogEntryDragonfly]] = {
     def entry(resp: RESP): Either[RESPDecErr, AclLogEntryDragonfly] = resp match {
       case Arr(elements) =>
         val fields =
@@ -449,7 +451,7 @@ trait AclCoreCommands extends Features {
     Protocol("ACL", "GENPASS" *: bits *: EmptyTuple).as[OneOf[Bulk *: Str *: EmptyTuple], String]
 
   /** The user's rules, or `None` when there's no such user */
-  def getuser(user: Key): Single[Option[AclUser6_2]] = Protocol("ACL", "GETUSER" :: user.value :: Nil).using(Acl.maybeUser6_2)
+  def getuser(user: Key): Single[Option[AclUser6_2]] = Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUser6_2)
 
   /** Every user's rules, as the lines of an ACL file */
   val list: Single[Seq[String]] = Protocol("ACL", "LIST").as[Texts, Seq[String]]
@@ -470,9 +472,9 @@ trait AclCommands extends AclCoreCommands {
   import Acl.AclLogEntry6_2
 
   /** The 10 most recent denials, or `count` of them */
-  val log: Single[Seq[AclLogEntry6_2]]                = Protocol("ACL", "LOG").using(RESPRead.instance(Acl.logEntries6_2))
+  val log: Single[Seq[AclLogEntry6_2]]                = Protocol("ACL", "LOG").as(using RESPRead.instance(Acl.logEntries6_2))
   def log(count: PosInt): Single[Seq[AclLogEntry6_2]] =
-    Protocol("ACL", "LOG" *: count *: EmptyTuple).using(RESPRead.instance(Acl.logEntries6_2))
+    Protocol("ACL", "LOG" *: count *: EmptyTuple).as(using RESPRead.instance(Acl.logEntries6_2))
 
   /** Creates the user, or changes it, applying the rules in order */
   def setuser(user: Key, rules: Acl.AclRules): Single[OK] = Protocol("ACL", "SETUSER" :: user.value :: rules.params).as[Str, OK]
@@ -484,7 +486,7 @@ trait AclDryRunCommands extends Features {
 
   /** Whether the user may run the command, without running it: `None` when it may, or the reason when it may not */
   def dryrun(user: Key, command: Single[Any]): Single[Option[String]] =
-    Protocol("ACL", "DRYRUN" :: user.value :: ServerInspection.argumentsOf(command)).using(RESPRead.okOrMessage)
+    Protocol("ACL", "DRYRUN" :: user.value :: ServerInspection.argumentsOf(command)).as(using RESPRead.okOrMessage)
 }
 
 /** ACL as Dragonfly has it: without selectors, and it refuses the rules `reset`, `hashedPassword` and `removeHashedPassword` */
@@ -498,12 +500,12 @@ trait AclDragonflyCommands extends AclCoreCommands with AclDryRunCommands {
   }
 
   override def getuser(user: Key): Single[Option[Acl.AclUser6_2]] =
-    Protocol("ACL", "GETUSER" :: user.value :: Nil).using(Acl.maybeUserDragonfly)
+    Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUserDragonfly)
 
   /** Every denial Dragonfly keeps, oldest first. It takes `count` but doesn't apply it */
-  val log: Single[Seq[Acl.AclLogEntryDragonfly]]                = Protocol("ACL", "LOG").using(Acl.logEntriesDragonfly)
+  val log: Single[Seq[Acl.AclLogEntryDragonfly]]                = Protocol("ACL", "LOG").as(using Acl.logEntriesDragonfly)
   def log(count: PosInt): Single[Seq[Acl.AclLogEntryDragonfly]] =
-    Protocol("ACL", "LOG" *: count *: EmptyTuple).using(Acl.logEntriesDragonfly)
+    Protocol("ACL", "LOG" *: count *: EmptyTuple).as(using Acl.logEntriesDragonfly)
 
   /** Creates the user, or changes it, applying the rules in order */
   def setuser(user: Key, rules: Acl.AclDragonflyRules): Single[OK] =
@@ -514,7 +516,7 @@ trait AclDragonflyCommands extends AclCoreCommands with AclDryRunCommands {
 trait AclSelectorCommands extends AclCommands with AclDryRunCommands {
   import Acl.{AclRulesWithSelectors, AclUser7_0}
 
-  override def getuser(user: Key): Single[Option[AclUser7_0]] = Protocol("ACL", "GETUSER" :: user.value :: Nil).using(Acl.maybeUser7_0)
+  override def getuser(user: Key): Single[Option[AclUser7_0]] = Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUser7_0)
 
   def setuser(user: Key, rules: AclRulesWithSelectors): Single[OK] =
     Protocol("ACL", "SETUSER" :: user.value :: rules.params).as[Str, OK]
@@ -524,15 +526,15 @@ trait AclSelectorCommands extends AclCommands with AclDryRunCommands {
 trait AclLog7_2Commands extends AclCommands {
   import Acl.AclLogEntry7_2
 
-  override val log: Single[Seq[AclLogEntry7_2]]                = Protocol("ACL", "LOG").using(RESPRead.instance(Acl.logEntries7_2))
+  override val log: Single[Seq[AclLogEntry7_2]]                = Protocol("ACL", "LOG").as(using RESPRead.instance(Acl.logEntries7_2))
   override def log(count: PosInt): Single[Seq[AclLogEntry7_2]] =
-    Protocol("ACL", "LOG" *: count *: EmptyTuple).using(RESPRead.instance(Acl.logEntries7_2))
+    Protocol("ACL", "LOG" *: count *: EmptyTuple).as(using RESPRead.instance(Acl.logEntries7_2))
 }
 
 /** ACL SETUSER with the databases a user may use, and ACL GETUSER with them: Valkey 9.1 */
 trait AclDatabaseCommands extends AclSelectorCommands {
   override def getuser(user: Key): Single[Option[Acl.AclUserValkey9_1]] =
-    Protocol("ACL", "GETUSER" :: user.value :: Nil).using(Acl.maybeUserValkey9_1)
+    Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUserValkey9_1)
 
   def setuser(user: Key, rules: Acl.AclRulesWithDatabases): Single[OK] =
     Protocol("ACL", "SETUSER" :: user.value :: rules.params).as[Str, OK]

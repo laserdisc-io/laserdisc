@@ -228,15 +228,15 @@ object RedisClient {
       val login = speaking match {
         case _: RESPVersion.RESP2 =>
           credentials.toList.map { case Credentials(user, password) =>
-            Protocol("AUTH", user.map(_.value).toList :+ password.value).using(RESPRead.raw)
+            Protocol("AUTH", user.map(_.value).toList :+ password.value).as(using RESPRead.raw)
           }
         case _: RESPVersion.RESP3 =>
           val auth = credentials.toList.flatMap { case Credentials(user, password) =>
             List("AUTH", user.fold("default")(_.value), password.value)
           }
-          List(Protocol("HELLO", "3" :: auth).using(RESPRead.raw))
+          List(Protocol("HELLO", "3" :: auth).as(using RESPRead.raw))
       }
-      login ++ database.toList.map(index => Protocol("SELECT", index).using(RESPRead.raw))
+      login ++ database.toList.map(index => Protocol("SELECT", index).as(using RESPRead.raw))
     }
 
     private final val setupTimeout = 30.seconds
@@ -246,7 +246,7 @@ object RedisClient {
       Set("SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE", "MONITOR")
 
     // the MULTI that begins a transaction sent with Protocol.multi, told apart from one typed as a plain command
-    private final val transactionMulti: Protocol[RESP] = Protocol("MULTI", EmptyTuple).using(RESPRead.raw)
+    private final val transactionMulti: Protocol[RESP] = Protocol("MULTI", EmptyTuple).as(using RESPRead.raw)
 
     // the connection a transaction typed as plain commands is on when it was lost before it began, for want of its watch: none is
     private final val LostBeforeItBegan = -1L
@@ -388,7 +388,7 @@ object RedisClient {
                         answered(Some(refusal)) >> Concurrent[F].raiseError[Unit](refusal)
                       }
                       Request[F, RESP](
-                        Protocol(command, EmptyTuple).using(RESPRead.raw),
+                        Protocol(command, EmptyTuple).as(using RESPRead.raw),
                         {
                           case Right(Str("OK"))                   => answered(None)
                           case Right(other)                       => refusing(other.toString)
@@ -518,7 +518,7 @@ object RedisClient {
                   else {
                     val words                         = wordsOf(request.protocol)
                     val upper                         = words.map(Ascii.upper)
-                    def again(ws: List[String])       = Some(Protocol(ws.head, ws.tail).using(RESPRead.raw))
+                    def again(ws: List[String])       = Some(Protocol(ws.head, ws.tail).as(using RESPRead.raw))
                     def set(f: Kept => Kept): F[Unit] = kept.update(f)
                     (upper.take(3), replies.headOption) match {
                       case ("CLIENT" :: "TRACKING" :: "ON" :: Nil, Some(Str("OK"))) =>

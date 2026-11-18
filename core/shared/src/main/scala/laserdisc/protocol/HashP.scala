@@ -317,7 +317,7 @@ trait HashFieldExpiryCoreP extends Features {
   private final val expireTimeResponses = RESPRead[Arr.Of[Num], Seq[FieldExpireTimeResponse]]
 
   final def hexpire(key: Key, seconds: NonNegLong, fields: OneOrMoreKeys): Single[Seq[FieldExpireResponse]] =
-    Protocol("HEXPIRE", key *: seconds *: HashP.fields(fields) *: EmptyTuple).using(expireResponses)
+    Protocol("HEXPIRE", key *: seconds *: HashP.fields(fields) *: EmptyTuple).as(using expireResponses)
   final def hexpire(key: Key, seconds: NonNegLong, field: Key, fields: Key*): Single[Seq[FieldExpireResponse]] =
     hexpire(key, seconds, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
   final def hexpire(
@@ -326,7 +326,7 @@ trait HashFieldExpiryCoreP extends Features {
       condition: ExpireCondition,
       fields: OneOrMoreKeys
   ): Single[Seq[FieldExpireResponse]] =
-    Protocol("HEXPIRE", key *: seconds *: condition *: HashP.fields(fields) *: EmptyTuple).using(expireResponses)
+    Protocol("HEXPIRE", key *: seconds *: condition *: HashP.fields(fields) *: EmptyTuple).as(using expireResponses)
   final def hexpire(
       key: Key,
       seconds: NonNegLong,
@@ -337,12 +337,12 @@ trait HashFieldExpiryCoreP extends Features {
     hexpire(key, seconds, condition, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
   final def hpexpiretime(key: Key, fields: OneOrMoreKeys): Single[Seq[FieldExpireTimeResponse]] =
-    Protocol("HPEXPIRETIME", key *: HashP.fields(fields) *: EmptyTuple).using(expireTimeResponses)
+    Protocol("HPEXPIRETIME", key *: HashP.fields(fields) *: EmptyTuple).as(using expireTimeResponses)
   final def hpexpiretime(key: Key, field: Key, fields: Key*): Single[Seq[FieldExpireTimeResponse]] =
     hpexpiretime(key, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
   final def httl(key: Key, fields: OneOrMoreKeys): Single[Seq[FieldTTLResponse]] =
-    Protocol("HTTL", key *: HashP.fields(fields) *: EmptyTuple).using(ttlResponses)
+    Protocol("HTTL", key *: HashP.fields(fields) *: EmptyTuple).as(using ttlResponses)
   final def httl(key: Key, field: Key, fields: Key*): Single[Seq[FieldTTLResponse]] =
     httl(key, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 }
@@ -366,7 +366,7 @@ trait HashFieldExpiryP extends HashFieldExpiryCoreP {
   private final val persistResponses    = RESPRead[Arr.Of[Num], Seq[FieldPersistResponse]]
 
   final def hexpireat(key: Key, seconds: NonNegLong, fields: OneOrMoreKeys): Single[Seq[FieldExpireResponse]] =
-    Protocol("HEXPIREAT", key *: seconds *: HashP.fields(fields) *: EmptyTuple).using(expireResponses)
+    Protocol("HEXPIREAT", key *: seconds *: HashP.fields(fields) *: EmptyTuple).as(using expireResponses)
   final def hexpireat(key: Key, seconds: NonNegLong, field: Key, fields: Key*): Single[Seq[FieldExpireResponse]] =
     hexpireat(key, seconds, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
   final def hexpireat(
@@ -375,7 +375,7 @@ trait HashFieldExpiryP extends HashFieldExpiryCoreP {
       condition: ExpireCondition,
       fields: OneOrMoreKeys
   ): Single[Seq[FieldExpireResponse]] =
-    Protocol("HEXPIREAT", key *: seconds *: condition *: HashP.fields(fields) *: EmptyTuple).using(expireResponses)
+    Protocol("HEXPIREAT", key *: seconds *: condition *: HashP.fields(fields) *: EmptyTuple).as(using expireResponses)
   final def hexpireat(
       key: Key,
       seconds: NonNegLong,
@@ -386,7 +386,7 @@ trait HashFieldExpiryP extends HashFieldExpiryCoreP {
     hexpireat(key, seconds, condition, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
   final def hpexpire(key: Key, milliseconds: NonNegLong, fields: OneOrMoreKeys): Single[Seq[FieldExpireResponse]] =
-    Protocol("HPEXPIRE", key *: milliseconds *: HashP.fields(fields) *: EmptyTuple).using(expireResponses)
+    Protocol("HPEXPIRE", key *: milliseconds *: HashP.fields(fields) *: EmptyTuple).as(using expireResponses)
   final def hpexpire(key: Key, milliseconds: NonNegLong, field: Key, fields: Key*): Single[Seq[FieldExpireResponse]] =
     hpexpire(key, milliseconds, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
   final def hpexpire(
@@ -395,7 +395,7 @@ trait HashFieldExpiryP extends HashFieldExpiryCoreP {
       condition: ExpireCondition,
       fields: OneOrMoreKeys
   ): Single[Seq[FieldExpireResponse]] =
-    Protocol("HPEXPIRE", key *: milliseconds *: condition *: HashP.fields(fields) *: EmptyTuple).using(expireResponses)
+    Protocol("HPEXPIRE", key *: milliseconds *: condition *: HashP.fields(fields) *: EmptyTuple).as(using expireResponses)
   final def hpexpire(
       key: Key,
       milliseconds: NonNegLong,
@@ -406,7 +406,7 @@ trait HashFieldExpiryP extends HashFieldExpiryCoreP {
     hpexpire(key, milliseconds, condition, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
   final def hpexpireat(key: Key, milliseconds: NonNegLong, fields: OneOrMoreKeys): Single[Seq[FieldExpireResponse]] =
-    Protocol("HPEXPIREAT", key *: milliseconds *: HashP.fields(fields) *: EmptyTuple).using(expireResponses)
+    Protocol("HPEXPIREAT", key *: milliseconds *: HashP.fields(fields) *: EmptyTuple).as(using expireResponses)
   final def hpexpireat(key: Key, milliseconds: NonNegLong, field: Key, fields: Key*): Single[Seq[FieldExpireResponse]] =
     hpexpireat(key, milliseconds, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
   final def hpexpireat(
@@ -415,7 +415,7 @@ trait HashFieldExpiryP extends HashFieldExpiryCoreP {
       condition: ExpireCondition,
       fields: OneOrMoreKeys
   ): Single[Seq[FieldExpireResponse]] =
-    Protocol("HPEXPIREAT", key *: milliseconds *: condition *: HashP.fields(fields) *: EmptyTuple).using(expireResponses)
+    Protocol("HPEXPIREAT", key *: milliseconds *: condition *: HashP.fields(fields) *: EmptyTuple).as(using expireResponses)
   final def hpexpireat(
       key: Key,
       milliseconds: NonNegLong,
@@ -426,17 +426,17 @@ trait HashFieldExpiryP extends HashFieldExpiryCoreP {
     hpexpireat(key, milliseconds, condition, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
   final def hexpiretime(key: Key, fields: OneOrMoreKeys): Single[Seq[FieldExpireTimeResponse]] =
-    Protocol("HEXPIRETIME", key *: HashP.fields(fields) *: EmptyTuple).using(expireTimeResponses)
+    Protocol("HEXPIRETIME", key *: HashP.fields(fields) *: EmptyTuple).as(using expireTimeResponses)
   final def hexpiretime(key: Key, field: Key, fields: Key*): Single[Seq[FieldExpireTimeResponse]] =
     hexpiretime(key, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
   final def hpersist(key: Key, fields: OneOrMoreKeys): Single[Seq[FieldPersistResponse]] =
-    Protocol("HPERSIST", key *: HashP.fields(fields) *: EmptyTuple).using(persistResponses)
+    Protocol("HPERSIST", key *: HashP.fields(fields) *: EmptyTuple).as(using persistResponses)
   final def hpersist(key: Key, field: Key, fields: Key*): Single[Seq[FieldPersistResponse]] =
     hpersist(key, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
   final def hpttl(key: Key, fields: OneOrMoreKeys): Single[Seq[FieldTTLResponse]] =
-    Protocol("HPTTL", key *: HashP.fields(fields) *: EmptyTuple).using(ttlResponses)
+    Protocol("HPTTL", key *: HashP.fields(fields) *: EmptyTuple).as(using ttlResponses)
   final def hpttl(key: Key, field: Key, fields: Key*): Single[Seq[FieldTTLResponse]] =
     hpttl(key, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 

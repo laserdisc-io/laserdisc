@@ -34,10 +34,10 @@ trait BSortedSetBaseP extends Features {
     )
 
   final def bzpopmax[A: Read[Bulk, _]](keys: OneOrMoreKeys, seconds: BlockingSeconds): Single[Option[KV[(A, Double)]]] =
-    Protocol("BZPOPMAX", keys.value *: seconds *: EmptyTuple).using(keyedScored[A])
+    Protocol("BZPOPMAX", keys.value *: seconds *: EmptyTuple).as(using keyedScored[A])
 
   final def bzpopmin[A: Read[Bulk, _]](keys: OneOrMoreKeys, seconds: BlockingSeconds): Single[Option[KV[(A, Double)]]] =
-    Protocol("BZPOPMIN", keys.value *: seconds *: EmptyTuple).using(keyedScored[A])
+    Protocol("BZPOPMIN", keys.value *: seconds *: EmptyTuple).as(using keyedScored[A])
 }
 
 /** BZMPOP: Redis 7.0 */
@@ -47,14 +47,14 @@ trait BSortedSetMPopP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("BZMPOP: COUNT MAX MIN")
 
   final def bzmpop[A: Read[Bulk, _]](keys: OneOrMoreKeys, pop: Pop, seconds: BlockingSeconds): Single[Option[KV[Seq[(A, Double)]]]] =
-    Protocol("BZMPOP", seconds *: keys.value.length *: keys.value *: pop *: EmptyTuple).using(keyedScoredSeq[A])
+    Protocol("BZMPOP", seconds *: keys.value.length *: keys.value *: pop *: EmptyTuple).as(using keyedScoredSeq[A])
   final def bzmpop[A: Read[Bulk, _]](
       keys: OneOrMoreKeys,
       pop: Pop,
       count: PosInt,
       seconds: BlockingSeconds
   ): Single[Option[KV[Seq[(A, Double)]]]] =
-    Protocol("BZMPOP", seconds *: keys.value.length *: keys.value *: pop *: "COUNT" *: count *: EmptyTuple).using(keyedScoredSeq[A])
+    Protocol("BZMPOP", seconds *: keys.value.length *: keys.value *: pop *: "COUNT" *: count *: EmptyTuple).as(using keyedScoredSeq[A])
 }
 
 trait BSortedSetP extends BSortedSetBaseP with BSortedSetMPopP

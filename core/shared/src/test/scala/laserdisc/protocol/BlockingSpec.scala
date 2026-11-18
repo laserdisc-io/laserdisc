@@ -30,7 +30,7 @@ final class BlockingSpec extends BaseSpec {
   private val b = redis_8_10.blocking
 
   // as typed at the CLI
-  private def typed(words: String*): Protocol.Single[RESP] = Protocol(words.head, words.tail.toList).using(RESPRead.raw)
+  private def typed(words: String*): Protocol.Single[RESP] = Protocol(words.head, words.tail.toList).as(using RESPRead.raw)
 
   test("CLUSTER SETSLOT without TIMEOUT gets the 2 seconds Valkey waits for replicas, and SHUTDOWN without NOW or ABORT the 10 it waits") {
     assertEquals(Blocking.waitOf(laserdisc.valkey_8_0.setslot(Slot(1), ClusterP.SetSlotMode.node, NodeId.unsafeFrom("a" * 40))), 2.seconds)

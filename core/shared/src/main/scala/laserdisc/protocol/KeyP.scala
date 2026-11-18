@@ -339,7 +339,7 @@ trait KeyBaseP extends Features {
 
   final def dump(key: Key): Single[Option[Bulk]] = Protocol("DUMP", key).as[OrNullBulk[Bulk], Option[Bulk]]
 
-  final def exists(keys: OneOrMoreKeys): Single[Option[PosInt]] = Protocol("EXISTS", keys.value).using(zeroIsNone)
+  final def exists(keys: OneOrMoreKeys): Single[Option[PosInt]] = Protocol("EXISTS", keys.value).as(using zeroIsNone)
 
   // TODO check if we must support deletions via timeout < 0
   final def expire(key: Key, seconds: NonNegInt): Single[Boolean] = Protocol("EXPIRE", key *: seconds *: EmptyTuple).as[Num, Boolean]
@@ -492,7 +492,7 @@ trait KeyWaitAofP extends Features {
     * have passed. Replies with how many of each it reached
     */
   final def waitaof(local: NonNegInt, replicas: NonNegInt, timeout: PosLong): Single[(NonNegInt, NonNegInt)] =
-    Protocol("WAITAOF", local *: replicas *: timeout *: EmptyTuple).using(RESPRead.instance(KeyP.localAndReplicas))
+    Protocol("WAITAOF", local *: replicas *: timeout *: EmptyTuple).as(using RESPRead.instance(KeyP.localAndReplicas))
 }
 
 /** COPY to another database */

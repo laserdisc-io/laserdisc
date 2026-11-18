@@ -626,7 +626,8 @@ object ServerInspection {
       }
     } yield HotKeys(values, cpu.getOrElse(Nil), net.getOrElse(Nil))
   }
-  private[protocol] final val maybeHotKeys: RESPRead[Option[Seq[HotKeys]]] = RESPRead[OrNullBulk[Records], Option[Seq[HotKeys]]]
+  private[protocol] final val maybeHotKeys: RESPRead.Aux[OrNullBulk[Records], Option[Seq[HotKeys]]] =
+    RESPRead[OrNullBulk[Records], Option[Seq[HotKeys]]]
 
   private[protocol] final def argumentsOf(protocol: Single[Any]): List[String] =
     protocol.command :: protocol.parameters.toList.collect { case Bulk(s) => s }
@@ -639,9 +640,9 @@ trait SlowLogCommands {
   val help: Single[Seq[String]] = Protocol.help("SLOWLOG")
 
   /** The 10 most recent entries */
-  val get: Single[Seq[LogEntry6_2]]                = Protocol("SLOWLOG", "GET").using(RESPRead.instance(ServerInspection.logEntries6_2))
+  val get: Single[Seq[LogEntry6_2]]                = Protocol("SLOWLOG", "GET").as(using RESPRead.instance(ServerInspection.logEntries6_2))
   def get(count: PosInt): Single[Seq[LogEntry6_2]] =
-    Protocol("SLOWLOG", "GET" *: count *: EmptyTuple).using(RESPRead.instance(ServerInspection.logEntries6_2))
+    Protocol("SLOWLOG", "GET" *: count *: EmptyTuple).as(using RESPRead.instance(ServerInspection.logEntries6_2))
   val len: Single[NonNegLong] = Protocol("SLOWLOG", "LEN").as[Num, NonNegLong]
   val reset: Single[OK]       = Protocol("SLOWLOG", "RESET").as[Str, OK]
 }
@@ -650,9 +651,9 @@ trait SlowLogCommands {
 trait SlowLogCommands8_10 extends SlowLogCommands {
   import ServerInspection.LogEntry8_10
 
-  override val get: Single[Seq[LogEntry8_10]] = Protocol("SLOWLOG", "GET").using(RESPRead.instance(ServerInspection.logEntries8_10))
+  override val get: Single[Seq[LogEntry8_10]] = Protocol("SLOWLOG", "GET").as(using RESPRead.instance(ServerInspection.logEntries8_10))
   override def get(count: PosInt): Single[Seq[LogEntry8_10]] =
-    Protocol("SLOWLOG", "GET" *: count *: EmptyTuple).using(RESPRead.instance(ServerInspection.logEntries8_10))
+    Protocol("SLOWLOG", "GET" *: count *: EmptyTuple).as(using RESPRead.instance(ServerInspection.logEntries8_10))
 }
 
 /** SLOWLOG: Redis 6.2 */
@@ -677,7 +678,7 @@ trait MemoryCoreCommands extends Features {
   /** The memory allocator's own statistics, as text */
   val mallocstats: Single[String] = Protocol("MEMORY", "MALLOC-STATS").as[Bulk, String]
 
-  val stats: Single[MemoryStats] = Protocol("MEMORY", "STATS").using(RESPRead.instance(ServerInspection.memoryStats))
+  val stats: Single[MemoryStats] = Protocol("MEMORY", "STATS").as(using RESPRead.instance(ServerInspection.memoryStats))
 
   /** How many bytes the key and its value use, or `None` when it doesn't exist */
   def usage(key: Key): Single[Option[NonNegLong]] =
@@ -713,13 +714,13 @@ trait ModuleListCommands extends Features {
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("MODULE LIST")
 
-  val list: Single[Seq[ModuleInfo6_2]] = Protocol("MODULE", "LIST").using(RESPRead.instance(ServerInspection.moduleInfos6_2))
+  val list: Single[Seq[ModuleInfo6_2]] = Protocol("MODULE", "LIST").as(using RESPRead.instance(ServerInspection.moduleInfos6_2))
 }
 
 /** MODULE LIST with each module's path and arguments: Redis 7.0 */
 trait ModuleList7_0Commands extends ModuleListCommands {
   override val list: Single[Seq[ServerInspection.ModuleInfo7_0]] =
-    Protocol("MODULE", "LIST").using(RESPRead.instance(ServerInspection.moduleInfos7_0))
+    Protocol("MODULE", "LIST").as(using RESPRead.instance(ServerInspection.moduleInfos7_0))
 }
 
 /** MODULE: Redis 6.2. Servers refuse LOAD and UNLOAD unless they were started with `enable-module-command` */
@@ -762,7 +763,7 @@ trait LatencyLatestCommands extends Features {
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("LATENCY LATEST")
 
-  val latest: Single[Seq[LatencyEvent]] = Protocol("LATENCY", "LATEST").using(RESPRead.instance(ServerInspection.latencyEvents))
+  val latest: Single[Seq[LatencyEvent]] = Protocol("LATENCY", "LATEST").as(using RESPRead.instance(ServerInspection.latencyEvents))
 }
 
 /** LATENCY: Redis 6.2 */
@@ -781,7 +782,7 @@ trait LatencyCommands extends LatencyLatestCommands {
   def graph(event: Key): Single[String] = Protocol("LATENCY", "GRAPH" :: event.value :: Nil).as[Bulk, String]
 
   def history(event: Key): Single[Seq[LatencySample]] =
-    Protocol("LATENCY", "HISTORY" :: event.value :: Nil).using(RESPRead.instance(ServerInspection.latencySamples))
+    Protocol("LATENCY", "HISTORY" :: event.value :: Nil).as(using RESPRead.instance(ServerInspection.latencySamples))
 
   /** Forgets every event, or the given ones, and replies how many it forgot */
   val reset: Single[NonNegInt]                         = Protocol("LATENCY", "RESET").as[Num, NonNegInt]
@@ -796,9 +797,9 @@ trait LatencyHistogramCommands extends Features {
 
   /** The histogram of every command that ran, or of the given ones, by command name */
   val histogram: Single[Map[String, LatencyHistogram]] =
-    Protocol("LATENCY", "HISTOGRAM").using(RESPRead.instance(ServerInspection.latencyHistograms))
+    Protocol("LATENCY", "HISTOGRAM").as(using RESPRead.instance(ServerInspection.latencyHistograms))
   def histogram(commands: OneOrMore[Key]): Single[Map[String, LatencyHistogram]] =
-    Protocol("LATENCY", "HISTOGRAM" :: commands.value.map(_.value)).using(RESPRead.instance(ServerInspection.latencyHistograms))
+    Protocol("LATENCY", "HISTOGRAM" :: commands.value.map(_.value)).as(using RESPRead.instance(ServerInspection.latencyHistograms))
 }
 
 /** COMMAND without GETKEYS: Redis 6.2 */
@@ -814,13 +815,13 @@ trait CommandCoreCommands extends Features {
 
   /** The information of each command, or `None` for a name the server doesn't know */
   def info(names: OneOrMore[Key]): Single[Seq[Option[CommandInfo6_2]]] =
-    Protocol("COMMAND", "INFO" :: names.value.map(_.value)).using(RESPRead.instance(ServerInspection.commandInfos6_2))
+    Protocol("COMMAND", "INFO" :: names.value.map(_.value)).as(using RESPRead.instance(ServerInspection.commandInfos6_2))
 }
 
 /** COMMAND INFO with each command's tips, key specifications and subcommands: Redis 7.0 */
 trait CommandInfo7_0Commands extends CommandCoreCommands {
   override def info(names: OneOrMore[Key]): Single[Seq[Option[ServerInspection.CommandInfo7_0]]] =
-    Protocol("COMMAND", "INFO" :: names.value.map(_.value)).using(RESPRead.instance(ServerInspection.commandInfos7_0))
+    Protocol("COMMAND", "INFO" :: names.value.map(_.value)).as(using RESPRead.instance(ServerInspection.commandInfos7_0))
 }
 
 /** COMMAND: Redis 6.2 */
@@ -840,13 +841,14 @@ trait CommandListCommands extends Features {
     super.supported ++ List("COMMAND DOCS", "COMMAND GETKEYSANDFLAGS", "COMMAND LIST: ACLCAT FILTERBY MODULE PATTERN")
 
   /** The documentation of every command, or of the given ones, leaving out names the server doesn't know */
-  lazy val docs: Single[Seq[CommandDoc]] = Protocol("COMMAND", "DOCS").using(RESPRead.instance(ServerInspection.commandDocs))
+  lazy val docs: Single[Seq[CommandDoc]] = Protocol("COMMAND", "DOCS").as(using RESPRead.instance(ServerInspection.commandDocs))
   def docs(names: OneOrMore[Key]): Single[Seq[CommandDoc]] =
-    Protocol("COMMAND", "DOCS" :: names.value.map(_.value)).using(RESPRead.instance(ServerInspection.commandDocs))
+    Protocol("COMMAND", "DOCS" :: names.value.map(_.value)).as(using RESPRead.instance(ServerInspection.commandDocs))
 
   /** The keys a command would use, with what it would do to each, without running it */
   def getkeysandflags(command: Single[Any]): Single[Seq[KeyAndFlags]] =
-    Protocol("COMMAND", "GETKEYSANDFLAGS" :: ServerInspection.argumentsOf(command)).using(RESPRead.instance(ServerInspection.keysAndFlags))
+    Protocol("COMMAND", "GETKEYSANDFLAGS" :: ServerInspection.argumentsOf(command))
+      .as(using RESPRead.instance(ServerInspection.keysAndFlags))
 
   /** The names of every command, or of those the filter keeps */
   val list: Single[Seq[String]]                        = Protocol("COMMAND", "LIST").as[Arr.Of[Bulk], Seq[String]]
@@ -876,7 +878,7 @@ trait HotKeysCommands extends Features {
   val stop: Single[OK] = Protocol("HOTKEYS", "STOP").as[Str, OK]
 
   /** The reports of the tracking, or `None` when there's none to report */
-  val get: Single[Option[Seq[HotKeys]]] = Protocol("HOTKEYS", "GET").using(ServerInspection.maybeHotKeys)
+  val get: Single[Option[Seq[HotKeys]]] = Protocol("HOTKEYS", "GET").as(using ServerInspection.maybeHotKeys)
 
   /** Frees what the tracking used */
   val reset: Single[OK] = Protocol("HOTKEYS", "RESET").as[Str, OK]
@@ -898,9 +900,9 @@ trait CommandLogCommands extends Features {
 
   /** Every entry of the log, as its type says */
   def get[E](log: CommandLogType[E]): Single[Seq[E]] =
-    Protocol("COMMANDLOG", "GET" *: -1 *: log.name *: EmptyTuple).using(RESPRead.instance(log.entries))
+    Protocol("COMMANDLOG", "GET" *: -1 *: log.name *: EmptyTuple).as(using RESPRead.instance(log.entries))
   def get[E](log: CommandLogType[E], count: PosInt): Single[Seq[E]] =
-    Protocol("COMMANDLOG", "GET" *: count *: log.name *: EmptyTuple).using(RESPRead.instance(log.entries))
+    Protocol("COMMANDLOG", "GET" *: count *: log.name *: EmptyTuple).as(using RESPRead.instance(log.entries))
 
   def len(log: CommandLogType[?]): Single[NonNegLong] = Protocol("COMMANDLOG", "LEN" *: log.name *: EmptyTuple).as[Num, NonNegLong]
 

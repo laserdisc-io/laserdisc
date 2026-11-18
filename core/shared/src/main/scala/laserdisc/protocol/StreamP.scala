@@ -569,7 +569,9 @@ object StreamP {
     Read[Arr.Of[Arr.AsTuple[Bulk *: Arr.Of[EntryReply] *: EmptyTuple]], Seq[KV[Seq[Entry[A]]]]]
 
   // the streams' entries, or nil when there are none
-  private[protocol] final def maybeStreams[A: Read[Bulk, _]]: RESPRead[Option[Seq[KV[Seq[Entry[A]]]]]] =
+  private[protocol] final def maybeStreams[
+      A: Read[Bulk, _]
+  ]: RESPRead.Aux[OrNilArr[Arr.Of[Arr.AsTuple[Bulk *: Arr.Of[EntryReply] *: EmptyTuple]]], Option[Seq[KV[Seq[Entry[A]]]]]] =
     RESPRead[OrNilArr[Arr.Of[Arr.AsTuple[Bulk *: Arr.Of[EntryReply] *: EmptyTuple]]], Option[Seq[KV[Seq[Entry[A]]]]]]
 
   // Redis 6.2 replies with nil for each deleted entry it claims; Redis 7.0 leaves them out
@@ -585,7 +587,9 @@ object StreamP {
     }
 
   // the entries with XREADGROUP's CLAIM, by stream, or nil when there are none
-  private[protocol] final def maybeClaimed[A: Read[Bulk, _]]: RESPRead[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
+  private[protocol] final def maybeClaimed[
+      A: Read[Bulk, _]
+  ]: RESPRead.Aux[OrNilArr[Arr.Of[Arr.AsTuple[Bulk *: Arr.Of[ClaimedEntryReply] *: EmptyTuple]]], Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
     RESPRead[OrNilArr[Arr.Of[Arr.AsTuple[Bulk *: Arr.Of[ClaimedEntryReply] *: EmptyTuple]]], Option[Seq[KV[Seq[ClaimedEntry[A]]]]]]
 
   private[protocol] final def streamsParams[K](streams: OneOrMore[(Key, K)])(param: K => String): List[String] =
@@ -885,9 +889,9 @@ trait StreamBaseP extends Features {
   final def xlen(key: Key): Single[NonNegLong] = Protocol("XLEN", key).as[Num, NonNegLong]
 
   final def xrange[A: Read[Bulk, _]](key: Key, start: Bound, end: Bound): Single[Seq[Entry[A]]] =
-    Protocol("XRANGE", key.value :: start.param :: end.param :: Nil).using(entries[A])
+    Protocol("XRANGE", key.value :: start.param :: end.param :: Nil).as(using entries[A])
   final def xrange[A: Read[Bulk, _]](key: Key, start: Bound, end: Bound, count: PosLong): Single[Seq[Entry[A]]] =
-    Protocol("XRANGE", key.value :: start.param :: end.param :: "COUNT" :: Show[PosLong].show(count) :: Nil).using(entries[A])
+    Protocol("XRANGE", key.value :: start.param :: end.param :: "COUNT" :: Show[PosLong].show(count) :: Nil).as(using entries[A])
 
   /** XRANGE in pages of `count` entries, as a [[Loop]]: each page starts after the last entry of the one before, until a page comes short
     */
@@ -901,16 +905,16 @@ trait StreamBaseP extends Features {
   /** The streams' entries after the given ids, by stream, or `None` when none of them has any */
   final def xread[A: Read[Bulk, _]](streams: OneOrMore[(Key, From)]): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREAD", "STREAMS" :: streams.value.map(_._1.value) ++ streams.value.map(_._2.param))
-      .using(StreamP.maybeStreams[A])
+      .as(using StreamP.maybeStreams[A])
   final def xread[A: Read[Bulk, _]](streams: OneOrMore[(Key, From)], count: PosLong): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREAD", "COUNT" :: Show[PosLong].show(count) :: "STREAMS" :: streams.value.map(_._1.value) ++ streams.value.map(_._2.param))
-      .using(StreamP.maybeStreams[A])
+      .as(using StreamP.maybeStreams[A])
 
   /** XRANGE from the end: `end` is the larger bound */
   final def xrevrange[A: Read[Bulk, _]](key: Key, end: Bound, start: Bound): Single[Seq[Entry[A]]] =
-    Protocol("XREVRANGE", key.value :: end.param :: start.param :: Nil).using(entries[A])
+    Protocol("XREVRANGE", key.value :: end.param :: start.param :: Nil).as(using entries[A])
   final def xrevrange[A: Read[Bulk, _]](key: Key, end: Bound, start: Bound, count: PosLong): Single[Seq[Entry[A]]] =
-    Protocol("XREVRANGE", key.value :: end.param :: start.param :: "COUNT" :: Show[PosLong].show(count) :: Nil).using(entries[A])
+    Protocol("XREVRANGE", key.value :: end.param :: start.param :: "COUNT" :: Show[PosLong].show(count) :: Nil).as(using entries[A])
 
   /** XREVRANGE in pages of `count` entries, as a [[Loop]]: each page starts before the last entry of the one before, until a page comes
     * short
@@ -974,17 +978,17 @@ trait StreamGroupBaseP extends Features {
 
   /** How many entries are pending in the group, and for which consumers */
   final def xpending(key: Key, group: Key): Single[PendingSummary] =
-    Protocol("XPENDING", key.value :: group.value :: Nil).using(RESPRead.instance(StreamP.pendingSummary))
+    Protocol("XPENDING", key.value :: group.value :: Nil).as(using RESPRead.instance(StreamP.pendingSummary))
 
   /** The pending entries from `start` to `end`, at most `count`, for one consumer or all of them, and only those idle for at least
     * `idleMilliseconds`
     */
   final def xpending(key: Key, group: Key, start: Bound, end: Bound, count: PosLong): Single[Seq[PendingEntry]] =
     Protocol("XPENDING", key.value :: group.value :: start.param :: end.param :: Show[PosLong].show(count) :: Nil)
-      .using(RESPRead.instance(StreamP.pendingEntries))
+      .as(using RESPRead.instance(StreamP.pendingEntries))
   final def xpending(key: Key, group: Key, start: Bound, end: Bound, count: PosLong, consumer: Key): Single[Seq[PendingEntry]] =
     Protocol("XPENDING", key.value :: group.value :: start.param :: end.param :: Show[PosLong].show(count) :: consumer.value :: Nil)
-      .using(RESPRead.instance(StreamP.pendingEntries))
+      .as(using RESPRead.instance(StreamP.pendingEntries))
   final def xpending(
       key: Key,
       group: Key,
@@ -998,7 +1002,7 @@ trait StreamGroupBaseP extends Features {
       key.value :: group.value :: "IDLE" :: Show[NonNegLong]
         .show(idleMilliseconds) :: start.param :: end.param :: Show[PosLong].show(count) :: Nil
     )
-      .using(RESPRead.instance(StreamP.pendingEntries))
+      .as(using RESPRead.instance(StreamP.pendingEntries))
   final def xpending(
       key: Key,
       group: Key,
@@ -1012,7 +1016,7 @@ trait StreamGroupBaseP extends Features {
       "XPENDING",
       key.value :: group.value :: "IDLE" :: Show[NonNegLong]
         .show(idleMilliseconds) :: start.param :: end.param :: Show[PosLong].show(count) :: consumer.value :: Nil
-    ).using(RESPRead.instance(StreamP.pendingEntries))
+    ).as(using RESPRead.instance(StreamP.pendingEntries))
 
   private final def groupStreams(streams: OneOrMore[(Key, GroupFrom)]): List[String] =
     "STREAMS" :: streams.value.map(_._1.value) ++ streams.value.map(_._2.param)
@@ -1024,7 +1028,7 @@ trait StreamGroupBaseP extends Features {
       streams: OneOrMore[(Key, GroupFrom)]
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREADGROUP", "GROUP" :: group.value :: consumer.value :: groupStreams(streams))
-      .using(StreamP.maybeStreams[A])
+      .as(using StreamP.maybeStreams[A])
   final def xreadgroup[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1032,7 +1036,7 @@ trait StreamGroupBaseP extends Features {
       count: PosLong
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREADGROUP", "GROUP" :: group.value :: consumer.value :: "COUNT" :: Show[PosLong].show(count) :: groupStreams(streams))
-      .using(StreamP.maybeStreams[A])
+      .as(using StreamP.maybeStreams[A])
   final def xreadgroup[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1040,7 +1044,7 @@ trait StreamGroupBaseP extends Features {
       noAck: NoAck
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREADGROUP", "GROUP" :: group.value :: consumer.value :: Show[NoAck].show(noAck) :: groupStreams(streams))
-      .using(StreamP.maybeStreams[A])
+      .as(using StreamP.maybeStreams[A])
   final def xreadgroup[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1051,14 +1055,15 @@ trait StreamGroupBaseP extends Features {
     Protocol(
       "XREADGROUP",
       "GROUP" :: group.value :: consumer.value :: "COUNT" :: Show[PosLong].show(count) :: Show[NoAck].show(noAck) :: groupStreams(streams)
-    ).using(StreamP.maybeStreams[A])
+    ).as(using StreamP.maybeStreams[A])
 }
 
 /** XCLAIM, XAUTOCLAIM, XINFO and XSETID: Redis 6.2 */
 trait StreamClaimAndInfoBaseP extends Features {
   // what XCLAIM and XAUTOCLAIM reply with on Redis 6.2, which also takes what later versions reply with, so that a server can be upgraded
   // before the import moves on
-  protected def claimedEntries[A: Read[Bulk, _]]: RESPRead[Seq[StreamP.Entry[A]]] = RESPRead.instance(StreamP.claimedOrNil[A])
+  protected def claimedEntries[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[StreamP.Entry[A]]] =
+    RESPRead.anyReply(RESPRead.instance(StreamP.claimedOrNil[A]))
 
   import StreamP.{AutoClaimed6_2, ClaimOptions, ConsumerInfo6_2, Entry, GroupInfo6_2, Id, StreamInfo, StreamInfoFull6_2}
 
@@ -1086,7 +1091,7 @@ trait StreamClaimAndInfoBaseP extends Features {
       minIdleMilliseconds: NonNegLong,
       ids: OneOrMore[Id]
   ): Single[Seq[Entry[A]]] =
-    Protocol("XCLAIM", claim(key, group, consumer, minIdleMilliseconds, ids)).using(claimedEntries[A])
+    Protocol("XCLAIM", claim(key, group, consumer, minIdleMilliseconds, ids)).as(using claimedEntries[A])
   final def xclaim[A: Read[Bulk, _]](
       key: Key,
       group: Key,
@@ -1104,11 +1109,11 @@ trait StreamClaimAndInfoBaseP extends Features {
       ids: OneOrMore[Id],
       options: ClaimOptions
   ): Single[Seq[Entry[A]]] =
-    Protocol("XCLAIM", claim(key, group, consumer, minIdleMilliseconds, ids) ++ options.params).using(claimedEntries[A])
+    Protocol("XCLAIM", claim(key, group, consumer, minIdleMilliseconds, ids) ++ options.params).as(using claimedEntries[A])
 
   /** XCLAIM that replies with the ids only */
   final def xclaimjustid(key: Key, group: Key, consumer: Key, minIdleMilliseconds: NonNegLong, ids: OneOrMore[Id]): Single[Seq[Id]] =
-    Protocol("XCLAIM", claim(key, group, consumer, minIdleMilliseconds, ids) :+ "JUSTID").using(RESPRead.instance(StreamP.ids))
+    Protocol("XCLAIM", claim(key, group, consumer, minIdleMilliseconds, ids) :+ "JUSTID").as(using RESPRead.instance(StreamP.ids))
   final def xclaimjustid(key: Key, group: Key, consumer: Key, minIdleMilliseconds: NonNegLong, id: Id, ids: Id*): Single[Seq[Id]] =
     xclaimjustid(key, group, consumer, minIdleMilliseconds, OneOrMore.unsafeFrom(id :: ids.toList))
   final def xclaimjustid(
@@ -1120,7 +1125,7 @@ trait StreamClaimAndInfoBaseP extends Features {
       options: ClaimOptions
   ): Single[Seq[Id]] =
     Protocol("XCLAIM", (claim(key, group, consumer, minIdleMilliseconds, ids) ++ options.params) :+ "JUSTID")
-      .using(RESPRead.instance(StreamP.ids))
+      .as(using RESPRead.instance(StreamP.ids))
 
   private[protocol] final def autoclaim(key: Key, group: Key, consumer: Key, minIdleMilliseconds: NonNegLong, start: Id): List[String] =
     List(key.value, group.value, consumer.value, Show[NonNegLong].show(minIdleMilliseconds), Show[Id].show(start))
@@ -1134,7 +1139,7 @@ trait StreamClaimAndInfoBaseP extends Features {
       start: Id
   ): Single[AutoClaimed6_2[Entry[A]]] =
     Protocol("XAUTOCLAIM", autoclaim(key, group, consumer, minIdleMilliseconds, start))
-      .using(RESPRead.instance(StreamP.autoClaimed(StreamP.claimedOrNil[A])))
+      .as(using RESPRead.instance(StreamP.autoClaimed(StreamP.claimedOrNil[A])))
   def xautoclaim[A: Read[Bulk, _]](
       key: Key,
       group: Key,
@@ -1144,12 +1149,12 @@ trait StreamClaimAndInfoBaseP extends Features {
       count: PosLong
   ): Single[AutoClaimed6_2[Entry[A]]] =
     Protocol("XAUTOCLAIM", autoclaim(key, group, consumer, minIdleMilliseconds, start) ++ List("COUNT", Show[PosLong].show(count)))
-      .using(RESPRead.instance(StreamP.autoClaimed(StreamP.claimedOrNil[A])))
+      .as(using RESPRead.instance(StreamP.autoClaimed(StreamP.claimedOrNil[A])))
 
   /** XAUTOCLAIM that replies with the ids only */
   def xautoclaimjustid(key: Key, group: Key, consumer: Key, minIdleMilliseconds: NonNegLong, start: Id): Single[AutoClaimed6_2[Id]] =
     Protocol("XAUTOCLAIM", autoclaim(key, group, consumer, minIdleMilliseconds, start) :+ "JUSTID")
-      .using(RESPRead.instance(StreamP.autoClaimed(StreamP.ids)))
+      .as(using RESPRead.instance(StreamP.autoClaimed(StreamP.ids)))
   def xautoclaimjustid(
       key: Key,
       group: Key,
@@ -1162,25 +1167,25 @@ trait StreamClaimAndInfoBaseP extends Features {
       "XAUTOCLAIM",
       autoclaim(key, group, consumer, minIdleMilliseconds, start) ++ List("COUNT", Show[PosLong].show(count), "JUSTID")
     )
-      .using(RESPRead.instance(StreamP.autoClaimed(StreamP.ids)))
+      .as(using RESPRead.instance(StreamP.autoClaimed(StreamP.ids)))
 
   def xinfoconsumers(key: Key, group: Key): Single[Seq[ConsumerInfo6_2]] =
-    Protocol("XINFO", "CONSUMERS" :: key.value :: group.value :: Nil).using(RESPRead.instance(StreamP.consumerInfos6_2))
+    Protocol("XINFO", "CONSUMERS" :: key.value :: group.value :: Nil).as(using RESPRead.instance(StreamP.consumerInfos6_2))
 
   def xinfogroups(key: Key): Single[Seq[GroupInfo6_2]] =
-    Protocol("XINFO", "GROUPS" :: key.value :: Nil).using(RESPRead.instance(StreamP.groupInfos6_2))
+    Protocol("XINFO", "GROUPS" :: key.value :: Nil).as(using RESPRead.instance(StreamP.groupInfos6_2))
 
   final def xinfostream[A: Read[Bulk, _]](key: Key): Single[StreamInfo[A]] =
-    Protocol("XINFO", "STREAM" :: key.value :: Nil).using(RESPRead.instance(StreamP.streamInfo[A]))
+    Protocol("XINFO", "STREAM" :: key.value :: Nil).as(using RESPRead.instance(StreamP.streamInfo[A]))
 
   /** The stream with its entries and groups in full: the first 10 entries and pending entries of each group and consumer, or `count` of
     * them (0 for all of them)
     */
   def xinfostreamfull[A: Read[Bulk, _]](key: Key): Single[StreamInfoFull6_2[A]] =
-    Protocol("XINFO", "STREAM" :: key.value :: "FULL" :: Nil).using(RESPRead.instance(StreamP.streamInfoFull6_2[A]))
+    Protocol("XINFO", "STREAM" :: key.value :: "FULL" :: Nil).as(using RESPRead.instance(StreamP.streamInfoFull6_2[A]))
   def xinfostreamfull[A: Read[Bulk, _]](key: Key, count: NonNegLong): Single[StreamInfoFull6_2[A]] =
     Protocol("XINFO", "STREAM" :: key.value :: "FULL" :: "COUNT" :: Show[NonNegLong].show(count) :: Nil)
-      .using(RESPRead.instance(StreamP.streamInfoFull6_2[A]))
+      .as(using RESPRead.instance(StreamP.streamInfoFull6_2[A]))
 
   /** Sets the stream's last id, which new entries' ids must be after */
   final def xsetid(key: Key, lastId: Id): Single[OK] = Protocol("XSETID", key *: lastId *: EmptyTuple).as[Str, OK]
@@ -1271,19 +1276,19 @@ trait StreamRefPolicyP extends Features {
 
   /** Acknowledges the entries for the group and deletes them, with what it did to each */
   final def xackdel(key: Key, group: Key, ids: OneOrMore[Id]): Single[Seq[DeleteResult]] =
-    Protocol("XACKDEL", key.value :: group.value :: idsParams(ids)).using(results)
+    Protocol("XACKDEL", key.value :: group.value :: idsParams(ids)).as(using results)
   final def xackdel(key: Key, group: Key, id: Id, ids: Id*): Single[Seq[DeleteResult]] =
     xackdel(key, group, OneOrMore.unsafeFrom(id :: ids.toList))
   final def xackdel(key: Key, group: Key, ids: OneOrMore[Id], policy: RefPolicy): Single[Seq[DeleteResult]] =
-    Protocol("XACKDEL", key.value :: group.value :: Show[RefPolicy].show(policy) :: idsParams(ids)).using(results)
+    Protocol("XACKDEL", key.value :: group.value :: Show[RefPolicy].show(policy) :: idsParams(ids)).as(using results)
 
   /** Deletes the entries, with what it did to each */
   final def xdelex(key: Key, ids: OneOrMore[Id]): Single[Seq[DeleteResult]] =
-    Protocol("XDELEX", key.value :: idsParams(ids)).using(results)
+    Protocol("XDELEX", key.value :: idsParams(ids)).as(using results)
   final def xdelex(key: Key, id: Id, ids: Id*): Single[Seq[DeleteResult]] =
     xdelex(key, OneOrMore.unsafeFrom(id :: ids.toList))
   final def xdelex(key: Key, ids: OneOrMore[Id], policy: RefPolicy): Single[Seq[DeleteResult]] =
-    Protocol("XDELEX", key.value :: Show[RefPolicy].show(policy) :: idsParams(ids)).using(results)
+    Protocol("XDELEX", key.value :: Show[RefPolicy].show(policy) :: idsParams(ids)).as(using results)
 
   final def xtrim(key: Key, trim: Trim, policy: RefPolicy): Single[NonNegLong] =
     Protocol("XTRIM", key.value :: trim.params ++ List(Show[RefPolicy].show(policy))).as[Num, NonNegLong]
@@ -1360,7 +1365,7 @@ trait StreamReadGroupClaimP extends Features {
       keys: OneOrMoreKeys,
       minIdleMilliseconds: NonNegLong
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
-    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, Nil, Nil)).using(maybeClaimed[A])
+    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, Nil, Nil)).as(using maybeClaimed[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1368,7 +1373,7 @@ trait StreamReadGroupClaimP extends Features {
       minIdleMilliseconds: NonNegLong,
       count: PosLong
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
-    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, countParams(count), Nil)).using(maybeClaimed[A])
+    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, countParams(count), Nil)).as(using maybeClaimed[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1377,7 +1382,7 @@ trait StreamReadGroupClaimP extends Features {
       noAck: NoAck
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
     Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, Nil, List(Show[NoAck].show(noAck))))
-      .using(maybeClaimed[A])
+      .as(using maybeClaimed[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1387,7 +1392,7 @@ trait StreamReadGroupClaimP extends Features {
       noAck: NoAck
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
     Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, countParams(count), List(Show[NoAck].show(noAck))))
-      .using(maybeClaimed[A])
+      .as(using maybeClaimed[A])
 }
 
 /** XREAD and XREADGROUP with MAXCOUNT and MAXSIZE: Redis 8.10 */
@@ -1399,13 +1404,13 @@ trait StreamReadLimitsP extends Features {
 
   /** The streams' entries after the given ids, by stream, up to the limits for the whole read, or `None` when none of them has any */
   final def xread[A: Read[Bulk, _]](streams: OneOrMore[(Key, From)], limits: ReadLimits): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
-    Protocol("XREAD", limits.params ++ streamsParams(streams)(_.param)).using(maybeStreams[A])
+    Protocol("XREAD", limits.params ++ streamsParams(streams)(_.param)).as(using maybeStreams[A])
   final def xread[A: Read[Bulk, _]](
       streams: OneOrMore[(Key, From)],
       count: PosLong,
       limits: ReadLimits
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
-    Protocol("XREAD", limits.withCount(count) ++ streamsParams(streams)(_.param)).using(maybeStreams[A])
+    Protocol("XREAD", limits.withCount(count) ++ streamsParams(streams)(_.param)).as(using maybeStreams[A])
 
   private final def group(group: Key, consumer: Key): List[String] = List("GROUP", group.value, consumer.value)
 
@@ -1418,7 +1423,7 @@ trait StreamReadLimitsP extends Features {
       streams: OneOrMore[(Key, GroupFrom)],
       limits: ReadLimits
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
-    Protocol("XREADGROUP", this.group(group, consumer) ++ limits.params ++ streamsParams(streams)(_.param)).using(maybeStreams[A])
+    Protocol("XREADGROUP", this.group(group, consumer) ++ limits.params ++ streamsParams(streams)(_.param)).as(using maybeStreams[A])
   final def xreadgroup[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1427,7 +1432,7 @@ trait StreamReadLimitsP extends Features {
       limits: ReadLimits
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREADGROUP", this.group(group, consumer) ++ limits.withCount(count) ++ streamsParams(streams)(_.param))
-      .using(maybeStreams[A])
+      .as(using maybeStreams[A])
   final def xreadgroup[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1436,7 +1441,7 @@ trait StreamReadLimitsP extends Features {
       noAck: NoAck
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREADGROUP", this.group(group, consumer) ++ limits.params ++ (Show[NoAck].show(noAck) :: streamsParams(streams)(_.param)))
-      .using(maybeStreams[A])
+      .as(using maybeStreams[A])
   final def xreadgroup[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1448,7 +1453,7 @@ trait StreamReadLimitsP extends Features {
     Protocol(
       "XREADGROUP",
       this.group(group, consumer) ++ limits.withCount(count) ++ (Show[NoAck].show(noAck) :: streamsParams(streams)(_.param))
-    ).using(maybeStreams[A])
+    ).as(using maybeStreams[A])
 
   /** XREADGROUP with CLAIM, up to the limits for the whole read */
   final def xreadgroupclaim[A: Read[Bulk, _]](
@@ -1458,7 +1463,7 @@ trait StreamReadLimitsP extends Features {
       minIdleMilliseconds: NonNegLong,
       limits: ReadLimits
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
-    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, limits.params, Nil)).using(maybeClaimed[A])
+    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, limits.params, Nil)).as(using maybeClaimed[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1468,7 +1473,7 @@ trait StreamReadLimitsP extends Features {
       limits: ReadLimits
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
     Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, limits.withCount(count), Nil))
-      .using(maybeClaimed[A])
+      .as(using maybeClaimed[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1478,7 +1483,7 @@ trait StreamReadLimitsP extends Features {
       noAck: NoAck
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
     Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, limits.params, List(Show[NoAck].show(noAck))))
-      .using(maybeClaimed[A])
+      .as(using maybeClaimed[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1491,7 +1496,7 @@ trait StreamReadLimitsP extends Features {
     Protocol(
       "XREADGROUP",
       claimParams(group, consumer, minIdleMilliseconds, keys, limits.withCount(count), List(Show[NoAck].show(noAck)))
-    ).using(maybeClaimed[A])
+    ).as(using maybeClaimed[A])
 }
 
 /** XGROUP CREATE and XGROUP SETID with ENTRIESREAD: Redis 7.0 */
@@ -1517,7 +1522,8 @@ trait StreamGroupEntriesReadP extends Features {
 trait StreamClaimDeletedP extends StreamClaimAndInfoBaseP {
   import StreamP.{AutoClaimed7_0, Entry, Id}
 
-  override protected def claimedEntries[A: Read[Bulk, _]]: RESPRead[Seq[StreamP.Entry[A]]] = RESPRead.instance(StreamP.entries[A])
+  override protected def claimedEntries[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[StreamP.Entry[A]]] =
+    RESPRead.anyReply(RESPRead.instance(StreamP.entries[A]))
 
   override def xautoclaim[A: Read[Bulk, _]](
       key: Key,
@@ -1527,7 +1533,7 @@ trait StreamClaimDeletedP extends StreamClaimAndInfoBaseP {
       start: Id
   ): Single[AutoClaimed7_0[Entry[A]]] =
     Protocol("XAUTOCLAIM", autoclaim(key, group, consumer, minIdleMilliseconds, start))
-      .using(RESPRead.instance(StreamP.autoClaimedWithDeleted(StreamP.entries[A])))
+      .as(using RESPRead.instance(StreamP.autoClaimedWithDeleted(StreamP.entries[A])))
   override def xautoclaim[A: Read[Bulk, _]](
       key: Key,
       group: Key,
@@ -1537,7 +1543,7 @@ trait StreamClaimDeletedP extends StreamClaimAndInfoBaseP {
       count: PosLong
   ): Single[AutoClaimed7_0[Entry[A]]] =
     Protocol("XAUTOCLAIM", autoclaim(key, group, consumer, minIdleMilliseconds, start) ++ List("COUNT", Show[PosLong].show(count)))
-      .using(RESPRead.instance(StreamP.autoClaimedWithDeleted(StreamP.entries[A])))
+      .as(using RESPRead.instance(StreamP.autoClaimedWithDeleted(StreamP.entries[A])))
   override def xautoclaimjustid(
       key: Key,
       group: Key,
@@ -1546,7 +1552,7 @@ trait StreamClaimDeletedP extends StreamClaimAndInfoBaseP {
       start: Id
   ): Single[AutoClaimed7_0[Id]] =
     Protocol("XAUTOCLAIM", autoclaim(key, group, consumer, minIdleMilliseconds, start) :+ "JUSTID")
-      .using(RESPRead.instance(StreamP.autoClaimedWithDeleted(StreamP.ids)))
+      .as(using RESPRead.instance(StreamP.autoClaimedWithDeleted(StreamP.ids)))
   override def xautoclaimjustid(
       key: Key,
       group: Key,
@@ -1559,7 +1565,7 @@ trait StreamClaimDeletedP extends StreamClaimAndInfoBaseP {
       "XAUTOCLAIM",
       autoclaim(key, group, consumer, minIdleMilliseconds, start) ++ List("COUNT", Show[PosLong].show(count), "JUSTID")
     )
-      .using(RESPRead.instance(StreamP.autoClaimedWithDeleted(StreamP.ids)))
+      .as(using RESPRead.instance(StreamP.autoClaimedWithDeleted(StreamP.ids)))
 }
 
 /** XINFO GROUPS and XINFO STREAM FULL as they reply from Redis 7.0, with how many entries each group read and how far behind it is */
@@ -1567,12 +1573,12 @@ trait StreamInfo7_0P extends StreamClaimAndInfoBaseP {
   import StreamP.{GroupInfo7_0, StreamInfoFull7_0}
 
   override def xinfogroups(key: Key): Single[Seq[GroupInfo7_0]] =
-    Protocol("XINFO", "GROUPS" :: key.value :: Nil).using(RESPRead.instance(StreamP.groupInfos7_0))
+    Protocol("XINFO", "GROUPS" :: key.value :: Nil).as(using RESPRead.instance(StreamP.groupInfos7_0))
   override def xinfostreamfull[A: Read[Bulk, _]](key: Key): Single[StreamInfoFull7_0[A]] =
-    Protocol("XINFO", "STREAM" :: key.value :: "FULL" :: Nil).using(RESPRead.instance(StreamP.streamInfoFull7_0[A]))
+    Protocol("XINFO", "STREAM" :: key.value :: "FULL" :: Nil).as(using RESPRead.instance(StreamP.streamInfoFull7_0[A]))
   override def xinfostreamfull[A: Read[Bulk, _]](key: Key, count: NonNegLong): Single[StreamInfoFull7_0[A]] =
     Protocol("XINFO", "STREAM" :: key.value :: "FULL" :: "COUNT" :: Show[NonNegLong].show(count) :: Nil)
-      .using(RESPRead.instance(StreamP.streamInfoFull7_0[A]))
+      .as(using RESPRead.instance(StreamP.streamInfoFull7_0[A]))
 }
 
 /** XINFO CONSUMERS and XINFO STREAM FULL as they reply from Redis 7.2, with when each consumer last read something */
@@ -1580,12 +1586,12 @@ trait StreamInfo7_2P extends StreamInfo7_0P {
   import StreamP.{ConsumerInfo7_2, StreamInfoFull7_2}
 
   override def xinfoconsumers(key: Key, group: Key): Single[Seq[ConsumerInfo7_2]] =
-    Protocol("XINFO", "CONSUMERS" :: key.value :: group.value :: Nil).using(RESPRead.instance(StreamP.consumerInfos7_2))
+    Protocol("XINFO", "CONSUMERS" :: key.value :: group.value :: Nil).as(using RESPRead.instance(StreamP.consumerInfos7_2))
   override def xinfostreamfull[A: Read[Bulk, _]](key: Key): Single[StreamInfoFull7_2[A]] =
-    Protocol("XINFO", "STREAM" :: key.value :: "FULL" :: Nil).using(RESPRead.instance(StreamP.streamInfoFull7_2[A]))
+    Protocol("XINFO", "STREAM" :: key.value :: "FULL" :: Nil).as(using RESPRead.instance(StreamP.streamInfoFull7_2[A]))
   override def xinfostreamfull[A: Read[Bulk, _]](key: Key, count: NonNegLong): Single[StreamInfoFull7_2[A]] =
     Protocol("XINFO", "STREAM" :: key.value :: "FULL" :: "COUNT" :: Show[NonNegLong].show(count) :: Nil)
-      .using(RESPRead.instance(StreamP.streamInfoFull7_2[A]))
+      .as(using RESPRead.instance(StreamP.streamInfoFull7_2[A]))
 }
 
 trait StreamP

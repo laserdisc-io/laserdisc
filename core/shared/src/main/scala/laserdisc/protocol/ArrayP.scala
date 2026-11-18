@@ -262,9 +262,9 @@ trait ArrayP extends Features {
       .as[Arr.Of[Arr.AsTuple[Num *: Bulk *: EmptyTuple]], Seq[(NonNegLong, A)]]
 
   /** Fails with an error when the key doesn't exist */
-  final def arinfo(key: Key): Single[Info]                 = Protocol("ARINFO", key).using(RESPRead.instance(ArrayP.infoRead))
+  final def arinfo(key: Key): Single[Info]                 = Protocol("ARINFO", key).as(using RESPRead.instance(ArrayP.infoRead))
   final def arinfo(key: Key, full: Full): Single[FullInfo] =
-    Protocol("ARINFO", key *: full *: EmptyTuple).using(RESPRead.instance(ArrayP.fullInfoRead))
+    Protocol("ARINFO", key *: full *: EmptyTuple).as(using RESPRead.instance(ArrayP.fullInfoRead))
 
   /** Sets the values one after the other from the insert position of `arseek`, with the index of the last */
   final def arinsert[A: Show](key: Key, values: OneOrMore[A]): Single[NonNegLong] =

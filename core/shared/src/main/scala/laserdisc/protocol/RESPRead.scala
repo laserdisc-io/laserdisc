@@ -139,6 +139,13 @@ object RESPRead {
 
   implicit final def derive[A: RESPSub, B](implicit R: Read[A, B]): RESPRead.Aux[A, B] = instance(R)
 
+  // the same reader, saying only that it reads some reply: for readers that differ in the kind they read, from one version to the next
+  private[laserdisc] final def anyReply[B](R: RESPRead[B]): RESPRead.Aux[RESP, B] =
+    new RESPRead[B] {
+      override final type Sub = RESP
+      override final def read(resp: RESP): Maybe[B] = R.read(resp)
+    }
+
   /** Reads OK as `None`, and a message as `Some`, for commands that reply OK when all is well and explain otherwise (e.g. ACL DRYRUN) */
   private[laserdisc] final val okOrMessage: RESPRead.Aux[RESP, Option[String]] =
     new RESPRead[Option[String]] {

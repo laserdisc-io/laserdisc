@@ -116,34 +116,23 @@ object Protocol {
       private final val l: L
   ) { self =>
 
-    /** The command, with its reply read as a `B`: a command can only be made for a reply there's a way to read.
+    /** The command, with its reply read as a `B`: a command can only be made for a reply there's a way to read. To read it some other way,
+      * pass a reader, as in `as(using reader)`.
       *
       * @tparam A
       *   The kind of reply the server sends, such as [[Bulk]] or [[Num]]
       * @tparam B
       *   The type to read it as
       */
-    final def as[A, B](implicit R: RESPRead.Aux[A, B]): Single[B] = asRESP2[A, B]
-
-    /** As `as`, saying the command works with either protocol, RESP2 or RESP3, as most do */
-    final def asRESP2[A, B](implicit R: RESPRead.Aux[A, B]): Single[B] = usingRESP2(R)
-
-    /** As `as`, for a command that only works under RESP3: only a client that speaks RESP3 sends it */
-    final def asRESP3[A, B](implicit R: RESPRead.Aux[A, B]): Single[B] { type Needs = RESPVersion.RESP3 } = usingRESP3(R)
-
-    /** The command, with its reply read by `R` */
-    final def using[B](R: RESPRead[B]): Single[B] = usingRESP2(R)
-
-    /** As `using`, saying the command works with either protocol, RESP2 or RESP3, as most do */
-    final def usingRESP2[B](R: RESPRead[B]): Single[B] =
+    final def as[A, B](implicit R: RESPRead.Aux[A, B]): Single[B] =
       new Single[B] {
         override final val command: String              = self.command
         override final val parameters: Seq[Bulk]        = RESPParamWrite[L].write(l)
         override final def decode(resp: RESP): Maybe[B] = R.read(resp)
       }
 
-    /** As `using`, for a command that only works under RESP3: only a client that speaks RESP3 sends it */
-    final def usingRESP3[B](R: RESPRead[B]): Single[B] { type Needs = RESPVersion.RESP3 } =
+    /** As `as`, for a command that only works under RESP3: only a client that speaks RESP3 sends it */
+    final def asRESP3[A, B](implicit R: RESPRead.Aux[A, B]): Single[B] { type Needs = RESPVersion.RESP3 } =
       new Single[B] {
         override type Needs = RESPVersion.RESP3
         override final val command: String              = self.command
@@ -209,7 +198,7 @@ object Protocol {
     }
 
   /** Starts a command of your own, named `cmd`, with the parameters `l`, which a [[RESPParamWrite]] writes as the strings the server gets.
-    * Finish it with `as[A, B]`, to read its reply as a `B`, or with `using`. For a transaction, see [[multi]].
+    * Finish it with `as[A, B]`, to read its reply as a `B`, or with `as(using reader)`. For a transaction, see [[multi]].
     *
     * {{{
     * val echo: Protocol[String] = Protocol("ECHO", "hello").as[Bulk, String]

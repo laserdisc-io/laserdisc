@@ -283,7 +283,7 @@ trait SortedSetBaseP extends Features {
   final def zaddchincr[A: Show](key: Key, flag: Flag, member: A, increment: NonZeroDouble): Single[Option[Double]] =
     Protocol("ZADD", key *: flag.params *: "CH" *: "INCR" *: increment *: member *: EmptyTuple).as[OrNullBulk[Bulk], Option[Double]]
 
-  final def zcard(key: Key): Single[Option[PosInt]] = Protocol("ZCARD", key *: EmptyTuple).using(zeroIsNone)
+  final def zcard(key: Key): Single[Option[PosInt]] = Protocol("ZCARD", key *: EmptyTuple).as(using zeroIsNone)
 
   final def zcount(key: Key, range: ScoreRange): Single[NonNegInt] =
     Protocol("ZCOUNT", key *: range.min *: range.max *: EmptyTuple).as[Num, NonNegInt]
@@ -366,16 +366,16 @@ trait SortedSetBaseP extends Features {
   final def zmscore[A: Show](key: Key, member: A, members: A*): Single[Seq[Option[Double]]] =
     zmscore(key, OneOrMore.unsafeFrom(member :: members.toList))
 
-  final def zpopmax[A: Read[Bulk, _]](key: Key): Single[Option[(A, Double)]]             = Protocol("ZPOPMAX", key).using(firstScored[A])
+  final def zpopmax[A: Read[Bulk, _]](key: Key): Single[Option[(A, Double)]]             = Protocol("ZPOPMAX", key).as(using firstScored[A])
   final def zpopmax[A: Read[Bulk, _]](key: Key, count: PosInt): Single[Seq[(A, Double)]] =
     Protocol("ZPOPMAX", key *: count *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
 
-  final def zpopmin[A: Read[Bulk, _]](key: Key): Single[Option[(A, Double)]]             = Protocol("ZPOPMIN", key).using(firstScored[A])
+  final def zpopmin[A: Read[Bulk, _]](key: Key): Single[Option[(A, Double)]]             = Protocol("ZPOPMIN", key).as(using firstScored[A])
   final def zpopmin[A: Read[Bulk, _]](key: Key, count: PosInt): Single[Seq[(A, Double)]] =
     Protocol("ZPOPMIN", key *: count *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
 
   final def zrandmember[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
-    Protocol("ZRANDMEMBER", key).using(RESPRead.instance(SortedSetP.oneMember[A]))
+    Protocol("ZRANDMEMBER", key).as(using RESPRead.instance(SortedSetP.oneMember[A]))
   final def zrandmembers[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[A]] =
     Protocol("ZRANDMEMBER", key *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
   final def zrandmemberswithscores[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[(A, Double)]] =
@@ -625,9 +625,9 @@ trait SortedSetMPopP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("ZMPOP: COUNT MAX MIN")
 
   final def zmpop[A: Read[Bulk, _]](keys: OneOrMoreKeys, pop: Pop): Single[Option[KV[Seq[(A, Double)]]]] =
-    Protocol("ZMPOP", keys.value.length *: keys.value *: pop *: EmptyTuple).using(keyedScoredSeq[A])
+    Protocol("ZMPOP", keys.value.length *: keys.value *: pop *: EmptyTuple).as(using keyedScoredSeq[A])
   final def zmpop[A: Read[Bulk, _]](keys: OneOrMoreKeys, pop: Pop, count: PosInt): Single[Option[KV[Seq[(A, Double)]]]] =
-    Protocol("ZMPOP", keys.value.length *: keys.value *: pop *: "COUNT" *: count *: EmptyTuple).using(keyedScoredSeq[A])
+    Protocol("ZMPOP", keys.value.length *: keys.value *: pop *: "COUNT" *: count *: EmptyTuple).as(using keyedScoredSeq[A])
 }
 
 /** ZRANK and ZREVRANK with WITHSCORE: Redis 7.2 */
@@ -637,10 +637,10 @@ trait SortedSetRankWithScoreP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("ZRANK: WITHSCORE", "ZREVRANK: WITHSCORE")
 
   final def zrankwithscore[A: Show](key: Key, member: A): Single[Option[(NonNegInt, Double)]] =
-    Protocol("ZRANK", key *: member *: "WITHSCORE" *: EmptyTuple).using(rankWithScore)
+    Protocol("ZRANK", key *: member *: "WITHSCORE" *: EmptyTuple).as(using rankWithScore)
 
   final def zrevrankwithscore[A: Show](key: Key, member: A): Single[Option[(NonNegInt, Double)]] =
-    Protocol("ZREVRANK", key *: member *: "WITHSCORE" *: EmptyTuple).using(rankWithScore)
+    Protocol("ZREVRANK", key *: member *: "WITHSCORE" *: EmptyTuple).as(using rankWithScore)
 }
 
 /** ZSCAN with NOSCORES: Valkey 8.0 */

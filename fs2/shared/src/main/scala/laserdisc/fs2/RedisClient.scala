@@ -560,7 +560,7 @@ object RedisClient {
                     .flatMap {
                       // a reader that throws, as one of the caller's own can, fails only its own request
                       case Right((request, Some(replies))) =>
-                        val decoded = Either.catchNonFatal(request.protocol.decodeReplies(replies)).flatten
+                        val decoded = Either.catchNonFatal(request.protocol.decodeReplies(replies, speaking)).flatten
                         isSetup(request).flatTap { toSetup =>
                           watch(connection, request, replies) >> keep(request, replies).unlessA(toSetup) >> request.callback(decoded)
                         }

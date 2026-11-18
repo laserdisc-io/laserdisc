@@ -693,7 +693,7 @@ trait ClientTrackingCommands extends Features {
   def tracking(options: TrackingOptions): Single[OK] = Protocol("CLIENT", "TRACKING" :: "ON" :: options.params).as[Str, OK]
 
   /** Tracking whose notices come on this connection, which needs a client that speaks RESP3 */
-  def tracking(options: TrackingOptionsHere): Single[OK] { type Needs = RESPVersion.RESP3 } =
+  def tracking(options: TrackingOptionsHere): Single.RESP3[OK] =
     Protocol("CLIENT", "TRACKING" :: "ON" :: options.params).asRESP3[Str, OK]
 
   val trackingoff: Single[OK] = Protocol("CLIENT", "TRACKING" :: "OFF" :: Nil).as[Str, OK]
@@ -746,13 +746,13 @@ trait ClientDragonflyTrackingCommands extends Features {
   override private[laserdisc] def supported: List[String] =
     super.supported ++ List("CLIENT CACHING: NO YES", "CLIENT TRACKING: NOLOOP OFF ON OPTIN OPTOUT")
 
-  def tracking(options: DragonflyTrackingOptions): Single[OK] { type Needs = RESPVersion.RESP3 } =
+  def tracking(options: DragonflyTrackingOptions): Single.RESP3[OK] =
     Protocol("CLIENT", "TRACKING" :: "ON" :: options.params).asRESP3[Str, OK]
 
   val trackingoff: Single[OK] = Protocol("CLIENT", "TRACKING" :: "OFF" :: Nil).as[Str, OK]
 
   /** Whether the next command's keys are tracked, with tracking turned on with OPTIN or OPTOUT */
-  def caching(on: Boolean): Single[OK] { type Needs = RESPVersion.RESP3 } =
+  def caching(on: Boolean): Single.RESP3[OK] =
     Protocol("CLIENT", "CACHING" :: (if (on) "YES" else "NO") :: Nil).asRESP3[Str, OK]
 }
 

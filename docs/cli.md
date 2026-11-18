@@ -64,6 +64,25 @@ sbt "cli/run redis.internal 6380 --tls --cacert ca.pem"
 `--insecure` connects without checking the server's certificate at all. Use it
 only to try things out: anyone between you and the server could pose as it.
 
+The prompt speaks [RESP2](commands.md#replies) with the server. To speak RESP3,
+add `-3` (or `--resp3`). Replies then come as RESP3 has them, such as maps,
+sets and doubles, and `CLIENT TRACKING ON` works on the prompt's own
+connection: after you type it, the server tells the prompt when a key you read
+changes, and the prompt shows it as it comes:
+
+```
+localhost:6379> CLIENT TRACKING ON
+<<< OK - [0.31ms]
+localhost:6379> GET greeting
+<<< "hello world" - [0.40ms]
+localhost:6379>
+<<< invalidate: greeting
+localhost:6379>
+```
+
+`<<< invalidate: everything` means that any key you read may have changed, as
+after the prompt connects again.
+
 `--help` lists the options. A mistake in them shows what's wrong, followed by
 the same list.
 
@@ -100,7 +119,7 @@ commands that would break that:
   channel.
 - `SYNC`, `PSYNC` and `REPLCONF`, which are for replicas.
 - `CLIENT REPLY OFF` and `CLIENT REPLY SKIP`, as the server would stop replying.
-- `HELLO 3`, as the prompt reads replies in [RESP2](commands.md#replies), and
+- `HELLO 3` without `-3`, as the prompt then reads replies in RESP2, and
   `HELLO 3` would switch to RESP3.
 - `RESET`, as it would log out and go back to database 0.
 - `QUIT`, as the server would close the connection.

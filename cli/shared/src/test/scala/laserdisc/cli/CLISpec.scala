@@ -100,6 +100,12 @@ final class CLISpec extends CatsEffectSuite {
     assertEquals(CLI.impl.options(List("localhost", "6379", "-a", "secret")).map(_.credentials), Right(Some(Credentials("secret"))))
   }
 
+  test("speaks RESP2, or RESP3 given -3 or --resp3") {
+    assertEquals(CLI.impl.options(List("localhost", "6379")).map(_.resp3), Right(false))
+    assertEquals(CLI.impl.options(List("localhost", "6379", "-3")).map(_.resp3), Right(true))
+    assertEquals(CLI.impl.options(List("localhost", "6379", "--resp3")).map(_.resp3), Right(true))
+  }
+
   test("connects with TLS given --tls, trusting what the system trusts, the authorities of --cacert or, with --insecure, anything") {
     def tls(options: String*) = CLI.impl.options(List("localhost", "6379") ++ options).map(_.tls)
     assertEquals(tls(), Right(None))
@@ -335,7 +341,7 @@ final class CLISpec extends CatsEffectSuite {
       "REPLCONF ACK 0"     -> "REPLCONF isn't supported here, as it's for replicas, and some of its forms get no reply",
       "client reply off"   -> "client reply off isn't supported here, as the server would stop replying",
       "CLIENT REPLY SKIP"  -> "CLIENT REPLY SKIP isn't supported here, as the server would stop replying",
-      "HELLO 3 SETNAME me" -> "HELLO 3 isn't supported here, as the prompt reads RESP2 replies only",
+      "HELLO 3 SETNAME me" -> "HELLO 3 isn't supported here, as the prompt speaks RESP2. Start the prompt with -3 to speak RESP3",
       "QUIT"               -> "QUIT isn't supported here, as the server would close the connection. To leave, press Ctrl-D",
       "AUTH me secret"     ->
         "AUTH isn't supported here, as a new connection would forget it. Start the prompt with -a, and --user if there's one",
@@ -363,6 +369,63 @@ final class CLISpec extends CatsEffectSuite {
               allowed.map(line => s"$prompt<<< ${line.split(' ').head} - []\n").mkString + prompt + "\n"
           )
           sent.get.assertEquals(allowed.map(_.split(' ').head))
+        }
+      }
+    }
+  }
+
+  private val helloReply = "%1\r\n+proto\r\n:3\r\n"
+
+  private def notice(key: String): String = s">2\r\n$$10\r\ninvalidate\r\n*1\r\n${bulk(key)}"
+
+  test("given -3, it says HELLO 3 when it connects, and HELLO 3 typed is sent, with its reply shown as RESP3 has it") {
+    IO.ref(List.empty[String]).flatMap { sent =>
+      val resp3 = FakeRedisServer { (_, commands) =>
+        commands.evalMap {
+          case Arr(Bulk("HELLO") :: Bulk(v) :: _) => sent.update(_ :+ s"HELLO $v").as(helloReply)
+          case Arr(Bulk(name) :: _)               => sent.update(_ :+ name).as(s"+$name\r\n")
+          case other                              => IO.raiseError(new Exception(s"unexpected command $other"))
+        }
+      }
+      resp3.use { port =>
+        session(List("127.0.0.1", port.value.toString, "-3"), "HELLO 3", "PING").flatMap { case (code, screen) =>
+          val prompt = s"127.0.0.1:${port.value}> "
+          assertEquals(code, ExitCode.Success)
+          assertEquals(afterLogo(screen), s"$prompt<<< 1# proto => (integer) 3 - []\n$prompt<<< PING - []\n$prompt\n")
+          sent.get.assertEquals(List("HELLO 3", "HELLO 3", "PING"))
+        }
+      }
+    }
+  }
+
+  test("given -3, it shows the tracking notices that come at the prompt, once CLIENT TRACKING ON is typed, and prompts again") {
+    // GET's reply, and a moment later a notice for its key: the first comes before tracking is on, and isn't shown
+    val tracking = FakeRedisServer { (_, commands) =>
+      commands.flatMap {
+        case Arr(Bulk("HELLO") :: _)          => Stream.emit(helloReply)
+        case Arr(Bulk("GET") :: Bulk(k) :: _) => Stream.emit(bulk("v")) ++ Stream.sleep_[IO](300.millis) ++ Stream.emit(notice(k))
+        case Arr(Bulk(name) :: _)             => Stream.emit(if (name == "CLIENT") "+OK\r\n" else s"+$name\r\n")
+        case other                            => Stream.raiseError[IO](new Exception(s"unexpected command $other"))
+      }
+    }
+    tracking.use { port =>
+      IO.ref(Vector.empty[Byte]).flatMap { screen =>
+        // the last line comes a second later, so that the notice comes while the prompt waits for it
+        val typed = Stream.chunk(Chunk.array("GET a\nCLIENT TRACKING ON\nGET b\n".getBytes(UTF_8))).covary[IO] ++
+          Stream.sleep_[IO](1.second) ++ Stream.chunk(Chunk.array("PING".getBytes(UTF_8)))
+        val shown = (bytes: Stream[IO, Byte]) => bytes.chunks.foreach(chunk => screen.update(_ ++ chunk.toList))
+
+        CLI.impl.session(List("127.0.0.1", port.value.toString, "-3"), Map.empty, typed, shown, 20.seconds).flatMap { code =>
+          screen.get.map { bytes =>
+            val prompt = s"127.0.0.1:${port.value}> "
+            val v      = "\"v\""
+            assertEquals(code, ExitCode.Success)
+            assertEquals(
+              afterLogo(new String(bytes.toArray, UTF_8).replaceAll("\\[[0-9.,]+ms\\]", "[]")),
+              s"$prompt<<< $v - []\n$prompt<<< OK - []\n$prompt<<< $v - []\n$prompt\n<<< invalidate: b\n$prompt" +
+                s"<<< PING - []\n$prompt\n"
+            )
+          }
         }
       }
     }

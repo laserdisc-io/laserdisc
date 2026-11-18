@@ -32,21 +32,33 @@ import scala.concurrent.duration.*
 
 final class RedisRedisSubscriberSpec extends RedisSubscriberSpec(LiveServers.port(6379), "redis") {
   since[Redis7_0]("a redis client is told which keys it read changed")(v => tracking(v.client))
+  test("a redis client speaking RESP3 is told which keys it read changed, on its own connection")(
+    trackingHere(laserdisc.redis_6_2.client.tracking(laserdisc.redis_6_2.servertypes.trackingOptions.here))
+  )
   since[Redis7_0]("a redis client reads messages of shard channels")(v => shards(v))
   test("a redis client is told about a wrong password")(wrongPassword())
 }
 final class KeyDbRedisSubscriberSpec extends RedisSubscriberSpec(LiveServers.port(6380), "keyDb") {
   test("a keyDb client is told which keys it read changed")(tracking(laserdisc.redis_6_2.client))
+  test("a keyDb client speaking RESP3 is told which keys it read changed, on its own connection")(
+    trackingHere(laserdisc.redis_6_2.client.tracking(laserdisc.redis_6_2.servertypes.trackingOptions.here))
+  )
   test("a keyDb client is told about a wrong password")(wrongPassword())
 }
 final class ValkeyRedisSubscriberSpec extends RedisSubscriberSpec(LiveServers.port(6381), "valkey") {
   since[Valkey7_2]("a valkey client is told which keys it read changed")(v => tracking(v.client))
+  test("a valkey client speaking RESP3 is told which keys it read changed, on its own connection")(
+    trackingHere(laserdisc.redis_6_2.client.tracking(laserdisc.redis_6_2.servertypes.trackingOptions.here))
+  )
   since[Valkey7_2]("a valkey client reads messages of shard channels")(v => shards(v))
   test("a valkey client is told about a wrong password")(wrongPassword())
 }
 final class DragonflyRedisSubscriberSpec
     extends RedisSubscriberSpec(LiveServers.port(6382), "dragonfly", laserdisc.dragonfly_2_0.connection) {
   test("a dragonfly client reads messages of shard channels")(shards(laserdisc.dragonfly_2_0))
+  test("a dragonfly client speaking RESP3 is told which keys it read changed, on its own connection")(
+    trackingHere(laserdisc.dragonfly_2_0.client.tracking(laserdisc.dragonfly_2_0.servertypes.trackingOptions.here))
+  )
 }
 
 // `connection` is the server's own HELLO, as Dragonfly's reply has no modules
@@ -66,6 +78,18 @@ abstract class RedisSubscriberSpec(p: Port, dest: String, connection: protocol.C
       IO(send(v.spublish(Key("sub:s"), "m"))) *> messages.take(1).compile.toList
     }
     assertEquals(run(received), List(Right(ShardMessage(Key("sub:s"), "m"))))
+  }
+
+  // tracking whose notices come on the connection that turns it on, read with the client's invalidations
+  protected final def trackingHere(on: Protocol[OK]): Unit = {
+    val key  = Key("sub:h")
+    val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>
+      own.invalidations.take(1).compile.toList.start.flatMap { reading =>
+        IO.sleep(200.millis) >> own.send(on).flatMap(IO.fromEither) >> own.send(publisher.get[String](key)) >>
+          IO(send(publisher.set(key, "1"))) >> reading.joinWithNever
+      }
+    }
+    assertEquals(run(seen), List(Right(Feed.Invalidation.Keys(Seq(key)))))
   }
 
   protected final def tracking(c: laserdisc.protocol.ClientCommands): Unit = {

@@ -720,7 +720,7 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
-  test("every version has HELLO and CLIENT TRACKING, except that dragonfly_2_0 has no tracking") {
+  test("every version has HELLO and CLIENT TRACKING, and dragonfly_2_0 only the tracking whose notices come on the same connection") {
     {
       import laserdisc.redis_6_2.*
       assertEquals(hello.frames, frame("HELLO", "2"))
@@ -734,8 +734,16 @@ final class VersionImportsSpec extends BaseSpec {
     {
       import laserdisc.dragonfly_2_0.*
       assertEquals(connection.hello.frames, frame("HELLO", "2"))
-      assert(compileErrors("""client.trackingoff""").nonEmpty)
+      assertEquals(client.trackingoff.frames, frame("CLIENT", "TRACKING", "OFF"))
+      assertEquals(
+        client.tracking(servertypes.trackingOptions.here.optin.noloop).frames,
+        frame("CLIENT", "TRACKING", "ON", "OPTIN", "NOLOOP")
+      )
+      assertEquals(client.caching(true).frames, frame("CLIENT", "CACHING", "YES"))
+      // Dragonfly has no REDIRECT, so no notices for a subscriber, and no BCAST
       assert(compileErrors("""client.invalidations""").nonEmpty)
+      assert(compileErrors("""servertypes.trackingOptions.redirect(NonNegLong(1L))""").nonEmpty)
+      assert(compileErrors("""servertypes.trackingOptions.here.bcast""").nonEmpty)
       assert(compileErrors("""client.getredir""").nonEmpty)
     }
   }
@@ -1510,7 +1518,6 @@ final class VersionImportsSpec extends BaseSpec {
     assert(compileErrors("""laserdisc.redis_8_10.servertypes.aclDragonflyRules""").nonEmpty)
     assert(compileErrors("""laserdisc.dragonfly_2_0.servertypes.aclRules""").nonEmpty)
     assert(compileErrors("""laserdisc.dragonfly_2_0.servertypes.clientFilter""").nonEmpty)
-    assert(compileErrors("""laserdisc.dragonfly_2_0.servertypes.trackingOptions""").nonEmpty)
     assert(compileErrors("""laserdisc.dragonfly_2_0.servertypes.unblockMode""").nonEmpty)
     assert(compileErrors("""laserdisc.dragonfly_2_0.servertypes.commandFilter""").nonEmpty)
     assert(compileErrors("""laserdisc.dragonfly_2_0.clustertypes.ClusterFailoverMode""").nonEmpty)

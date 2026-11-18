@@ -24,13 +24,8 @@ package protocol
 
 // what the error says when a command needs RESP3 and the client doesn't speak it, the same on Scala 2 and Scala 3
 private[laserdisc] object NeedsRESP3 {
-  def message(name: Option[String], written: Option[String], index: Int, count: Int): String = {
-    val what = (name, written) match {
-      case (Some(n), Some(w)) => s"$n ($w)"
-      case (Some(n), None)    => n
-      case (None, Some(w))    => w
-      case (None, None)       => "A command"
-    }
+  def message(written: Option[String], index: Int, count: Int): String = {
+    val what  = written.getOrElse("A command")
     val where = if (count > 1) s", the ${ordinal(index + 1)} command of this send," else ""
     s"$what$where needs RESP3: open the client with RedisClient.resp3, and take a RedisClient3 where you send it"
   }

@@ -47,8 +47,8 @@ object CompileErrors {
     TypeRepr.of[A].show(using Printer.TypeReprShortCode)
   }
 
-  // the shared proof, or, when a command needs RESP3 and the client doesn't speak it, an error naming the command: as the server knows it,
-  // from its type, and as it's written, from the call's text when it has one argument for each command
+  // the shared proof, or, when a command needs RESP3 and the client doesn't speak it, an error naming the command as it's written, from
+  // the call's text when it has one argument for each command
   def supported[S: Type, In: Type](using q: Quotes): Expr[Supported[S, In]] = {
     import q.reflect.*
     val only3                                 = TypeRepr.of[Protocol[Any] { type Needs = RESPVersion.RESP3 }]
@@ -56,11 +56,6 @@ object CompileErrors {
     def elements(t: TypeRepr): List[TypeRepr] = t.dealias match {
       case AppliedType(tc, List(h, rest)) if tc.typeSymbol == cons => h :: elements(rest)
       case _                                                       => Nil
-    }
-    def name(t: TypeRepr): Option[String] = t match {
-      case Refinement(_, "Name", TypeBounds(ConstantType(StringConstant(n)), _)) => Some(n)
-      case Refinement(parent, _, _)                                              => name(parent)
-      case _                                                                     => None
     }
     // the arguments of the call the proof is put in, which ends where it is, split where they're separated
     def arguments: List[String] = {
@@ -90,12 +85,12 @@ object CompileErrors {
     if (TypeRepr.of[S].dealias =:= TypeRepr.of[RESPVersion.RESP3]) '{ Supported.proof.asInstanceOf[Supported[S, In]] }
     else
       all.zipWithIndex.find { case (h, _) => h.widen <:< only3 } match {
-        case Some((h, i)) =>
+        case Some((_, i)) =>
           val args = arguments
           // one argument for each command, as with send's own overloads, rather than a tuple of them
           val written =
             if (args.size >= all.size && !args.take(all.size).exists(a => a.startsWith("(") || a.contains("*:"))) args.lift(i) else None
-          report.errorAndAbort(NeedsRESP3.message(name(h.widen.dealias), written, i, all.size))
+          report.errorAndAbort(NeedsRESP3.message(written, i, all.size))
         case None => '{ Supported.proof.asInstanceOf[Supported[S, In]] }
       }
   }

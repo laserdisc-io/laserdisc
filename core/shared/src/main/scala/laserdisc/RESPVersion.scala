@@ -40,9 +40,8 @@ object RESPVersion {
 /** Proof that a client speaking `Speaks` can send each command of the tuple `In`, as the compiler sees them where they're sent: a client
   * that speaks RESP3 sends any command, and any other client every command but those that need RESP3. It's only for the compiler, so
   * there's one object of it, cast to the type asked for, and a send allocates none. When a command needs RESP3 and the client doesn't speak
-  * it, the error names the command, as the server knows it and as it's written, and where it is in the send. A proof for some commands is
-  * one for the same commands typed more widely, as widening a command can only lose what it needs, and a command that needs nothing is
-  * supported
+  * it, the error names the command as it's written, and where it is in the send. A proof for some commands is one for the same commands
+  * typed more widely, as widening a command can only lose what it needs, and a command that needs nothing is supported
   */
 sealed trait Supported[Speaks, +In]
 object Supported extends protocol.SupportedInstances {

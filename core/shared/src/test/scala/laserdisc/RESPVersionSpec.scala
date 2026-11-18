@@ -22,7 +22,6 @@
 package laserdisc
 
 import laserdisc.auto.*
-import laserdisc.protocol.Protocol.needingRESP3
 import laserdisc.redis_6_2.*
 
 import scala.annotation.nowarn
@@ -64,7 +63,7 @@ final class RESPVersionSpec extends BaseSpec {
   private val resp3: Client[Id, Unit] { type Speaks = RESPVersion.RESP3 } = new Speaking[RESPVersion.RESP3]
 
   // a command that needs RESP3, with no name for the error: the tests of each Scala version name theirs
-  private val only3 = needingRESP3[OK, String](Protocol("CLIENT", "TRACKING" :: "ON" :: Nil).as[Str, OK])
+  private val only3 = Protocol("CLIENT", "TRACKING" :: "ON" :: Nil).asRESP3[Str, OK]
   private val ok    = Right(OK)
   locally(ok)
 
@@ -97,5 +96,18 @@ final class RESPVersionSpec extends BaseSpec {
     assert(compileErrors("resp2.send(only3.map(_ => 1))").contains(message))
     assert(compileErrors("resp2.send(multi(set(\"a\", 1), only3))").contains(message))
     assert(compileErrors("resp2.send(multi(only3).map(_.isDefined))").contains(message))
+  }
+
+  test("tracking whose notices come on the same connection needs RESP3, and tracking that sends them to another doesn't") {
+    val here = client.tracking(servertypes.trackingOptions.here.bcast)
+    assertEquals(here.encode, Arr(Bulk("CLIENT"), Bulk("TRACKING"), Bulk("ON"), Bulk("BCAST")))
+    assertEquals(resp3.send(here), OK)
+    assertEquals(resp2.send(client.tracking(servertypes.trackingOptions.redirect(NonNegLong(7L)))), OK)
+  }
+
+  test("a client that doesn't speak RESP3 refuses tracking on the same connection") {
+    assume(isScala3, "Scala 2 reports it only when the code is fully compiled, which compileErrors doesn't do")
+    val refused = compileErrors("resp2.send(client.tracking(servertypes.trackingOptions.here))")
+    assert(refused.contains("needs RESP3: open the client with RedisClient.resp3"), refused)
   }
 }

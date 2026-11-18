@@ -198,6 +198,7 @@ trait ServerTypesValkey9_1 extends ServerTypesValkey9_0 with ServerP.AclDatabase
 trait ServerTypesDragonfly2_0
     extends ServerP.ServerTypes
     with ServerP.AclDragonflyTypes
+    with ServerP.DragonflyTrackingTypes
     with ServerP.DragonflyShutdownTypes
     with ServerP.InfoLatencyStatsTypes
 
@@ -510,7 +511,11 @@ trait StringsDragonfly2_0 extends Strings6_2 with StringSetGetFlagP with StringB
 }
 trait HyperLogLogDragonfly2_0 extends HyperLogLogBaseP with HyperLogLogExtP
 
-trait ClientDragonfly2_0  extends ClientCoreCommands with ClientSetInfoCommands with ClientDragonflyKillCommands
+trait ClientDragonfly2_0
+    extends ClientCoreCommands
+    with ClientSetInfoCommands
+    with ClientDragonflyKillCommands
+    with ClientDragonflyTrackingCommands
 trait LatencyDragonfly2_0 extends LatencyLatestCommands with LatencyHistogramCommands
 
 trait ServerDragonfly2_0 extends ServerCoreP with ServerShutdownDragonflyP with ServerInfoManyP {

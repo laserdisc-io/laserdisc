@@ -111,19 +111,6 @@ object Protocol {
       }
   }
 
-  // the same command, needing RESP3, for one that only works under RESP3: N, the name the server knows it by as a literal type (a witness
-  // type on Scala 2), is what the error says when a client that doesn't speak RESP3 is given it
-  private[laserdisc] final def needingRESP3[A, N <: String](
-      single: Single[A]
-  ): Single[A] { type Needs = RESPVersion.RESP3; type Name = N } =
-    new Single[A] {
-      override type Needs = RESPVersion.RESP3
-      type Name           = N
-      override val command: String              = single.command
-      override val parameters: Seq[Bulk]        = single.parameters
-      override def decode(resp: RESP): Maybe[A] = single.decode(resp)
-    }
-
   sealed abstract class PartiallyAppliedProtocol[L: RESPParamWrite](
       private final val command: String,
       private final val l: L
@@ -136,10 +123,29 @@ object Protocol {
       * @tparam B
       *   The type to read it as
       */
-    final def as[A, B](implicit R: RESPRead.Aux[A, B]): Single[B] = using(R)
+    final def as[A, B](implicit R: RESPRead.Aux[A, B]): Single[B] = asRESP2[A, B]
 
-    final def using[B](R: RESPRead[B]): Single[B] =
+    /** As `as`, saying the command works with either protocol, RESP2 or RESP3, as most do */
+    final def asRESP2[A, B](implicit R: RESPRead.Aux[A, B]): Single[B] = usingRESP2(R)
+
+    /** As `as`, for a command that only works under RESP3: only a client that speaks RESP3 sends it */
+    final def asRESP3[A, B](implicit R: RESPRead.Aux[A, B]): Single[B] { type Needs = RESPVersion.RESP3 } = usingRESP3(R)
+
+    /** The command, with its reply read by `R` */
+    final def using[B](R: RESPRead[B]): Single[B] = usingRESP2(R)
+
+    /** As `using`, saying the command works with either protocol, RESP2 or RESP3, as most do */
+    final def usingRESP2[B](R: RESPRead[B]): Single[B] =
       new Single[B] {
+        override final val command: String              = self.command
+        override final val parameters: Seq[Bulk]        = RESPParamWrite[L].write(l)
+        override final def decode(resp: RESP): Maybe[B] = R.read(resp)
+      }
+
+    /** As `using`, for a command that only works under RESP3: only a client that speaks RESP3 sends it */
+    final def usingRESP3[B](R: RESPRead[B]): Single[B] { type Needs = RESPVersion.RESP3 } =
+      new Single[B] {
+        override type Needs = RESPVersion.RESP3
         override final val command: String              = self.command
         override final val parameters: Seq[Bulk]        = RESPParamWrite[L].write(l)
         override final def decode(resp: RESP): Maybe[B] = R.read(resp)

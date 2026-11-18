@@ -367,20 +367,55 @@ object ServerP {
     def skipMe(skip: Boolean): ClientFilter                   = none.skipMe(skip)
   }
 
-  /** REDIRECT, BCAST, PREFIX, OPTIN, OPTOUT and NOLOOP, for CLIENT TRACKING. Which connection gets the notices, for every key under the
-    * prefixes rather than only those read, only for the keys read right after `caching(true)` or all but those after `caching(false)`, and
-    * not about this connection's own changes. A server refuses PREFIX without BCAST, and OPTIN with OPTOUT
+  /** BCAST, PREFIX, OPTIN, OPTOUT and NOLOOP, for CLIENT TRACKING: notices for every key under the prefixes rather than only those read,
+    * only for the keys read right after `caching(true)` or all but those after `caching(false)`, and not about this connection's own
+    * changes. A server refuses PREFIX without BCAST, and OPTIN with OPTOUT
     */
-  final class TrackingOptions private (val params: List[String]) {
-    def redirect(id: NonNegLong): TrackingOptions = new TrackingOptions(params ++ List("REDIRECT", Show[NonNegLong].show(id)))
-    def bcast: TrackingOptions                    = new TrackingOptions(params :+ "BCAST")
-    def prefix(prefix: Key): TrackingOptions      = new TrackingOptions(params ++ List("PREFIX", prefix.value))
-    def optin: TrackingOptions                    = new TrackingOptions(params :+ "OPTIN")
-    def optout: TrackingOptions                   = new TrackingOptions(params :+ "OPTOUT")
-    def noloop: TrackingOptions                   = new TrackingOptions(params :+ "NOLOOP")
+  sealed abstract class TrackingOptionsOf[O](val params: List[String]) {
+    protected def next(params: List[String]): O
+
+    final def bcast: O               = next(params :+ "BCAST")
+    final def prefix(prefix: Key): O = next(params ++ List("PREFIX", prefix.value))
+    final def optin: O               = next(params :+ "OPTIN")
+    final def optout: O              = next(params :+ "OPTOUT")
+    final def noloop: O              = next(params :+ "NOLOOP")
   }
+
+  /** The options of tracking whose notices go to another connection, `redirect`'s: they work under RESP2 and RESP3 */
+  final class TrackingOptions private[protocol] (params: List[String]) extends TrackingOptionsOf[TrackingOptions](params) {
+    override protected def next(params: List[String]): TrackingOptions = new TrackingOptions(params)
+
+    def redirect(id: NonNegLong): TrackingOptions = next(params ++ List("REDIRECT", Show[NonNegLong].show(id)))
+  }
+
+  /** The options of tracking whose notices come on the connection that turns it on, `here`'s: the server sends them among the replies,
+    * which only RESP3 can tell apart
+    */
+  final class TrackingOptionsHere private[protocol] (params: List[String]) extends TrackingOptionsOf[TrackingOptionsHere](params) {
+    override protected def next(params: List[String]): TrackingOptionsHere = new TrackingOptionsHere(params)
+  }
+
   object TrackingOptions {
+
+    /** The notices go to the connection with this id, such as a `RedisSubscriber`'s */
     def redirect(id: NonNegLong): TrackingOptions = new TrackingOptions(List("REDIRECT", Show[NonNegLong].show(id)))
+
+    /** The notices come on the connection that turns tracking on, which needs RESP3: read them with the client's `invalidations` */
+    def here: TrackingOptionsHere = new TrackingOptionsHere(Nil)
+  }
+
+  /** OPTIN, OPTOUT and NOLOOP, the options Dragonfly takes for CLIENT TRACKING, whose notices come on the connection that turns it on: only
+    * for the keys read right after `caching(true)` or all but those after `caching(false)`, and not about this connection's own changes
+    */
+  final class DragonflyTrackingOptions private[protocol] (val params: List[String]) {
+    def optin: DragonflyTrackingOptions  = new DragonflyTrackingOptions(params :+ "OPTIN")
+    def optout: DragonflyTrackingOptions = new DragonflyTrackingOptions(params :+ "OPTOUT")
+    def noloop: DragonflyTrackingOptions = new DragonflyTrackingOptions(params :+ "NOLOOP")
+  }
+  object DragonflyTrackingOptions {
+
+    /** The notices come on the connection that turns tracking on, which needs RESP3: read them with the client's `invalidations` */
+    def here: DragonflyTrackingOptions = new DragonflyTrackingOptions(Nil)
   }
 
   /** CLIENT TRACKINGINFO: the connection's tracking flags, where its notices go, if anywhere, and its prefixes */
@@ -556,10 +591,11 @@ object ServerP {
     /** No permissions, to build a selector's from, with the databases it may use */
     final val aclDatabaseSelector: Acl.AclSelectorRulesWithDatabases = Acl.AclSelectorRulesWithDatabases.none
   }
-  trait AclDragonflyTypes { final val aclDragonflyRules: Acl.AclDragonflyRules = Acl.AclDragonflyRules.none                     }
-  trait CommandListTypes  { final val commandFilter: ServerInspection.CommandFilterBuilders = ServerInspection.CommandFilter    }
-  trait CommandLogTypes   { final val commandLogType: ServerInspection.CommandLogTypeBuilders = ServerInspection.CommandLogType }
-  trait HotKeysTypes      {
+  trait AclDragonflyTypes      { final val aclDragonflyRules: Acl.AclDragonflyRules = Acl.AclDragonflyRules.none                     }
+  trait DragonflyTrackingTypes { final val trackingOptions = DragonflyTrackingOptions                                                }
+  trait CommandListTypes       { final val commandFilter: ServerInspection.CommandFilterBuilders = ServerInspection.CommandFilter    }
+  trait CommandLogTypes        { final val commandLogType: ServerInspection.CommandLogTypeBuilders = ServerInspection.CommandLogType }
+  trait HotKeysTypes           {
     final val hotKeysMetrics: ServerInspection.HotKeysMetricsBuilders = ServerInspection.HotKeysMetrics
     final val hotKeysOptions: ServerInspection.HotKeysOptionsBuilders = ServerInspection.HotKeysOptions
   }
@@ -639,7 +675,7 @@ trait ClientCoreCommands extends Features {
   * it's turned on again. A cache kept from these notices can be stale after a connection problem
   */
 trait ClientTrackingCommands extends Features {
-  import ServerP.{TrackingInfo, TrackingOptions}
+  import ServerP.{TrackingInfo, TrackingOptions, TrackingOptionsHere}
 
   override private[laserdisc] def supported: List[String] =
     super.supported ++ List(
@@ -654,6 +690,10 @@ trait ClientTrackingCommands extends Features {
 
   /** Asks for notices when the keys this connection reads change */
   def tracking(options: TrackingOptions): Single[OK] = Protocol("CLIENT", "TRACKING" :: "ON" :: options.params).as[Str, OK]
+
+  /** Tracking whose notices come on this connection, which needs a client that speaks RESP3 */
+  def tracking(options: TrackingOptionsHere): Single[OK] { type Needs = RESPVersion.RESP3 } =
+    Protocol("CLIENT", "TRACKING" :: "ON" :: options.params).asRESP3[Str, OK]
 
   val trackingoff: Single[OK] = Protocol("CLIENT", "TRACKING" :: "OFF" :: Nil).as[Str, OK]
 
@@ -697,6 +737,25 @@ trait ClientCommands extends ClientCoreCommands with ClientTrackingCommands {
 }
 
 /** CLIENT NO-EVICT: Redis 7.0 */
+/** CLIENT TRACKING and CACHING as Dragonfly has them: only under RESP3, with the notices coming on the connection that turns tracking on,
+  * read with the client's `invalidations`
+  */
+trait ClientDragonflyTrackingCommands extends Features {
+  import ServerP.DragonflyTrackingOptions
+
+  override private[laserdisc] def supported: List[String] =
+    super.supported ++ List("CLIENT CACHING: NO YES", "CLIENT TRACKING: NOLOOP OFF ON OPTIN OPTOUT")
+
+  def tracking(options: DragonflyTrackingOptions): Single[OK] { type Needs = RESPVersion.RESP3 } =
+    Protocol("CLIENT", "TRACKING" :: "ON" :: options.params).asRESP3[Str, OK]
+
+  val trackingoff: Single[OK] = Protocol("CLIENT", "TRACKING" :: "OFF" :: Nil).as[Str, OK]
+
+  /** Whether the next command's keys are tracked, with tracking turned on with OPTIN or OPTOUT */
+  def caching(on: Boolean): Single[OK] { type Needs = RESPVersion.RESP3 } =
+    Protocol("CLIENT", "CACHING" :: (if (on) "YES" else "NO") :: Nil).asRESP3[Str, OK]
+}
+
 trait ClientNoEvictCommands extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("CLIENT NO-EVICT: OFF ON")
 

@@ -47,6 +47,28 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     }
   }
 
+  test("a command that starts a feed of messages fails without being sent, as a client's connection can't carry the feed") {
+    IO.ref(Vector.empty[String]).flatMap { received =>
+      FakeRedisServer((_, requests) => requests.evalTap(c => received.update(_ :+ name(c))).as(bulk("v"))).use { port =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          val feeds = List("subscribe", "PSUBSCRIBE", "SSUBSCRIBE", "MONITOR", "UNSUBSCRIBE")
+          for {
+            refused <- feeds.traverse(f => client.send(Protocol(f, List("c")).using(protocol.RESPRead.raw)))
+            after   <- client.send(get[String]("k"))
+            sent    <- received.get
+          } yield {
+            refused.zip(feeds).foreach {
+              case (Left(FeedCommandRefused(command)), f) => assertEquals(command, f)
+              case (other, f)                             => fail(s"expected $f to be refused, got $other")
+            }
+            assertEquals(after, Right(Some("v")))
+            assertEquals(sent, Vector("GET"))
+          }
+        }
+      }
+    }
+  }
+
   test("a reply that isn't RESP2 fails the commands waiting for it with UnreadableReply, saying why") {
     // the first isn't a reply, and the second is one that can't be read
     List("?not RESP2\r\n", ":not a number\r\n").traverse_ { reply =>

@@ -78,6 +78,21 @@ package object fs2 {
   /** A client that speaks RESP3, from `RedisClient.resp3[F]`: it sends every command, those that need RESP3 included */
   final type RedisClient3[F[_]] = RedisClient[F] { type Speaks = RESPVersion.RESP3 }
 
+  /** What a client that speaks RESP3 can do besides sending commands, shared or dedicated */
+  implicit final class RESP3ClientOps[F[_]](private val client: Client[F, Env[F]] { type Speaks = RESPVersion.RESP3 }) extends AnyVal {
+
+    /** The notices of tracking turned on with `client.tracking(servertypes.trackingOptions.here)`, from when the stream starts: the keys
+      * that changed, or `Everything` after a command like FLUSHALL, after the client connected again, as notices are lost while it does,
+      * and when the stream falls behind, as the notices it didn't keep up with are dropped. A notice that can't be read comes as a `Left`:
+      * treat it as `Everything`
+      */
+    def invalidations: _root_.fs2.Stream[F, Either[protocol.Feed.Unreadable, protocol.Feed.Invalidation]] =
+      client match {
+        case pushes: RedisClient.impl.Pushes[F @unchecked] => pushes.invalidationsHere
+        case _                                             => _root_.fs2.Stream.empty
+      }
+  }
+
   // the requests of a send, each with a check for whether its reply arrived, and the action that waits for all the replies
   private[fs2] final type Prepared[F[_], Out] = (Vector[(Request[F], F[Boolean])], F[Out])
 

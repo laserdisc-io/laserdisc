@@ -51,8 +51,8 @@ object CompileErrors {
     }"""
   }
 
-  // the shared proof, or, when a command needs RESP3 and the client doesn't speak it, what doesn't compile, naming the command: as the
-  // server knows it, from its type, and as it's written, when it's one of send's own arguments
+  // the shared proof, or, when a command needs RESP3 and the client doesn't speak it, what doesn't compile, naming the command as it's
+  // written, when it's one of send's own arguments
   def supported[S: c.WeakTypeTag, In: c.WeakTypeTag](c: whitebox.Context): c.Tree = {
     import c.universe.*
     // the type searched for, as the type parameters can be left undetermined, In being covariant
@@ -70,11 +70,7 @@ object CompileErrors {
     val all = elements(in)
     if (s.dealias =:= typeOf[RESPVersion.RESP3]) proof
     else
-      all.zipWithIndex.find { case (h, _) => h.widen <:< only3 }.fold(proof) { case (h, i) =>
-        val name = h.widen.member(TypeName("Name")) match {
-          case NoSymbol => None
-          case sym      => Some(sym.typeSignatureIn(h.widen).dealias).collect { case ConstantType(Constant(n: String)) => n }
-        }
+      all.zipWithIndex.find { case (h, _) => h.widen <:< only3 }.fold(proof) { case (_, i) =>
         // the commands passed one by one to send, one for each in the tuple, rather than a tuple of them
         val written = c.openImplicits.headOption
           .map(_.tree)
@@ -96,7 +92,7 @@ object CompileErrors {
           }
         // typed as the proof rather than Nothing, which would make what follows it in the send dead code
         q"""{
-          @_root_.scala.annotation.compileTimeOnly(${NeedsRESP3.message(name, written, i, all.size)})
+          @_root_.scala.annotation.compileTimeOnly(${NeedsRESP3.message(written, i, all.size)})
           def needsRESP3: _root_.laserdisc.Supported[$s, $in] = _root_.laserdisc.Supported.proof.asInstanceOf[_root_.laserdisc.Supported[$s, $in]]
           needsRESP3
         }"""

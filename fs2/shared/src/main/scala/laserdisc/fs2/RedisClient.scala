@@ -33,7 +33,8 @@ import cats.effect.syntax.all.*
 import cats.effect.std.{Mutex, Queue, Random}
 import cats.effect.{Async, Concurrent, Fiber, Resource}
 import cats.syntax.all.*
-import laserdisc.protocol.RESPRead
+import laserdisc.protocol.{Feed, RESPRead}
+import laserdisc.protocol.Feed.{Invalidation, Unreadable}
 import log.effect.fs2.LogSelector
 import log.effect.fs2.syntax.*
 
@@ -172,13 +173,21 @@ object RedisClient {
           in: In,
           timeout: FiniteDuration
       )(implicit handler: Handler.Aux[F, Env[F], In, Out]): F[Out]
+      // the tracking notices that come as pushes, from when it's read
+      def invalidations: Stream[F, Either[Unreadable, Invalidation]]
+    }
+
+    // what a client is built with, for invalidations, which only a client speaking RESP3 has
+    private[fs2] trait Pushes[F[_]] {
+      def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]]
     }
 
     // once released, the client refuses new commands
     def mkClient[F[_]: Concurrent, V <: RESPVersion](establishedConn: Connection[F]): Resource[F, RedisClient[F] { type Speaks = V }] =
       Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map { released =>
-        new RedisClient[F] {
+        new RedisClient[F] with Pushes[F] {
           override type Speaks = V
+          override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = establishedConn.invalidations
           override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
               implicit @nowarn ev0: Supported[V, In],
               ev1: Handler.Aux[F, Env[F], In, Out]
@@ -193,8 +202,9 @@ object RedisClient {
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
       Resource.eval(Mutex[F]).flatMap { mutex =>
         Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map { released =>
-          new DedicatedClient[F] {
+          new DedicatedClient[F] with Pushes[F] {
             override type Speaks = V
+            override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = establishedConn.invalidations
             override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
                 implicit @nowarn ev0: Supported[V, In],
                 ev1: Handler.Aux[F, Env[F], In, Out]
@@ -230,6 +240,10 @@ object RedisClient {
     }
 
     private final val setupTimeout = 30.seconds
+
+    // the commands that start a feed of messages, which a RedisSubscriber sends, and those that end one
+    private final val feedCommands: Set[String] =
+      Set("SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE", "MONITOR")
 
     // the MULTI that begins a transaction sent with Protocol.multi, told apart from one typed as a plain command
     private final val transactionMulti: Protocol[RESP] = Protocol("MULTI", EmptyTuple).using(RESPRead.raw)
@@ -283,7 +297,7 @@ object RedisClient {
         speaking: RESPVersion = RESPVersion.RESP2
     )(implicit logSelector: LogSelector[F]): Resource[F, Connection[F]] =
       Resource.eval((Deferred[F, Either[Throwable, Unit]], Random.scalaUtilRandom[F]).tupled).flatMap { case (termSignal, random) =>
-        Resource.eval(Queue.bounded[F, Batch[F]](1024)).flatMap { queue =>
+        Resource.eval((Queue.bounded[F, Batch[F]](1024), Invalidations[F]).tupled).flatMap { case (queue, notices) =>
           // the requests sent and waiting for their replies, those of a batch the connection went before sending, the address to try
           // next, the number of the current connection, the number of the connection a WATCH last succeeded on, until a transaction or
           // UNWATCH ends it, the batches to send again, what each new connection is set to again and what the current one was, and the
@@ -433,21 +447,26 @@ object RedisClient {
 
                 // a transaction typed as plain commands, as at the CLI, is on the connection its MULTI was sent on: once that one's gone, the
                 // server has dropped it, so what's typed until EXEC or DISCARD ends it fails without being sent, instead of running outside
-                // it. A MULTI typed after a WATCH on a connection that's gone fails too, as its transaction would run without the watch
+                // it. A MULTI typed after a WATCH on a connection that's gone fails too, as its transaction would run without the watch. A
+                // command that starts a feed of messages isn't sent either, as its messages would be taken for the replies of others
                 def guarded(address: RedisAddress, connection: Long, requests: List[Request[F]]): F[List[Request[F]]] =
                   requests.traverseFilter { request =>
                     (typedMulti.get, watchedOn.get).flatMapN { (multi, watched) =>
                       val name = command(request)
-                      multi match {
-                        case Some(on) if on != connection =>
-                          val ends = name.exists(n => n == "EXEC" || n == "DISCARD")
-                          (typedMulti.set(None) >> watchedOn.set(None)).whenA(ends) >>
-                            request.callback(Left(TransactionLost(address))).as(Option.empty[Request[F]])
-                        case _ if name.contains("MULTI") && watched.exists(_ != connection) =>
-                          watchedOn.set(None) >> typedMulti.set(Some(LostBeforeItBegan)) >>
-                            request.callback(Left(WatchLost(address))).as(Option.empty[Request[F]])
-                        case _ => Concurrent[F].pure(Option(request))
-                      }
+                      if (name.exists(feedCommands)) {
+                        val asGiven = wordsOf(request.protocol).headOption.getOrElse(name.getOrElse(""))
+                        request.callback(Left(FeedCommandRefused(asGiven))).as(Option.empty[Request[F]])
+                      } else
+                        multi match {
+                          case Some(on) if on != connection =>
+                            val ends = name.exists(n => n == "EXEC" || n == "DISCARD")
+                            (typedMulti.set(None) >> watchedOn.set(None)).whenA(ends) >>
+                              request.callback(Left(TransactionLost(address))).as(Option.empty[Request[F]])
+                          case _ if name.contains("MULTI") && watched.exists(_ != connection) =>
+                            watchedOn.set(None) >> typedMulti.set(Some(LostBeforeItBegan)) >>
+                              request.callback(Left(WatchLost(address))).as(Option.empty[Request[F]])
+                          case _ => Concurrent[F].pure(Option(request))
+                        }
                     }
                   }
 
@@ -661,8 +680,11 @@ object RedisClient {
                     }
                   }
                   Stream.eval(stopsTracking.map(_.all).flatTap(setAgain.set)).flatMap { setTo =>
-                    val connected   = if (setup.isEmpty && setTo.isEmpty) Usage.Idle else Usage.SettingUp
-                    val onConnected = log.info(s"Connected to server $address") >> usage.update(_.max(connected))
+                    val connected = if (setup.isEmpty && setTo.isEmpty) Usage.Idle else Usage.SettingUp
+                    // a new connection says what was tracked may have changed while there was none
+                    val onConnected =
+                      log.info(s"Connected to server $address") >> usage
+                        .update(_.max(connected)) >> notices.everything.whenA(connection > 1L)
                     // the connection is used once something's sent on it: a batch its caller gave up on, or whose commands all failed
                     // without being sent, leaves it as it was
                     (settingUp(address, usage, setTo) ++ (again ++ queued)
@@ -672,9 +694,15 @@ object RedisClient {
                       .unchunks)
                       .through(redisNetChannel(address, onConnected))
                       .evalMap {
-                        // a push isn't a reply to anything sent, and a client doesn't deliver it
+                        // a push isn't a reply to anything sent: a tracking notice goes to those reading invalidations, and another isn't delivered
                         case push: Push =>
-                          log.debug(s"Dropped a push from $address, which a client doesn't deliver: ${RedisChannel.impl.described(push)}")
+                          Feed
+                            .invalidation(push)
+                            .fold(
+                              log.debug(
+                                s"Dropped a push from $address, which a client doesn't deliver: ${RedisChannel.impl.described(push)}"
+                              )
+                            )(notices.offer)
                         // a server with too many clients says so to the first command, without running it, and closes the connection: that's
                         // a connection refused for now, as when it says so to the setup, not one that answered
                         case full: Err if full.message == MaxClients =>
@@ -797,6 +825,8 @@ object RedisClient {
                           ) >> stopped.set(Some(reason)) >> failInFlight(reason) >> endLast >> failQueued(reason)
                         }
                         .start
+
+                  override final def invalidations: Stream[F, Either[Unreadable, Invalidation]] = notices.stream
 
                   override final def shutdown: F[Unit] =
                     log.debug("Shutting down connection") >>

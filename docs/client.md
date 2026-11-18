@@ -86,6 +86,7 @@ these:
 | `WatchLost` | The keys of a transaction were watched on a connection that's gone: see [Transactions](commands.md#transactions). |
 | `TransactionLost` | A transaction sent as plain commands, as from the command line, was on a connection that's gone, or lost the watch it needed. What's sent until `EXEC` or `DISCARD` ends it fails with this, and isn't sent. |
 | `WatchCleanupRefused` | As for `WatchLost`, and the server also refused to end the watch on the new connection, so the client closed that connection too. None of the transaction's commands ran. |
+| `FeedCommandRefused` | You sent a command that starts a feed of messages, such as `SUBSCRIBE` or `MONITOR`, on a client, which can't carry the feed. It isn't sent: open a `RedisSubscriber` for it, see [Subscribing](subscribing.md). |
 
 The `send` itself fails, instead of giving results, when it times out, with
 `RequestTimedOut`, and when the client was already closed, with

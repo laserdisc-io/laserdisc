@@ -33,8 +33,8 @@ import scala.concurrent.ExecutionContext.fromExecutor
 import scala.reflect.ClassTag
 
 /** The servers these tests run against: each version's import is tested against its own server by setting LASERDISC_REDIS_IMPORT or
-  * LASERDISC_VALKEY_IMPORT, LASERDISC_PORT_OFFSET moves every port, so that they can run next to other servers, and LASERDISC_RESP, 2 or
-  * 3, is the protocol the clients speak
+  * LASERDISC_VALKEY_IMPORT, LASERDISC_PORT_OFFSET moves every port, so that they can run next to other servers, and LASERDISC_RESP, 2 or 3,
+  * is the protocol the clients speak
   */
 object LiveServers {
   private val offset: Int = sys.env.get("LASERDISC_PORT_OFFSET").fold(0)(_.toInt)
@@ -46,7 +46,9 @@ object LiveServers {
   }
 
   // where the clients the tests open start, speaking the protocol of the run: they send only what works on both
-  def connector(implicit logs: _root_.log.effect.fs2.LogSelector[cats.effect.IO]): RedisClient.RedisClientConnector[cats.effect.IO, ? <: RESPVersion] =
+  def connector(
+      implicit logs: _root_.log.effect.fs2.LogSelector[cats.effect.IO]
+  ): RedisClient.RedisClientConnector[cats.effect.IO, ? <: RESPVersion] =
     if (resp3) RedisClient.resp3[cats.effect.IO] else RedisClient.resp2[cats.effect.IO]
 
   def port(p: Port): Port = Port.unsafeFrom(p.value + offset)

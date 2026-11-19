@@ -605,4 +605,69 @@ final class StreamPSpec extends BaseSpec with StreamP {
       )
     )
   }
+
+  test("The Stream protocol reads the replies RESP3 sends, which only it sends") {
+    val v                            = RESPVersion.RESP3
+    def dict(pairs: (String, RESP)*) = Dict(pairs.toList.map { case (k, r) => Bulk(k) -> r })
+    val streams                      = OneOrMore.unsafeFrom(List(Key("s") -> StreamFrom.after(id1)))
+    assertEquals(
+      xread[Int](streams).decode(Dict(List(Bulk("s") -> Arr(Arr(Bulk("9999999999999-1"), bulks("a", "4"))))), v),
+      Some(Seq(KV(Key("s"), Seq(StreamEntry(id2, Seq(Key("a") -> 4))))))
+    )
+    assertEquals(xread[Int](streams).decode(NullReply, v), None)
+    // a deleted entry XREADGROUP gives back has RESP3's nil for its fields
+    val group = OneOrMore.unsafeFrom(List(Key("s") -> StreamGroupFrom.newEntries))
+    assertEquals(
+      xreadgroup[Int](Key("g"), Key("c"), group).decode(Dict(List(Bulk("s") -> Arr(Arr(Bulk("1-1"), NullReply)))), v),
+      Some(Seq(KV(Key("s"), Seq(StreamEntry(id(1L), Nil)))))
+    )
+    assertEquals(xadd(Key("s"), StreamNoMkStream, fields).decode(NullReply, v), None)
+    assertEquals(
+      xpending(Key("s"), Key("g")).decode(Arr(Num(0L), NullReply, NullReply, NullReply), v),
+      StreamP.PendingSummary(NonNegLong(0L), None, None, Nil)
+    )
+    assertEquals(
+      redis_6_2.xclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), OneOrMore.unsafeFrom(List(id(1L)))).decode(Arr(NullReply), v),
+      Nil
+    )
+    val stream = dict(
+      "length"            -> Num(2L),
+      "radix-tree-keys"   -> Num(1L),
+      "radix-tree-nodes"  -> Num(2L),
+      "last-generated-id" -> Bulk("3-1"),
+      "groups"            -> Num(1L),
+      "first-entry"       -> Arr(Bulk("1-1"), bulks("a", "1")),
+      "last-entry"        -> NullReply
+    )
+    assertEquals(
+      xinfostream[Int](Key("s")).decode(stream, v),
+      StreamP.StreamInfo(
+        NonNegLong(2L),
+        NonNegLong(1L),
+        NonNegLong(2L),
+        id(3L),
+        NonNegLong(1L),
+        Some(StreamEntry(id(1L), Seq(Key("a") -> 1))),
+        None,
+        Map.empty
+      )
+    )
+    val group7 = dict(
+      "name"              -> Bulk("g"),
+      "consumers"         -> Num(3L),
+      "pending"           -> Num(3L),
+      "last-delivered-id" -> Bulk("3-1"),
+      "entries-read"      -> Num(3L),
+      "lag"               -> NullReply
+    )
+    assertEquals(
+      redis_7_0.xinfogroups(Key("s")).decode(Arr(group7), v),
+      Seq(StreamP.GroupInfoOf7_0(Key("g"), NonNegLong(3L), NonNegLong(3L), id(3L), Some(NonNegLong(3L)), None))
+    )
+    assertEquals(
+      xinfoconsumers(Key("s"), Key("g"))
+        .decode(Arr(dict("name" -> Bulk("c1"), "pending" -> Num(0L), "idle" -> Num(29L), "inactive" -> Num(-1L))), v),
+      Seq(StreamP.ConsumerInfoOf7_2(Key("c1"), NonNegLong(0L), NonNegLong(29L), -1L))
+    )
+  }
 }

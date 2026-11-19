@@ -501,7 +501,7 @@ trait HashesDragonfly2_0
     with HashP.HashExpiryTypes
     with HashP.HashFieldsConditionTypes {}
 }
-trait KeysDragonfly2_0 extends KeyBaseP with KeyExtP with KeyExpireConditionP with KeySortReadOnlyP {
+trait KeysDragonfly2_0 extends KeyBaseP with KeyExtP with KeyExpireConditionP with KeySortReadOnlyP with KeySortGetDragonflyP {
   override val keytypes: KeyP.KeyTypes & KeyP.KeyExpireTypes = new KeyP.KeyTypes with KeyP.KeyExpireTypes {}
 }
 trait StreamsDragonfly2_0

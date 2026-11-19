@@ -545,4 +545,18 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
       assertEquals(protocol.decodeRESP2(Arr(Num(l.value.toLong), Num(r.value.toLong))), l -> r)
     }
   }
+
+  test("The Key protocol reads the replies RESP3 sends, which only it sends, and TYPE's simple string under either protocol") {
+    val k = Key("k")
+    val v = RESPVersion.RESP3
+    assertEquals(dump(k).decode(NullReply, v), None)
+    assertEquals(randomkey.decode(NullReply, v), None)
+    assertEquals(obj.encoding(k).decode(NullReply, v), None)
+    assertEquals(
+      sort[String](k, KeySort.by(Key("w_*")), KeySortGet(Key("nope*"))).decode(Arr(Bulk("a"), NullReply), v),
+      Seq(Some("a"), None)
+    )
+    assertEquals(typeof(k).decode(Str("none"), v), None)
+    assert(typeof(k).decodeRESP2(NullBulk).isLeft)
+  }
 }

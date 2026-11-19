@@ -982,6 +982,23 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
+  test("dragonfly_2_0 reads SORT's GET as values only, as it sends an empty one for a missing key, where the others send nil") {
+    val k = Key("k")
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      val sorted = sort[String](k, keytypes.KeySort.by(Key("w_*")), keytypes.KeySortGet(Key("nope*")))
+      assertEquals(sorted.decodeRESP2(Arr(Bulk("a"), Bulk(""))), Seq(Some("a"), Some("")))
+      assert(sorted.decodeRESP2(Arr(Bulk("a"), NullBulk)).isLeft)
+      assert(sorted.decode(Arr(Bulk("a"), NullReply), RESPVersion.RESP3).isLeft)
+    }
+    {
+      import laserdisc.redis_8_10.*
+      val sorted = sort[String](k, keytypes.KeySort.by(Key("w_*")), keytypes.KeySortGet(Key("nope*")))
+      assertEquals(sorted.decodeRESP2(Arr(Bulk("a"), NullBulk)), Seq(Some("a"), None))
+    }
+  }
+
   test("dragonfly_2_0 reads INCRBYFLOAT's double under RESP3, where the others read text") {
     val k = Key("k")
 

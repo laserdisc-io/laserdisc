@@ -284,7 +284,23 @@ object KeyP {
   private[protocol] object internal extends KeyArrayTypes with KeyObjectTypes with KeyExpireTypes with KeyMigrateTypes
 }
 
-trait KeyBaseP extends Features {
+/** How SORT and SORT_RO with GET read what they get: a value, or nil for a missing key, except on Dragonfly, which sends an empty value */
+trait KeySortGetReplies extends Features {
+  private[protocol] def sortedRESP2[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[Option[A]]] =
+    RESPRead.anyReply(RESPRead[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]])
+  private[protocol] def sortedRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[Option[A]]] =
+    RESPRead.anyReply(RESPRead[Arr.Of[OrNull[Bulk]], Seq[Option[A]]])
+}
+
+/** SORT and SORT_RO with GET as Dragonfly replies, with an empty value for a missing key, and never nil */
+trait KeySortGetDragonflyP extends KeySortGetReplies {
+  private final def values[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[Option[A]]] =
+    RESPRead.anyReply(RESPRead.instance(Read[Arr.Of[Bulk], Seq[A]].map(_.map(Some(_)))))
+  override private[protocol] def sortedRESP2[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[Option[A]]] = values[A]
+  override private[protocol] def sortedRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[Option[A]]] = values[A]
+}
+
+trait KeyBaseP extends KeySortGetReplies {
   override private[laserdisc] def supported: List[String] =
     super.supported ++ List(
       "COPY: REPLACE",
@@ -337,7 +353,7 @@ trait KeyBaseP extends Features {
 
   final def del(keys: OneOrMoreKeys): Single[NonNegInt] = Protocol("DEL", keys.value).as[Num, NonNegInt]
 
-  final def dump(key: Key): Single[Option[Bulk]] = Protocol("DUMP", key).as[OrNullBulk[Bulk], Option[Bulk]]
+  final def dump(key: Key): Single[Option[Bulk]] = Protocol("DUMP", key).as[OrNullBulk[Bulk], Option[Bulk]].whenRESP3[OrNull[Bulk]]
 
   final def exists(keys: OneOrMoreKeys): Single[Option[PosInt]] = Protocol("EXISTS", keys.value).as(using zeroIsNone)
 
@@ -362,7 +378,7 @@ trait KeyBaseP extends Features {
 
   final def pttl(key: Key): Single[KeyTTLResponse] = Protocol("PTTL", key).as[Num, KeyTTLResponse]
 
-  final val randomkey: Single[Option[Key]] = Protocol("RANDOMKEY", EmptyTuple).as[OrNullBulk[Bulk], Option[Key]]
+  final val randomkey: Single[Option[Key]] = Protocol("RANDOMKEY", EmptyTuple).as[OrNullBulk[Bulk], Option[Key]].whenRESP3[OrNull[Bulk]]
 
   final def rename(key: Key, newKey: Key): Single[OK] = Protocol("RENAME", key :: newKey :: Nil).as[Str, OK]
 
@@ -423,7 +439,9 @@ trait KeyBaseP extends Features {
   final def sort[A: Read[Bulk, _]](key: Key, options: KeySort): Single[Seq[A]] =
     Protocol("SORT", key *: options.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
   final def sort[A: Read[Bulk, _]](key: Key, options: KeySort, get: KeySortGet): Single[Seq[Option[A]]] =
-    Protocol("SORT", key *: options.params *: get.params *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]]
+    Protocol("SORT", key *: options.params *: get.params *: EmptyTuple)
+      .as(using sortedRESP2[A])
+      .whenRESP3(using sortedRESP3[A])
   final def sort(key: Key, options: KeySort, destination: Key): Single[NonNegInt] =
     Protocol("SORT", key *: options.params *: "STORE" *: destination *: EmptyTuple).as[Num, NonNegInt]
   final def sort(key: Key, options: KeySort, get: KeySortGet, destination: Key): Single[NonNegInt] =
@@ -433,7 +451,7 @@ trait KeyBaseP extends Features {
 
   final def ttl(key: Key): Single[KeyTTLResponse] = Protocol("TTL", key).as[Num, KeyTTLResponse]
 
-  final def typeof(key: Key): Single[Option[KeyType]] = Protocol("TYPE", key).as[OrNullBulk[Str], Option[KeyType]]
+  final def typeof(key: Key): Single[Option[KeyType]] = Protocol("TYPE", key).as[Str, Option[KeyType]]
 
   final def unlink(keys: OneOrMoreKeys): Single[NonNegInt] = Protocol("UNLINK", keys.value).as[Num, NonNegInt]
 
@@ -473,7 +491,7 @@ trait KeyExpireConditionP extends Features {
 }
 
 /** SORT_RO: Redis 7.0 */
-trait KeySortReadOnlyP extends Features {
+trait KeySortReadOnlyP extends KeySortGetReplies {
   import KeyP.{Sort, SortGet}
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("SORT_RO: ALPHA ASC BY DESC GET LIMIT")
@@ -481,7 +499,9 @@ trait KeySortReadOnlyP extends Features {
   final def sortro[A: Read[Bulk, _]](key: Key, options: Sort): Single[Seq[A]] =
     Protocol("SORT_RO", key *: options.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
   final def sortro[A: Read[Bulk, _]](key: Key, options: Sort, get: SortGet): Single[Seq[Option[A]]] =
-    Protocol("SORT_RO", key *: options.params *: get.params *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]]
+    Protocol("SORT_RO", key *: options.params *: get.params *: EmptyTuple)
+      .as(using sortedRESP2[A])
+      .whenRESP3(using sortedRESP3[A])
 }
 
 /** WAITAOF: Redis 7.2 */
@@ -589,7 +609,7 @@ trait KeyObjectP extends Features {
     val help: Single[Seq[String]] = Protocol.help("OBJECT")
 
     def encoding(key: Key): Single[Option[KeyP.Encoding]] =
-      Protocol("OBJECT", "ENCODING" :: key.value :: Nil).as[OrNullBulk[Bulk], Option[KeyP.Encoding]]
+      Protocol("OBJECT", "ENCODING" :: key.value :: Nil).as[OrNullBulk[Bulk], Option[KeyP.Encoding]].whenRESP3[OrNull[Bulk]]
 
     /** The counter LFU eviction keeps of how often the key is used, which RESTORE's FREQ takes */
     def freq(key: Key): Single[AccessFrequency] = Protocol("OBJECT", "FREQ" :: key.value :: Nil).as[Num, AccessFrequency]

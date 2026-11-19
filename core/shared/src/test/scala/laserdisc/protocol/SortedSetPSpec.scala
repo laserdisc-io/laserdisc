@@ -291,10 +291,9 @@ final class SortedSetPSpec extends BaseSpec with SortedSetP with BSortedSetP {
     }
   }
 
-  test("The SortedSet protocol using zrandmember reads the one member Dragonfly sends in an array") {
-    assertEquals(zrandmember[String](Key("k")).decodeRESP2(Arr(Bulk("a"))), Some("a"))
-    assertEquals(zrandmember[String](Key("k")).decodeRESP2(Arr(Nil)), None)
-    assert(zrandmember[String](Key("k")).decodeRESP2(Arr(Bulk("a"), Bulk("b"))).isLeft)
+  test("The SortedSet protocol using zrandmember refuses the member in an array, as Dragonfly sends it to its own import") {
+    assert(zrandmember[String](Key("k")).decodeRESP2(Arr(Bulk("a"))).isLeft)
+    assert(zrandmember[String](Key("k")).decode(Arr(Bulk("a")), RESPVersion.RESP3).isLeft)
   }
 
   test("The SortedSet protocol using zrangebylex, zrangebyscore and their reverses sends each form") {

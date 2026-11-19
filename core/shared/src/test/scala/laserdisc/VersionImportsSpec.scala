@@ -942,7 +942,7 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
-  test("dragonfly_2_0 reads ZINTER's and ZUNION's flat scores, and ZPOPMAX's nested one, under RESP3, unlike the others") {
+  test("dragonfly_2_0 reads ZRANDMEMBER's member in an array, and ZINTER's and ZUNION's flat scores and ZPOPMAX's nested one under RESP3") {
     val ks     = TwoOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
     val flat   = Arr(Bulk("a"), Dbl(4d))
     val nested = Arr(Arr(Bulk("a"), Dbl(4d)))
@@ -953,6 +953,13 @@ final class VersionImportsSpec extends BaseSpec {
       assertEquals(zinterwithscores[String](ks).decode(flat, v), Seq("a" -> 4d))
       assertEquals(zunionwithscores[String](ks).decode(flat, v), Seq("a" -> 4d))
       assertEquals(zpopmax[String](Key("a")).decode(nested, v), Some("a" -> 4d))
+      // ZRANDMEMBER's member in an array of one, or nil, under either protocol
+      assertEquals(zrandmember[String](Key("a")).decodeRESP2(Arr(Bulk("a"))), Some("a"))
+      assertEquals(zrandmember[String](Key("a")).decodeRESP2(NullBulk), None)
+      assertEquals(zrandmember[String](Key("a")).decode(Arr(Bulk("a")), v), Some("a"))
+      assertEquals(zrandmember[String](Key("a")).decode(NullReply, v), None)
+      assert(zrandmember[String](Key("a")).decodeRESP2(Bulk("a")).isLeft)
+      assert(zrandmember[String](Key("a")).decodeRESP2(Arr(Bulk("a"), Bulk("b"))).isLeft)
     }
     {
       import laserdisc.redis_8_10.*

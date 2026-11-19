@@ -73,16 +73,6 @@ object SortedSetP {
   }
 
   /** MIN and MAX, for ZMPOP and BZMPOP */
-  // a member or nil, or the member in an array as Dragonfly sends it
-  private[protocol] final def oneMember[A: Read[Bulk, _]]: Read[OneOf[NullBulk *: Bulk *: Arr.Of[Bulk] *: EmptyTuple], Option[A]] =
-    Read.instance {
-      _.value match {
-        case bulk: Bulk                      => Read[Bulk, A].read(bulk).map(Some(_))
-        case Arr((bulk: Bulk) :: Nil)        => Read[Bulk, A].read(bulk).map(Some(_))
-        case Arr(Nil) | NullBulk | NullReply => Right(None)
-        case other                           => Left(RESPDecErr(s"Unexpected reply to ZRANDMEMBER. Was ${RESPDecErr.shown(other)}"))
-      }
-    }
 
   sealed trait Pop
   trait PopBuilders {
@@ -185,6 +175,10 @@ object SortedSetP {
   private[protocol] final def firstScored[A: Read[Bulk, _]]: RESPRead.Aux[Arr.OfPairs[Bulk, Bulk], Option[(A, Double)]] =
     RESPRead.instance(Read[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]].map(_.headOption))
 
+  // ZRANDMEMBER's member as Dragonfly sends it, in an array of one
+  private[protocol] final def memberInArray[A: Read[Bulk, _]]: Read[Arr.AsTuple[Bulk *: EmptyTuple], A] =
+    Read[Arr.AsTuple[Bulk *: EmptyTuple], A *: EmptyTuple].map(_.head)
+
   // RESP3 sends each member with its score in an array of its own, the score as a double
   private[protocol] final type Scored3 = Arr.Of[Arr.AsTuple[Bulk *: Dbl *: EmptyTuple]]
 
@@ -225,16 +219,6 @@ object SortedSetP {
     RESPRead[OrNull[Arr.AsTuple[Bulk *: Scored3 *: EmptyTuple]], Option[KV[Seq[(A, Double)]]]]
   private[protocol] final val rankWithScoreRESP3: RESPRead.Aux[OrNull[Arr.AsTuple[Num *: Dbl *: EmptyTuple]], Option[(NonNegInt, Double)]] =
     RESPRead[OrNull[Arr.AsTuple[Num *: Dbl *: EmptyTuple]], Option[(NonNegInt, Double)]]
-  // a member or nil, or the member in an array as Dragonfly sends it
-  private[protocol] final def oneMemberRESP3[A: Read[Bulk, _]]: Read[OneOf[NullReply *: Bulk *: Arr.Of[Bulk] *: EmptyTuple], Option[A]] =
-    Read.instance {
-      _.value match {
-        case bulk: Bulk               => Read[Bulk, A].read(bulk).map(Some(_))
-        case Arr((bulk: Bulk) :: Nil) => Read[Bulk, A].read(bulk).map(Some(_))
-        case NullReply                => Right(None)
-        case other                    => Left(RESPDecErr(s"Unexpected reply to ZRANDMEMBER. Was ${RESPDecErr.shown(other)}"))
-      }
-    }
 
   // the builders each feature's commands take, and the types of their replies
   trait SortedSetTypes {
@@ -260,6 +244,11 @@ trait SortedSetBaseP extends Features {
   // ZINTER's and ZUNION's members with scores under RESP3, which Dragonfly sends flat
   protected def combinedRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[(A, Double)]] =
     RESPRead.anyReply(RESPRead[Scored3, Seq[(A, Double)]])
+
+  // ZRANDMEMBER's member, or nil, which Dragonfly sends in an array of one
+  protected def randomMemberRESP2[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[A]] =
+    RESPRead.anyReply(RESPRead[OrNullBulk[Bulk], Option[A]])
+  protected def randomMemberRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[A]] = RESPRead.anyReply(RESPRead[OrNull[Bulk], Option[A]])
 
   // ZPOPMAX's and ZPOPMIN's member with its score under RESP3, which Dragonfly sends in an array of its own
   protected def firstScoredRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[(A, Double)]] =
@@ -431,9 +420,7 @@ trait SortedSetBaseP extends Features {
     Protocol("ZPOPMIN", key *: count *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]].whenRESP3[Scored3]
 
   final def zrandmember[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
-    Protocol("ZRANDMEMBER", key)
-      .as(using RESPRead.instance(SortedSetP.oneMember[A]))
-      .whenRESP3(using RESPRead.instance(SortedSetP.oneMemberRESP3[A]))
+    Protocol("ZRANDMEMBER", key).as(using randomMemberRESP2[A]).whenRESP3(using randomMemberRESP3[A])
   final def zrandmembers[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[A]] =
     Protocol("ZRANDMEMBER", key *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
   final def zrandmemberswithscores[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[(A, Double)]] =
@@ -682,8 +669,18 @@ trait SortedSetBaseP extends Features {
 }
 
 /** ZINTERCARD: Redis 7.0 */
-/** ZINTER and ZUNION with scores, and ZPOPMAX and ZPOPMIN of one, as Dragonfly replies under RESP3 */
+/** ZRANDMEMBER of one as Dragonfly replies, in an array, and ZINTER and ZUNION with scores, and ZPOPMAX and ZPOPMIN of one, as it replies
+  * under RESP3
+  */
 trait SortedSetDragonflyP extends SortedSetBaseP {
+  override protected def randomMemberRESP2[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[A]] = {
+    implicit val member: Read[Arr.AsTuple[Bulk *: EmptyTuple], A] = SortedSetP.memberInArray[A]
+    RESPRead.anyReply(RESPRead[OrNullBulk[Arr.AsTuple[Bulk *: EmptyTuple]], Option[A]])
+  }
+  override protected def randomMemberRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[A]] = {
+    implicit val member: Read[Arr.AsTuple[Bulk *: EmptyTuple], A] = SortedSetP.memberInArray[A]
+    RESPRead.anyReply(RESPRead[OrNull[Arr.AsTuple[Bulk *: EmptyTuple]], Option[A]])
+  }
   override protected def combinedRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[(A, Double)]] =
     RESPRead.anyReply(RESPRead[SortedSetP.ScoredFlat3, Seq[(A, Double)]])
   override protected def firstScoredRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[(A, Double)]] =

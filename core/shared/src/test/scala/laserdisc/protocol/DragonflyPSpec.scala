@@ -106,8 +106,11 @@ final class DragonflyPSpec extends BaseSpec with DragonflyP {
   test("The replies Dragonfly sends differently are read on every version") {
     assertEquals(redis_8_10.time.decodeRESP2(Arr(Num(5L), Num(6L))), Time(NonNegLong(5L), NonNegLong(6L)))
     assertEquals(redis_8_10.time.decodeRESP2(bulks("5", "6")), Time(NonNegLong(5L), NonNegLong(6L)))
-    assertEquals(redis_8_10.zrandmember[String](a).decodeRESP2(bulks("m")), Some("m"))
+    // ZRANDMEMBER's member in an array of one, only on Dragonfly's import
+    assertEquals(dragonfly_2_0.zrandmember[String](a).decodeRESP2(bulks("m")), Some("m"))
+    assert(redis_8_10.zrandmember[String](a).decodeRESP2(bulks("m")).isLeft)
     assertEquals(redis_8_10.zrandmember[String](a).decodeRESP2(Bulk("m")), Some("m"))
+    assert(dragonfly_2_0.zrandmember[String](a).decodeRESP2(Bulk("m")).isLeft)
     assertEquals(redis_8_10.zrandmember[String](a).decodeRESP2(NullBulk), None)
     assertEquals(
       redis_8_10.xpending(a, a).decodeRESP2(Arr(Num(1L), Bulk("1-1"), Bulk("1-1"), Arr(Arr(Bulk("c"), Num(1L))))).map(_.consumers),

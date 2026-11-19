@@ -112,14 +112,14 @@ final class DragonflyPSpec extends BaseSpec with DragonflyP {
     assertEquals(redis_8_10.zrandmember[String](a).decodeRESP2(Bulk("m")), Some("m"))
     assert(dragonfly_2_0.zrandmember[String](a).decodeRESP2(Bulk("m")).isLeft)
     assertEquals(redis_8_10.zrandmember[String](a).decodeRESP2(NullBulk), None)
-    assertEquals(
-      redis_8_10.xpending(a, a).decodeRESP2(Arr(Num(1L), Bulk("1-1"), Bulk("1-1"), Arr(Arr(Bulk("c"), Num(1L))))).map(_.consumers),
-      Seq(Key("c") -> NonNegLong(1L))
-    )
-    assertEquals(
-      redis_8_10.xpending(a, a).decodeRESP2(Arr(Num(1L), Bulk("1-1"), Bulk("1-1"), Arr(Arr(Bulk("c"), Bulk("1"))))).map(_.consumers),
-      Seq(Key("c") -> NonNegLong(1L))
-    )
+    // XPENDING's count for each consumer as a number, only on Dragonfly's import, under either protocol
+    val countAsNumber = Arr(Num(1L), Bulk("1-1"), Bulk("1-1"), Arr(Arr(Bulk("c"), Num(1L))))
+    val countAsText   = Arr(Num(1L), Bulk("1-1"), Bulk("1-1"), Arr(Arr(Bulk("c"), Bulk("1"))))
+    assertEquals(dragonfly_2_0.xpending(a, a).decodeRESP2(countAsNumber).map(_.consumers), Seq(Key("c") -> NonNegLong(1L)))
+    assertEquals(dragonfly_2_0.xpending(a, a).decode(countAsNumber, RESPVersion.RESP3).map(_.consumers), Seq(Key("c") -> NonNegLong(1L)))
+    assert(redis_8_10.xpending(a, a).decodeRESP2(countAsNumber).isLeft)
+    assertEquals(redis_8_10.xpending(a, a).decodeRESP2(countAsText).map(_.consumers), Seq(Key("c") -> NonNegLong(1L)))
+    assert(dragonfly_2_0.xpending(a, a).decodeRESP2(countAsText).isLeft)
     assertEquals(redis_8_10.info.encode, bulks("INFO"))
     assertEquals(
       dragonfly_2_0.module.list.decodeRESP2(Arr(Arr(Str("name"), Str("search"), Str("ver"), Num(5L)))),

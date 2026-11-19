@@ -166,23 +166,22 @@ object StreamP {
     */
   final case class PendingEntry(id: Id, consumer: Option[Key], idleMilliseconds: Option[NonNegLong], deliveries: NonNegLong)
 
-  // Dragonfly sends how many entries a consumer has as a number
-  private final type PendingSummaryReply = Arr.AsTuple[
-    Num *: OrNullBulk[Bulk] *: OrNullBulk[Bulk] *: OrNilArr[Arr.Of[Arr.AsTuple[Bulk *: OneOf[Bulk *: Num *: EmptyTuple] *: EmptyTuple]]] *:
-      EmptyTuple
-  ]
-  private[protocol] final val pendingSummary: Read[PendingSummaryReply, PendingSummary] =
-    Read[PendingSummaryReply, NonNegLong *: Option[Id] *: Option[Id] *: Option[Seq[(Key, NonNegLong)]] *: EmptyTuple].map {
-      case count *: smallest *: largest *: consumers *: _ => PendingSummary(count, smallest, largest, consumers.getOrElse(Nil))
-    }
-
-  private final type PendingSummaryReply3 = Arr.AsTuple[
-    Num *: OrNull[Bulk] *: OrNull[Bulk] *: OrNull[Arr.Of[Arr.AsTuple[Bulk *: OneOf[Bulk *: Num *: EmptyTuple] *: EmptyTuple]]] *: EmptyTuple
-  ]
-  private[protocol] final val pendingSummaryRESP3: Read[PendingSummaryReply3, PendingSummary] =
-    Read[PendingSummaryReply3, NonNegLong *: Option[Id] *: Option[Id] *: Option[Seq[(Key, NonNegLong)]] *: EmptyTuple].map {
-      case count *: smallest *: largest *: consumers *: _ => PendingSummary(count, smallest, largest, consumers.getOrElse(Nil))
-    }
+  // XPENDING's summary, with how many entries each consumer has as text, or as a number on Dragonfly, and RESP2's or RESP3's nils for an
+  // empty group
+  private final type SummaryOf[N[_], A[_], C] =
+    Arr.AsTuple[Num *: N[Bulk] *: N[Bulk] *: A[Arr.Of[Arr.AsTuple[Bulk *: C *: EmptyTuple]]] *: EmptyTuple]
+  private final def summary[R](
+      implicit R: Read[R, NonNegLong *: Option[Id] *: Option[Id] *: Option[Seq[(Key, NonNegLong)]] *: EmptyTuple]
+  ): Read[R, PendingSummary] =
+    R.map { case count *: smallest *: largest *: consumers *: _ => PendingSummary(count, smallest, largest, consumers.getOrElse(Nil)) }
+  private[protocol] final val pendingSummary: RESPRead.Aux[SummaryOf[OrNullBulk, OrNilArr, Bulk], PendingSummary] =
+    RESPRead.instance(summary[SummaryOf[OrNullBulk, OrNilArr, Bulk]])
+  private[protocol] final val pendingSummaryDragonfly: RESPRead.Aux[SummaryOf[OrNullBulk, OrNilArr, Num], PendingSummary] =
+    RESPRead.instance(summary[SummaryOf[OrNullBulk, OrNilArr, Num]])
+  private[protocol] final val pendingSummaryRESP3: RESPRead.Aux[SummaryOf[OrNull, OrNull, Bulk], PendingSummary] =
+    RESPRead.instance(summary[SummaryOf[OrNull, OrNull, Bulk]])
+  private[protocol] final val pendingSummaryDragonflyRESP3: RESPRead.Aux[SummaryOf[OrNull, OrNull, Num], PendingSummary] =
+    RESPRead.instance(summary[SummaryOf[OrNull, OrNull, Num]])
 
   private final type PendingEntryReply = Arr.AsTuple[Bulk *: Bulk *: Num *: Num *: EmptyTuple]
   // an entry given back with XNACK has no consumer, sent as an empty name, and no idle time, sent as -1
@@ -980,6 +979,10 @@ trait StreamBaseP extends Features {
 trait StreamGroupBaseP extends Features {
   import StreamP.{Bound, Entry, From, GroupFrom, Id, MkStream, NoAck, PendingEntry, PendingSummary}
 
+  // XPENDING's summary, which Dragonfly sends with how many entries each consumer has as a number
+  protected def pendingSummaryRESP2: RESPRead.Aux[RESP, PendingSummary] = RESPRead.anyReply(StreamP.pendingSummary)
+  protected def pendingSummaryRESP3: RESPRead.Aux[RESP, PendingSummary] = RESPRead.anyReply(StreamP.pendingSummaryRESP3)
+
   override private[laserdisc] def supported: List[String] =
     super.supported ++ List(
       "XACK",
@@ -1026,8 +1029,8 @@ trait StreamGroupBaseP extends Features {
   /** How many entries are pending in the group, and for which consumers */
   final def xpending(key: Key, group: Key): Single[PendingSummary] =
     Protocol("XPENDING", key.value :: group.value :: Nil)
-      .as(using RESPRead.instance(StreamP.pendingSummary))
-      .whenRESP3(using RESPRead.instance(StreamP.pendingSummaryRESP3))
+      .as(using pendingSummaryRESP2)
+      .whenRESP3(using pendingSummaryRESP3)
 
   /** The pending entries from `start` to `end`, at most `count`, for one consumer or all of them, and only those idle for at least
     * `idleMilliseconds`
@@ -1258,6 +1261,14 @@ trait StreamClaimAndInfoBaseP extends Features {
 
   /** Sets the stream's last id, which new entries' ids must be after */
   final def xsetid(key: Key, lastId: Id): Single[OK] = Protocol("XSETID", key *: lastId *: EmptyTuple).as[Str, OK]
+}
+
+/** XPENDING's summary as Dragonfly replies, with how many entries each consumer has as a number */
+trait StreamPendingDragonflyP extends StreamGroupBaseP {
+  override protected def pendingSummaryRESP2: RESPRead.Aux[RESP, StreamP.PendingSummary] =
+    RESPRead.anyReply(StreamP.pendingSummaryDragonfly)
+  override protected def pendingSummaryRESP3: RESPRead.Aux[RESP, StreamP.PendingSummary] =
+    RESPRead.anyReply(StreamP.pendingSummaryDragonflyRESP3)
 }
 
 /** XSETID with ENTRIESADDED and MAXDELETEDID: Redis 7.0 */

@@ -510,7 +510,8 @@ trait StreamsDragonfly2_0
     with StreamClaimAndInfoBaseP
     with StreamClaimDeletedP
     with StreamGroupEntriesReadP
-    with StreamIdAtP {
+    with StreamIdAtP
+    with StreamPendingDragonflyP {
   override val streamtypes: StreamP.StreamTypes & StreamP.StreamIdAtTypes = new StreamP.StreamTypes with StreamP.StreamIdAtTypes {}
 }
 trait StringsDragonfly2_0 extends Strings6_2 with StringSetGetFlagP with StringBitUnitP with StringDigestAndDelExP {

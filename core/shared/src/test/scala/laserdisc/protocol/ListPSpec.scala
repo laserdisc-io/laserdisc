@@ -230,4 +230,19 @@ abstract class ListPSpec extends BaseSpec with ListP {
       assertEquals(protocol.decodeRESP2(oss.fold(NilArr: GenArr)(ss => Arr(ss.map(Bulk(_))))), oss)
     }
   }
+
+  test("The List protocol reads the replies RESP3 sends, which only it sends") {
+    val k  = Key("k")
+    val ks = OneOrMoreKeys.unsafeFrom(List(k))
+    val v  = RESPVersion.RESP3
+    assertEquals(lindex[String](k, Index(0L)).decode(NullReply, v), None)
+    assertEquals(lpop[String](k).decode(NullReply, v), None)
+    assertEquals(rpop[String](k).decode(NullReply, v), None)
+    assertEquals(lpop[String](k, PosInt(2)).decode(NullReply, v), None)
+    assertEquals(lpop[String](k, PosInt(2)).decode(Arr(Bulk("a")), v), Some(Seq("a")))
+    assertEquals(lpos(k, "x").decode(NullReply, v), None)
+    assertEquals(lmove[String](k, k, ListSide.left, ListSide.left).decode(NullReply, v), None)
+    assertEquals(lmpop[String](ks, ListSide.left).decode(NullReply, v), None)
+    assertEquals(lmpop[String](ks, ListSide.left).decode(Arr(Bulk("k"), Arr(Bulk("a"))), v), Some(KV(k, Seq("a"))))
+  }
 }

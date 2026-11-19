@@ -94,6 +94,10 @@ object ListP {
       A: Read[Bulk, _]
   ]: RESPRead.Aux[OrNilArr[Arr.AsTuple[Bulk *: Arr.Of[Bulk] *: EmptyTuple]], Option[KV[Seq[A]]]] =
     RESPRead[OrNilArr[Arr.AsTuple[Bulk *: Arr.Of[Bulk] *: EmptyTuple]], Option[KV[Seq[A]]]]
+  private[protocol] final def keyedSeqRESP3[
+      A: Read[Bulk, _]
+  ]: RESPRead.Aux[OrNull[Arr.AsTuple[Bulk *: Arr.Of[Bulk] *: EmptyTuple]], Option[KV[Seq[A]]]] =
+    RESPRead[OrNull[Arr.AsTuple[Bulk *: Arr.Of[Bulk] *: EmptyTuple]], Option[KV[Seq[A]]]]
 
   // the builders each feature's commands take, and the types of their replies
   trait ListTypes {
@@ -119,6 +123,9 @@ trait ListBaseP extends Features {
   // LPOP and RPOP with a count, when there's nothing to pop: a null array, except on KeyDB, which replies with a null bulk string
   protected def popped[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[Seq[A]]] =
     RESPRead.anyReply(RESPRead[OneOf[NilArr *: NullBulk *: Arr.Of[Bulk] *: EmptyTuple], Option[Seq[A]]])
+  // under RESP3, the one null, on every server
+  protected final def poppedRESP3[A: Read[Bulk, _]]: RESPRead.Aux[OrNull[Arr.Of[Bulk]], Option[Seq[A]]] =
+    RESPRead[OrNull[Arr.Of[Bulk]], Option[Seq[A]]]
 
   override private[laserdisc] def supported: List[String] =
     super.supported ++ List(
@@ -149,7 +156,7 @@ trait ListBaseP extends Features {
   private final val zeroIsNone     = RESPRead.instance(Read.numZeroIsNone[PosInt])
 
   final def lindex[A: Read[Bulk, _]](key: Key, index: Index): Single[Option[A]] =
-    Protocol("LINDEX", key *: index *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("LINDEX", key *: index *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
   /** The length of the list after the insert, 0 if there's no list, or None if the pivot isn't in it */
   final def linsert[A: Show](key: Key, position: ListPosition, pivot: A, value: A): Single[Option[NonNegInt]] =
@@ -158,16 +165,17 @@ trait ListBaseP extends Features {
   final def llen(key: Key): Single[NonNegInt] = Protocol("LLEN", key).as[Num, NonNegInt]
 
   final def lmove[A: Read[Bulk, _]](source: Key, destination: Key, from: ListSide, to: ListSide): Single[Option[A]] =
-    Protocol("LMOVE", source *: destination *: from *: to *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("LMOVE", source *: destination *: from *: to *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
-  final def lpop[A: Read[Bulk, _]](key: Key): Single[Option[A]]                     = Protocol("LPOP", key).as[OrNullBulk[Bulk], Option[A]]
+  final def lpop[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
+    Protocol("LPOP", key).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
   final def lpop[A: Read[Bulk, _]](key: Key, count: PosInt): Single[Option[Seq[A]]] =
-    Protocol("LPOP", key *: count *: EmptyTuple).as(using popped[A])
+    Protocol("LPOP", key *: count *: EmptyTuple).as(using popped[A]).whenRESP3(using poppedRESP3[A])
 
   final def lpos[A: Show](key: Key, element: A): Single[Option[NonNegInt]] =
-    Protocol("LPOS", key *: element *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegInt]]
+    Protocol("LPOS", key *: element *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegInt]].whenRESP3[OrNull[Num]]
   final def lpos[A: Show](key: Key, element: A, search: ListSearch): Single[Option[NonNegInt]] =
-    Protocol("LPOS", key *: element *: search.params *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegInt]]
+    Protocol("LPOS", key *: element *: search.params *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegInt]].whenRESP3[OrNull[Num]]
   final def lpos[A: Show](key: Key, element: A, count: NonNegInt): Single[Seq[NonNegInt]] =
     Protocol("LPOS", key *: element *: "COUNT" *: count *: EmptyTuple).as[Arr.Of[Num], Seq[NonNegInt]]
   final def lpos[A: Show](key: Key, element: A, count: NonNegInt, search: ListSearch): Single[Seq[NonNegInt]] =
@@ -195,12 +203,13 @@ trait ListBaseP extends Features {
 
   final def ltrim(key: Key, start: Index, stop: Index): Single[OK] = Protocol("LTRIM", key *: start *: stop *: EmptyTuple).as[Str, OK]
 
-  final def rpop[A: Read[Bulk, _]](key: Key): Single[Option[A]]                     = Protocol("RPOP", key).as[OrNullBulk[Bulk], Option[A]]
+  final def rpop[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
+    Protocol("RPOP", key).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
   final def rpop[A: Read[Bulk, _]](key: Key, count: PosInt): Single[Option[Seq[A]]] =
-    Protocol("RPOP", key *: count *: EmptyTuple).as(using popped[A])
+    Protocol("RPOP", key *: count *: EmptyTuple).as(using popped[A]).whenRESP3(using poppedRESP3[A])
 
   final def rpoplpush[A: Read[Bulk, _]](source: Key, destination: Key): Single[Option[A]] =
-    Protocol("RPOPLPUSH", source :: destination :: Nil).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("RPOPLPUSH", source :: destination :: Nil).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
   final def rpush[A: Show](key: Key, values: OneOrMore[A]): Single[PosInt] =
     Protocol("RPUSH", key *: values.value *: EmptyTuple).as[Num, PosInt]
@@ -215,14 +224,16 @@ trait ListBaseP extends Features {
 
 /** LMPOP: Redis 7.0 */
 trait ListMPopP extends Features {
-  import ListP.{Side, keyedSeq}
+  import ListP.{Side, keyedSeq, keyedSeqRESP3}
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("LMPOP: COUNT LEFT RIGHT")
 
   final def lmpop[A: Read[Bulk, _]](keys: OneOrMoreKeys, side: Side): Single[Option[KV[Seq[A]]]] =
-    Protocol("LMPOP", keys.value.length *: keys.value *: side *: EmptyTuple).as(using keyedSeq[A])
+    Protocol("LMPOP", keys.value.length *: keys.value *: side *: EmptyTuple).as(using keyedSeq[A]).whenRESP3(using keyedSeqRESP3[A])
   final def lmpop[A: Read[Bulk, _]](keys: OneOrMoreKeys, side: Side, count: PosInt): Single[Option[KV[Seq[A]]]] =
-    Protocol("LMPOP", keys.value.length *: keys.value *: side *: "COUNT" *: count *: EmptyTuple).as(using keyedSeq[A])
+    Protocol("LMPOP", keys.value.length *: keys.value *: side *: "COUNT" *: count *: EmptyTuple)
+      .as(using keyedSeq[A])
+      .whenRESP3(using keyedSeqRESP3[A])
 }
 
 /** LMOVEM: Redis 8.10 */
@@ -233,7 +244,9 @@ trait ListMoveManyP extends Features {
 
   /** Moves one element like `lmove`, replying with a list */
   final def lmovem[A: Read[Bulk, _]](source: Key, destination: Key, from: Side, to: Side): Single[Option[Seq[A]]] =
-    Protocol("LMOVEM", source *: destination *: from *: to *: EmptyTuple).as[OrNilArr[Arr.Of[Bulk]], Option[Seq[A]]]
+    Protocol("LMOVEM", source *: destination *: from *: to *: EmptyTuple)
+      .as[OrNilArr[Arr.Of[Bulk]], Option[Seq[A]]]
+      .whenRESP3[OrNull[Arr.Of[Bulk]]]
   final def lmovem[A: Read[Bulk, _]](
       source: Key,
       destination: Key,
@@ -244,6 +257,7 @@ trait ListMoveManyP extends Features {
   ): Single[Option[Seq[A]]] =
     Protocol("LMOVEM", source *: destination *: from *: to *: amount.params *: order *: EmptyTuple)
       .as[OrNilArr[Arr.Of[Bulk]], Option[Seq[A]]]
+      .whenRESP3[OrNull[Arr.Of[Bulk]]]
 }
 
 /** LPOP and RPOP with a count, with only the null array: Redis 7.0 */

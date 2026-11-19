@@ -126,12 +126,11 @@ abstract class BListPSpec extends BaseSpec with BListP {
   }
 
   test(
-    "The Blocking List protocol reads the null array blmove and brpoplpush reply with when they time out, and a null bulk string, as None"
+    "The Blocking List protocol reads the null array blmove and brpoplpush reply with when they time out as None"
   ) {
     val (s, d, t) = (Key("s"), Key("d"), BlockingSeconds(0.1d))
     assertEquals(blmove[String](s, d, ListP.Side.left, ListP.Side.right, t).decodeRESP2(NilArr), None)
     assertEquals(brpoplpush[String](s, d, t).decodeRESP2(NilArr), None)
-    assertEquals(brpoplpush[String](s, d, t).decodeRESP2(NullBulk), None)
     assertEquals(brpoplpush[String](s, d, t).decodeRESP2(Bulk("x")), Some("x"))
   }
 
@@ -139,7 +138,7 @@ abstract class BListPSpec extends BaseSpec with BListP {
     forAll { (s: Key, d: Key, t: BlockingSeconds, os: Option[String]) =>
       val protocol = blmove[String](s, d, ListP.Side.right, ListP.Side.left, t)
       assertEquals(protocol.encode, Arr(Bulk("BLMOVE"), Bulk(s), Bulk(d), Bulk("RIGHT"), Bulk("LEFT"), Bulk(t)))
-      assertEquals(protocol.decodeRESP2(os.fold(NullBulk: GenBulk)(Bulk(_))), os)
+      assertEquals(protocol.decodeRESP2(os.fold(NilArr: RESP)(Bulk(_))), os)
     }
   }
 
@@ -167,5 +166,20 @@ abstract class BListPSpec extends BaseSpec with BListP {
         Arr(Bulk("BLMOVEM"), Bulk(s), Bulk(d), Bulk("LEFT"), Bulk("LEFT"), Bulk(t), Bulk("COUNT"), Bulk(c), Bulk("OBO"))
       )
     }
+  }
+
+  test(
+    "The List blocking protocol reads the replies RESP3 sends, which only it sends, and a timed out move only as a null array under RESP2"
+  ) {
+    val k  = Key("k")
+    val ks = OneOrMoreKeys.unsafeFrom(List(k))
+    val s  = BlockingSeconds.unsafeFrom(1d)
+    val v  = RESPVersion.RESP3
+    assertEquals(blpop[String](ks, s).decode(NullReply, v), None)
+    assertEquals(blpop[String](ks, s).decode(Arr(Bulk("k"), Bulk("a")), v), Some(KV(k, "a")))
+    assertEquals(blmove[String](k, k, ListP.Side.left, ListP.Side.left, s).decode(NullReply, v), None)
+    assertEquals(brpoplpush[String](k, k, s).decode(NullReply, v), None)
+    assertEquals(brpoplpush[String](k, k, s).decodeRESP2(NilArr), None)
+    assert(brpoplpush[String](k, k, s).decodeRESP2(NullBulk).isLeft)
   }
 }

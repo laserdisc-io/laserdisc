@@ -61,15 +61,15 @@ object Protocol {
     def parameters: Seq[Bulk]
 
     /** Reads the reply as a client speaking RESP2 gets it */
-    def decode(resp: RESP): Maybe[A]
+    def decodeRESP2(resp: RESP): Maybe[A]
 
-    /** Reads the reply as a client speaking RESP3 gets it: as [[decode]] does, unless the command replies differently under RESP3 */
-    def decodeRESP3(resp: RESP): Maybe[A] = decode(resp)
+    /** Reads the reply as a client speaking RESP3 gets it: as [[decodeRESP2]] does, unless the command replies differently under RESP3 */
+    def decodeRESP3(resp: RESP): Maybe[A] = decodeRESP2(resp)
 
     /** Reads the reply as a client speaking `version` gets it */
     final def decode(resp: RESP, version: RESPVersion): Maybe[A] = version match {
       case _: RESPVersion.RESP3 => decodeRESP3(resp)
-      case _                    => decode(resp)
+      case _                    => decodeRESP2(resp)
     }
 
     final def encode: RESP = Arr(Bulk(command), parameters*)
@@ -83,7 +83,7 @@ object Protocol {
         override type Needs = N
         override def command: String                   = self.command
         override def parameters: Seq[Bulk]             = self.parameters
-        override def decode(resp: RESP): Maybe[B]      = self.decode(resp).map(f(_))
+        override def decodeRESP2(resp: RESP): Maybe[B] = self.decodeRESP2(resp).map(f(_))
         override def decodeRESP3(resp: RESP): Maybe[B] = self.decodeRESP3(resp).map(f(_))
       }
 
@@ -93,7 +93,7 @@ object Protocol {
         override type Needs = self.Needs
         override val command: String                   = self.command
         override val parameters: Seq[Bulk]             = self.parameters.updated(index, Bulk(value))
-        override def decode(resp: RESP): Maybe[A]      = self.decode(resp)
+        override def decodeRESP2(resp: RESP): Maybe[A] = self.decodeRESP2(resp)
         override def decodeRESP3(resp: RESP): Maybe[A] = self.decodeRESP3(resp)
       }
 
@@ -127,7 +127,7 @@ object Protocol {
           override type Needs = RESPVersion
           override val command: String                   = s.command
           override val parameters: Seq[Bulk]             = s.parameters
-          override def decode(resp: RESP): Maybe[A]      = s.decode(resp)
+          override def decodeRESP2(resp: RESP): Maybe[A] = s.decodeRESP2(resp)
           override def decodeRESP3(resp: RESP): Maybe[A] = R.read(resp)
         }
       }
@@ -180,18 +180,18 @@ object Protocol {
     final def as[A, B](implicit R: RESPRead.Aux[A, B]): Single.Both[B] =
       new Single[B] {
         override type Needs = RESPVersion
-        override final val command: String              = self.command
-        override final val parameters: Seq[Bulk]        = RESPParamWrite[L].write(l)
-        override final def decode(resp: RESP): Maybe[B] = R.read(resp)
+        override final val command: String                   = self.command
+        override final val parameters: Seq[Bulk]             = RESPParamWrite[L].write(l)
+        override final def decodeRESP2(resp: RESP): Maybe[B] = R.read(resp)
       }
 
     /** As `as`, for a command that only works under RESP3: only a client that speaks RESP3 sends it */
     final def asRESP3[A, B](implicit R: RESPRead.Aux[A, B]): Single.RESP3[B] =
       new Single[B] {
         override type Needs = RESPVersion.RESP3
-        override final val command: String              = self.command
-        override final val parameters: Seq[Bulk]        = RESPParamWrite[L].write(l)
-        override final def decode(resp: RESP): Maybe[B] = R.read(resp)
+        override final val command: String                   = self.command
+        override final val parameters: Seq[Bulk]             = RESPParamWrite[L].write(l)
+        override final def decodeRESP2(resp: RESP): Maybe[B] = R.read(resp)
       }
   }
 

@@ -33,19 +33,19 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
 
   test("The Server protocol using slowlog.get reads the entries of every version, without what later versions add") {
     val v = laserdisc.redis_6_2
-    v.slowlog.get(PosInt(2)).decode(Arr(withoutTotal, withTotal)).onRight {
+    v.slowlog.get(PosInt(2)).decodeRESP2(Arr(withoutTotal, withTotal)).onRight {
       _.collect { case v.LogEntry(id, _, micros, arguments, _, name) => (id.value, micros.value, arguments, name) } ==
         Seq((7L, 36L, Seq("SET", "a", "1"), ""), (6L, 160L, Seq("CONFIG", "SET", "x", "0"), "me"))
     }
-    assert(compileErrors("v.slowlog.get.decode(withTotal).map(_.map(_.totalArguments))").nonEmpty)
+    assert(compileErrors("v.slowlog.get.decodeRESP2(withTotal).map(_.map(_.totalArguments))").nonEmpty)
   }
 
   test("The Server protocol using slowlog.get of Redis 8.10 reads how many arguments each command had, which it always sends") {
     val v = laserdisc.redis_8_10
-    v.slowlog.get(PosInt(1)).decode(Arr(withTotal)).onRight {
+    v.slowlog.get(PosInt(1)).decodeRESP2(Arr(withTotal)).onRight {
       _.collect { case v.LogEntry(id, _, _, _, _, _, total) => id.value -> total.value } == Seq(6L -> 4L)
     }
-    assert(v.slowlog.get.decode(Arr(withoutTotal)).isLeft)
+    assert(v.slowlog.get.decodeRESP2(Arr(withoutTotal)).isLeft)
     assertEquals(slowlog.get(PosInt(2)).encode, bulks("SLOWLOG", "GET", "2"))
     assertEquals(commandlog.get(servertypes.commandLogType.largeReply).encode, bulks("COMMANDLOG", "GET", "-1", "large-reply"))
   }
@@ -53,24 +53,24 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
   test("COMMANDLOG GET reads the slow log's entries with their time, and the large-request and large-reply ones' with their size") {
     val v     = laserdisc.valkey_8_1
     val sized = Arr(Num(2L), Num(1793582639L), Num(56L), bulks("COMMANDLOG", "GET", "-1", "large-reply"), Bulk("172.17.0.1:5"), Bulk(""))
-    v.commandlog.get(v.servertypes.commandLogType.slow).decode(Arr(withoutTotal)).onRight(_.map(_.microseconds.value) == Seq(36L))
-    v.commandlog.get(v.servertypes.commandLogType.largeRequest).decode(Arr(sized)).onRight(_.map(_.bytes.value) == Seq(56L))
-    v.commandlog.get(v.servertypes.commandLogType.largeReply, PosInt(1)).decode(Arr(sized)).onRight(_.map(_.bytes.value) == Seq(56L))
+    v.commandlog.get(v.servertypes.commandLogType.slow).decodeRESP2(Arr(withoutTotal)).onRight(_.map(_.microseconds.value) == Seq(36L))
+    v.commandlog.get(v.servertypes.commandLogType.largeRequest).decodeRESP2(Arr(sized)).onRight(_.map(_.bytes.value) == Seq(56L))
+    v.commandlog.get(v.servertypes.commandLogType.largeReply, PosInt(1)).decodeRESP2(Arr(sized)).onRight(_.map(_.bytes.value) == Seq(56L))
     assert(
-      compileErrors("v.commandlog.get(v.servertypes.commandLogType.largeReply).decode(Arr(sized)).map(_.map(_.microseconds))").nonEmpty
+      compileErrors("v.commandlog.get(v.servertypes.commandLogType.largeReply).decodeRESP2(Arr(sized)).map(_.map(_.microseconds))").nonEmpty
     )
     assertEquals(v.commandlog.len(v.servertypes.commandLogType.largeRequest).encode, bulks("COMMANDLOG", "LEN", "large-request"))
   }
 
   test("The Server protocol using latency reads events, samples and histograms") {
-    latency.latest.decode(Arr(Arr(Bulk("command"), Num(1793582671L), Num(90L), Num(95L)))).onRight {
+    latency.latest.decodeRESP2(Arr(Arr(Bulk("command"), Num(1793582671L), Num(90L), Num(95L)))).onRight {
       _ == Seq(LatencyEvent("command", NonNegLong(1793582671L), NonNegLong(90L), NonNegLong(95L)))
     }
-    latency.history(Key("command")).decode(Arr(Arr(Num(1793582639L), Num(2L)), Arr(Num(1793582671L), Num(90L)))).onRight {
+    latency.history(Key("command")).decodeRESP2(Arr(Arr(Num(1793582639L), Num(2L)), Arr(Num(1793582671L), Num(90L)))).onRight {
       _.map(_.milliseconds.value) == Seq(2L, 90L)
     }
     val histogram = Arr(Bulk("set"), Arr(Bulk("calls"), Num(10L), Bulk("histogram_usec"), Arr(Num(1L), Num(4L), Num(2L), Num(10L))))
-    latency.histogram(OneOrMore.unsafeFrom(List(Key("set")))).decode(histogram).onRight {
+    latency.histogram(OneOrMore.unsafeFrom(List(Key("set")))).decodeRESP2(histogram).onRight {
       _ == Map("set" -> LatencyHistogram(NonNegLong(10L), Seq(NonNegLong(1L) -> NonNegLong(4L), NonNegLong(2L) -> NonNegLong(10L))))
     }
     assertEquals(latency.reset(OneOrMore.unsafeFrom(List(Key("command")))).encode, bulks("LATENCY", "RESET", "command"))
@@ -78,7 +78,7 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
 
   test("The Server protocol using memory reads usage and stats, with the figures of each database") {
     assertEquals(memory.usage(Key("a"), NonNegInt(0)).encode, bulks("MEMORY", "USAGE", "a", "SAMPLES", "0"))
-    assertEquals(memory.usage(Key("a")).decode(NullBulk), None)
+    assertEquals(memory.usage(Key("a")).decodeRESP2(NullBulk), None)
     val stats = Arr(
       Bulk("peak.allocated"),
       Num(5418656L),
@@ -87,7 +87,7 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
       Bulk("dataset.percentage"),
       Bulk("98.03681182861328")
     )
-    memory.stats.decode(stats).onRight { case MemoryStats(values, databases) =>
+    memory.stats.decodeRESP2(stats).onRight { case MemoryStats(values, databases) =>
       values == Map("peak.allocated" -> "5418656", "dataset.percentage" -> "98.03681182861328") &&
       databases == Map(0 -> Map("overhead.hashtable.main" -> "1896", "overhead.hashtable.expires" -> "328"))
     }
@@ -99,7 +99,7 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
         Bulk("dataset.percentage") -> Dbl(98.5)
       )
     )
-    memory.stats.decode(stats3).onRight { case MemoryStats(values, databases) =>
+    memory.stats.decodeRESP2(stats3).onRight { case MemoryStats(values, databases) =>
       values == Map("peak.allocated" -> "5418656", "dataset.percentage" -> "98.5") &&
       databases == Map(0 -> Map("overhead.hashtable.main" -> "1896"))
     }
@@ -110,19 +110,21 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
     val redis70 =
       Arr(Bulk("get"), Num(2L), Arr(Str("readonly")), Num(1L), Num(1L), Num(1L), Arr(Str("@read")), Arr(Nil), Arr(Nil), Arr(Nil))
     val v = laserdisc.redis_6_2
-    v.command.info(OneOrMore.unsafeFrom(List(Key("get"), Key("nosuch")))).decode(Arr(redis62, NullBulk)).onRight {
+    v.command.info(OneOrMore.unsafeFrom(List(Key("get"), Key("nosuch")))).decodeRESP2(Arr(redis62, NullBulk)).onRight {
       _ == Seq(Some(CommandInfoOf6_2("get", 2, Seq("readonly", "fast"), 1, 1, 1, Seq("@read", "@string"))), None)
     }
-    v.command.info(OneOrMore.unsafeFrom(List(Key("get")))).decode(Arr(redis70)).onRight {
+    v.command.info(OneOrMore.unsafeFrom(List(Key("get")))).decodeRESP2(Arr(redis70)).onRight {
       _ == Seq(Some(CommandInfoOf6_2("get", 2, Seq("readonly"), 1, 1, 1, Seq("@read"))))
     }
-    command.info(OneOrMore.unsafeFrom(List(Key("get")))).decode(Arr(redis70)).onRight {
+    command.info(OneOrMore.unsafeFrom(List(Key("get")))).decodeRESP2(Arr(redis70)).onRight {
       _ == Seq(Some(CommandInfoOf7_0("get", 2, Seq("readonly"), 1, 1, 1, Seq("@read"), Nil, Nil, Nil)))
     }
     // from Redis 7.0 the tips, key specifications and subcommands are always sent
-    assert(command.info(OneOrMore.unsafeFrom(List(Key("get")))).decode(Arr(redis62)).isLeft)
+    assert(command.info(OneOrMore.unsafeFrom(List(Key("get")))).decodeRESP2(Arr(redis62)).isLeft)
     assert(
-      compileErrors("v.command.info(OneOrMore.unsafeFrom(List(Key(\"get\")))).decode(Arr(redis70)).map(_.flatten.map(_.tips))").nonEmpty
+      compileErrors(
+        "v.command.info(OneOrMore.unsafeFrom(List(Key(\"get\")))).decodeRESP2(Arr(redis70)).map(_.flatten.map(_.tips))"
+      ).nonEmpty
     )
   }
 
@@ -172,7 +174,7 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
       ),
       Seq(CommandInfoOf7_0("x|help", 2, Seq("stale"), 0, 0, 0, Seq("@slow"), Nil, Nil, Nil))
     )
-    assertEquals(command.info(OneOrMore.unsafeFrom(List(Key("x")))).decode(Arr(reply)), Seq(Some(expected)))
+    assertEquals(command.info(OneOrMore.unsafeFrom(List(Key("x")))).decodeRESP2(Arr(reply)), Seq(Some(expected)))
   }
 
   test("The Server protocol using command.getkeys sends the command it is given") {
@@ -180,7 +182,7 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
     val lmove =
       redis_8_10.lists.lmove[String]("a", "b", redis_8_10.lists.listtypes.ListSide.left, redis_8_10.lists.listtypes.ListSide.right)
     assertEquals(command.getkeys(lmove).encode, bulks("COMMAND", "GETKEYS", "LMOVE", "a", "b", "LEFT", "RIGHT"))
-    command.getkeysandflags(lmove).decode(Arr(Arr(Bulk("a"), Arr(Str("RW"), Str("access"))), Arr(Bulk("b"), Arr(Str("RW"))))).onRight {
+    command.getkeysandflags(lmove).decodeRESP2(Arr(Arr(Bulk("a"), Arr(Str("RW"), Str("access"))), Arr(Bulk("b"), Arr(Str("RW"))))).onRight {
       _ == Seq(KeyAndFlags(Key("a"), Seq("RW", "access")), KeyAndFlags(Key("b"), Seq("RW")))
     }
     assertEquals(
@@ -193,11 +195,11 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
     val search =
       Arr(Bulk("name"), Bulk("search"), Bulk("ver"), Num(81001L), Bulk("path"), Bulk("/modules/redisearch.so"), Bulk("args"), Arr(Nil))
     val old = Arr(Bulk("name"), Bulk("old"), Bulk("ver"), Num(1L))
-    laserdisc.redis_6_2.module.list.decode(Arr(search, old)).onRight {
+    laserdisc.redis_6_2.module.list.decodeRESP2(Arr(search, old)).onRight {
       _ == Seq(ModuleInfoOf6_2("search", 81001L), ModuleInfoOf6_2("old", 1L))
     }
-    module.list.decode(Arr(search)).onRight(_ == Seq(ModuleInfoOf7_0("search", 81001L, "/modules/redisearch.so", Nil)))
-    assert(module.list.decode(Arr(old)).isLeft)
+    module.list.decodeRESP2(Arr(search)).onRight(_ == Seq(ModuleInfoOf7_0("search", 81001L, "/modules/redisearch.so", Nil)))
+    assert(module.list.decodeRESP2(Arr(old)).isLeft)
   }
 
   test("The Server protocol using hotkeys sends the metrics and options, and reads the report or None") {
@@ -217,7 +219,7 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
         Arr(Bulk("a"), Num(28L))
       )
     )
-    hotkeys.get.decode(report).onRight {
+    hotkeys.get.decodeRESP2(report).onRight {
       _ == Some(
         Seq(
           HotKeys(
@@ -228,6 +230,6 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
         )
       )
     }
-    assertEquals(hotkeys.get.decode(NullBulk), None)
+    assertEquals(hotkeys.get.decodeRESP2(NullBulk), None)
   }
 }

@@ -55,18 +55,18 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
   test("The Cluster protocol reads nofailover, and a flag it doesn't name as other, on every version") {
     val line     = "99827067944ff3beebdc07a453dd36dd1f81c1bc :6379@16379 myself,master,nofailover,later - 0 0 0 connected"
     val expected = Seq(Seq(ClusterP.Flag.myself, ClusterP.Flag.master, ClusterP.Flag.nofailover, ClusterP.Flag.other("later")))
-    assertEquals(nodes.decode(Bulk(line)).map(_.nodes.map(_.flags)), expected)
-    assertEquals(redis_6_2.nodes.decode(Bulk(line)).map(_.nodes.map(_.flags)), expected)
-    assert(nodes.decode(Bulk(line.replace("master,nofailover", "master,,nofailover"))).isLeft)
+    assertEquals(nodes.decodeRESP2(Bulk(line)).map(_.nodes.map(_.flags)), expected)
+    assertEquals(redis_6_2.nodes.decodeRESP2(Bulk(line)).map(_.nodes.map(_.flags)), expected)
+    assert(nodes.decodeRESP2(Bulk(line.replace("master,nofailover", "master,,nofailover"))).isLeft)
   }
 
   test("The Cluster protocol of Redis 6.2 reads the nodes and slots of every version, without what Redis 7.0 adds") {
     val line =
       "07c37dfeb235213a872192d90877d0cd55635b91 127.0.0.1:30004@31004,my.host.example slave e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 0 1426238317239 4 connected"
     redis_6_2.nodes
-      .decode(Bulk(line))
+      .decodeRESP2(Bulk(line))
       .onRight(_.nodes.flatMap(_.address) == Seq(ClusterP.AddressOf6_2(Some("127.0.0.1"), Port(30004), Port(31004))))
-    nodes.decode(Bulk(line)).onRight(_.nodes.flatMap(_.address).map(_.hostname) == Seq(Some("my.host.example")))
+    nodes.decodeRESP2(Bulk(line)).onRight(_.nodes.flatMap(_.address).map(_.hostname) == Seq(Some("my.host.example")))
     val withMetadata = Arr(
       Arr(
         Num(0L),
@@ -75,13 +75,13 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
       )
     )
     redis_6_2.cluster.slots
-      .decode(withMetadata)
+      .decodeRESP2(withMetadata)
       .onRight(
         _.slots.values.map(_.master).toSeq == Seq(
           ClusterP.SlotNodeOf6_2(Some("127.0.0.1"), Port(30001), NodeId("e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca"))
         )
       )
-    assert(compileErrors("redis_6_2.nodes.decode(Bulk(line)).map(_.nodes.flatMap(_.address).map(_.hostname))").nonEmpty)
+    assert(compileErrors("redis_6_2.nodes.decodeRESP2(Bulk(line)).map(_.nodes.flatMap(_.address).map(_.hostname))").nonEmpty)
   }
   import org.scalacheck.{Arbitrary, Gen}
   import org.scalacheck.Gen.*
@@ -213,7 +213,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (ss: OneOrMore[Slot]) =>
       val protocol = addslots(ss)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER") :: Bulk("ADDSLOTS") :: ss.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -221,7 +221,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll(infoGen) { info =>
       val protocol = clusterinfo
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("INFO")))
-      protocol.decode(Bulk(info)).onRight(result => info.forall { case (k, v) => result.get[String](k).fold(_ => false, _ == v) })
+      protocol.decodeRESP2(Bulk(info)).onRight(result => info.forall { case (k, v) => result.get[String](k).fold(_ => false, _ == v) })
     }
   }
 
@@ -229,7 +229,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (n: NodeId, nni: NonNegInt) =>
       val protocol = countfailurereports(n)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("COUNT-FAILURE-REPORTS"), Bulk(n)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -237,7 +237,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (n: NodeId, nni: NonNegInt) =>
       val protocol = countfailurereports(n)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("COUNT-FAILURE-REPORTS"), Bulk(n)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -245,7 +245,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (s: Slot, nni: NonNegInt) =>
       val protocol = countkeysinslot(s)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("COUNTKEYSINSLOT"), Bulk(s)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -253,21 +253,21 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (ss: OneOrMore[Slot]) =>
       val protocol = delslots(ss)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER") :: Bulk("DELSLOTS") :: ss.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
   test("The Cluster protocol using failover roundtrips successfully using val") {
     val protocol = failover
     assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("FAILOVER")))
-    assertEquals(protocol.decode(Str(OK.value)), OK)
+    assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
   }
 
   property("The Cluster protocol using failover roundtrips successfully given mode") {
     forAll { (m: ClusterFailoverMode) =>
       val protocol = failover(m)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("FAILOVER"), Bulk(m)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -275,7 +275,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (n: NodeId) =>
       val protocol = forget(n)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("FORGET"), Bulk(n)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -283,7 +283,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (s: Slot, pi: PosInt, ks: List[Key]) =>
       val protocol = getkeysinslot(s, pi)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("GETKEYSINSLOT"), Bulk(s), Bulk(pi)))
-      assertEquals(protocol.decode(Arr(ks.map(Bulk(_)))), ks)
+      assertEquals(protocol.decodeRESP2(Arr(ks.map(Bulk(_)))), ks)
     }
   }
 
@@ -291,7 +291,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (k: Key, s: Slot) =>
       val protocol = keyslot(k)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("KEYSLOT"), Bulk(k)))
-      assertEquals(protocol.decode(Num(s.value.toLong)), s)
+      assertEquals(protocol.decodeRESP2(Num(s.value.toLong)), s)
     }
   }
 
@@ -299,7 +299,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (h: IpAddress, p: Port) =>
       val protocol = meet(h, p)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("MEET"), Bulk(h), Bulk(p)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -311,14 +311,14 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
         |""".stripMargin
     )
     assertEquals(
-      nodes.decode(reply).map(_.nodes.map(n => n.ping.value -> n.pong.value)),
+      nodes.decodeRESP2(reply).map(_.nodes.map(n => n.ping.value -> n.pong.value)),
       Seq(0L -> 1793860745759L, 0L -> 1793860746949L, 0L -> 0L)
     )
   }
 
   test("The Cluster protocol using nodes reads an address with or without a host and a hostname, as Redis and Valkey send them") {
     val id                 = "0ca04a0a36e401b77e45584f8c44d7543eb9cc68"
-    def address(a: String) = nodes.decode(Bulk(s"$id $a myself,master - 0 0 1 connected")).map(_.nodes.map(_.address))
+    def address(a: String) = nodes.decodeRESP2(Bulk(s"$id $a myself,master - 0 0 1 connected")).map(_.nodes.map(_.address))
 
     val (port, bus) = (Port(6379), Port(16379))
     val (ip, name)  = ("127.0.0.1", "my.host.example")
@@ -335,7 +335,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
 
   test("The Cluster protocol using nodes reads an IPv6 address, which Redis sends without brackets") {
     val id                 = "0ca04a0a36e401b77e45584f8c44d7543eb9cc68"
-    def address(a: String) = nodes.decode(Bulk(s"$id $a myself,master - 0 0 1 connected")).map(_.nodes.map(_.address))
+    def address(a: String) = nodes.decodeRESP2(Bulk(s"$id $a myself,master - 0 0 1 connected")).map(_.nodes.map(_.address))
 
     val (port, bus) = (Port(6379), Port(16379))
     val (ip, local) = ("2001:db8::1", "::1")
@@ -350,7 +350,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
 
   test("The Cluster protocol using nodes reads a node with no known address as no address, and no other port of 0") {
     val id                 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    def address(a: String) = nodes.decode(Bulk(s"$id $a noflags - 1793860727551 0 0 disconnected")).map(_.nodes.map(_.address))
+    def address(a: String) = nodes.decodeRESP2(Bulk(s"$id $a noflags - 1793860727551 0 0 disconnected")).map(_.nodes.map(_.address))
 
     assertEquals(address(":0@0"), Seq(None))
     assert(address(":0@16379").isLeft)
@@ -363,75 +363,75 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll(nodesGen filter nodesIsValid) { ns =>
       val protocol = nodes
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("NODES")))
-      protocol.decode(Bulk(ns)).onRightAll(validateNodes(ns))
+      protocol.decodeRESP2(Bulk(ns)).onRightAll(validateNodes(ns))
     }
   }
 
   property("The Cluster protocol using readonly roundtrips successfully using val") {
     val protocol = readonly
     assertEquals(protocol.encode, Arr(Bulk("READONLY")))
-    assertEquals(protocol.decode(Str(OK.value)), OK)
+    assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
   }
 
   property("The Cluster protocol using readwrite roundtrips successfully using val") {
     val protocol = readwrite
     assertEquals(protocol.encode, Arr(Bulk("READWRITE")))
-    assertEquals(protocol.decode(Str(OK.value)), OK)
+    assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
   }
 
   property("The Cluster protocol using replicas roundtrips successfully given a nodeId") {
     forAll(nodeIdArb.arbitrary, nodesGen filter nodesIsValid) { (n, ns) =>
       val protocol = replicas(n)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("REPLICAS"), Bulk(n)))
-      protocol.decode(Arr(ns.map(rawNodeToString).map(Bulk(_)))).onRightAll(validateNodes(ns))
+      protocol.decodeRESP2(Arr(ns.map(rawNodeToString).map(Bulk(_)))).onRightAll(validateNodes(ns))
     }
   }
 
   test("The Cluster protocol using replicas reads a master with no replicas, and a node that can't be read") {
     val id = NodeId("0ca04a0a36e401b77e45584f8c44d7543eb9cc68")
-    assertEquals(replicas(id).decode(Arr(Nil)), ClusterNodes(Seq.empty))
-    assert(replicas(id).decode(Arr(Bulk("nope"))).isLeft)
-    assert(replicas(id).decode(Bulk("0ca04a0a36e401b77e45584f8c44d7543eb9cc68 :6379@16379 myself,master - 0 0 1 connected")).isLeft)
+    assertEquals(replicas(id).decodeRESP2(Arr(Nil)), ClusterNodes(Seq.empty))
+    assert(replicas(id).decodeRESP2(Arr(Bulk("nope"))).isLeft)
+    assert(replicas(id).decodeRESP2(Bulk("0ca04a0a36e401b77e45584f8c44d7543eb9cc68 :6379@16379 myself,master - 0 0 1 connected")).isLeft)
   }
 
   property("The Cluster protocol using replicate roundtrips successfully given a nodeId") {
     forAll { (n: NodeId) =>
       val protocol = replicate(n)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("REPLICATE"), Bulk(n)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
   property("The Cluster protocol using reset roundtrips successfully using val") {
     val protocol = reset
     assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("RESET"), Bulk("SOFT")))
-    assertEquals(protocol.decode(Str(OK.value)), OK)
+    assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
   }
 
   property("The Cluster protocol using reset roundtrips successfully given reset mode") {
     forAll { (m: ClusterResetMode) =>
       val protocol = reset(m)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("RESET"), Bulk(m)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
   property("The Cluster protocol using saveconfig roundtrips successfully using val") {
     val protocol = saveconfig
     assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("SAVECONFIG")))
-    assertEquals(protocol.decode(Str(OK.value)), OK)
+    assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
   }
 
   test("The Cluster protocol using nodes reads a config epoch above 2^31, as the server keeps a 64-bit one") {
     val line = "0ca04a0a36e401b77e45584f8c44d7543eb9cc68 127.0.0.1:6379@16379 myself,master - 0 0 3000000000 connected"
-    assertEquals(nodes.decode(Bulk(line)).map(_.nodes.map(_.configEpoch.value)), Seq(3000000000L))
+    assertEquals(nodes.decodeRESP2(Bulk(line)).map(_.nodes.map(_.configEpoch.value)), Seq(3000000000L))
   }
 
   property("The Cluster protocol using setconfigepoch roundtrips successfully given a config epoch") {
     forAll { (nni: NonNegLong) =>
       val protocol = setconfigepoch(nni)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("SET-CONFIG-EPOCH"), Bulk(nni)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -439,7 +439,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (s: Slot) =>
       val protocol = setslot(s)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("SETSLOT"), Bulk(s), Bulk("STABLE")))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -447,7 +447,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll { (s: Slot, m: ClusterSetSlotMode, nid: NodeId) =>
       val protocol = setslot(s, m, nid)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("SETSLOT"), Bulk(s), Bulk(m), Bulk(nid)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -455,7 +455,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     forAll(nodeIdArb.arbitrary, nodesGen filter nodesIsValid) { (n, ns) =>
       val protocol = slaves(n)
       assertEquals(protocol.encode, Arr(Bulk("CLUSTER"), Bulk("SLAVES"), Bulk(n)))
-      protocol.decode(Arr(ns.map(rawNodeToString).map(Bulk(_)))).onRightAll(validateNodes(ns))
+      protocol.decodeRESP2(Arr(ns.map(rawNodeToString).map(Bulk(_)))).onRightAll(validateNodes(ns))
     }
   }
 
@@ -464,7 +464,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
       val node: RawSlotNode => ClusterSlotNode = { case (h, p, id) => ClusterSlotNode(h.toOption.map(_.value), p, id, Map.empty) }
 
       assertEquals(slots.encode, Arr(Bulk("CLUSTER"), Bulk("SLOTS")))
-      slots.decode(slotsToArr(ss)).onRight {
+      slots.decodeRESP2(slotsToArr(ss)).onRight {
         _.slots == ss.map { case (f, t, nodes) =>
           ClusterRangeSlotType(f, t) -> ClusterSlotInfo(node(nodes.head), nodes.tail.map(node))
         }.toMap
@@ -482,24 +482,24 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     def reply(host: RESP, metadata: Arr) = Arr(Arr(Num(0L), Num(100L), Arr(host, Num(6379L), Bulk(nodeId.value), metadata)))
 
     assertEquals(
-      slots.decode(reply(Bulk("foo.example"), Arr(Bulk("ip"), Bulk("10.0.0.1")))).map(_.slots),
+      slots.decodeRESP2(reply(Bulk("foo.example"), Arr(Bulk("ip"), Bulk("10.0.0.1")))).map(_.slots),
       Map(range -> ClusterSlotInfo(ClusterSlotNode(Some("foo.example"), port, nodeId, Map("ip" -> "10.0.0.1")), Nil))
     )
     assertEquals(
-      slots.decode(reply(NullBulk, Arr(Bulk("hostname"), Bulk("foo.example")))).map(_.slots),
+      slots.decodeRESP2(reply(NullBulk, Arr(Bulk("hostname"), Bulk("foo.example")))).map(_.slots),
       Map(range -> ClusterSlotInfo(ClusterSlotNode(None, port, nodeId, Map("hostname" -> "foo.example")), Nil))
     )
     // what Redis sends for a node without a hostname when it's told to give hostnames
     assertEquals(
-      slots.decode(reply(Bulk("?"), Arr(Nil))).map(_.slots),
+      slots.decodeRESP2(reply(Bulk("?"), Arr(Nil))).map(_.slots),
       Map(range -> ClusterSlotInfo(ClusterSlotNode(None, port, nodeId, Map.empty), Nil))
     )
     assertEquals(
-      slots.decode(reply(Bulk(""), Arr(Nil))).map(_.slots),
+      slots.decodeRESP2(reply(Bulk(""), Arr(Nil))).map(_.slots),
       Map(range -> ClusterSlotInfo(ClusterSlotNode(None, port, nodeId, Map.empty), Nil))
     )
-    assert(slots.decode(Arr(Arr(Num(0L), Num(100L), Arr(Bulk(""), Num(6379L), Bulk(nodeId.value))))).isLeft)
-    assert(slots.decode(Arr(Arr(Num(0L), Num(100L)))).isLeft)
+    assert(slots.decodeRESP2(Arr(Arr(Num(0L), Num(100L), Arr(Bulk(""), Num(6379L), Bulk(nodeId.value))))).isLeft)
+    assert(slots.decodeRESP2(Arr(Arr(Num(0L), Num(100L)))).isLeft)
   }
 
   test("The Cluster protocol using slots reads a node with or without metadata, on a server of Redis 6.2") {
@@ -507,11 +507,11 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     val old   = Arr(Bulk(""), Num(6379L), Bulk(nodeId.value))
     val node  = ClusterP.SlotNodeOf6_2(None, port, nodeId)
     assertEquals(
-      older.slots.decode(Arr(Arr(Num(0L), Num(100L), old, old))).map(_.slots),
+      older.slots.decodeRESP2(Arr(Arr(Num(0L), Num(100L), old, old))).map(_.slots),
       Map(range -> ClusterP.SlotInfoOf6_2(node, List(node)))
     )
     assertEquals(
-      older.slots.decode(Arr(Arr(Num(0L), Num(100L), Arr(NullBulk, Num(6379L), Bulk(nodeId.value), Arr(Nil))))).map(_.slots),
+      older.slots.decodeRESP2(Arr(Arr(Num(0L), Num(100L), Arr(NullBulk, Num(6379L), Bulk(nodeId.value), Arr(Nil))))).map(_.slots),
       Map(range -> ClusterP.SlotInfoOf6_2(node, Nil))
     )
   }

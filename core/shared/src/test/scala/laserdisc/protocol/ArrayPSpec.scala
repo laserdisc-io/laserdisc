@@ -46,29 +46,29 @@ final class ArrayPSpec extends BaseSpec with ArrayP {
 
   test("The Array protocol sets and gets elements by index") {
     assertEquals(arset(k, i(2L), values).encode, bulks("ARSET", "a", "2", "x", "y"))
-    assertEquals(arset(k, i(2L), values).decode(Num(2L)), i(2L))
+    assertEquals(arset(k, i(2L), values).decodeRESP2(Num(2L)), i(2L))
     assertEquals(arget[String](k, i(2L)).encode, bulks("ARGET", "a", "2"))
-    assertEquals(arget[String](k, i(2L)).decode(Bulk("x")), Option("x"))
-    assertEquals(arget[String](k, i(2L)).decode(NullBulk), Option.empty[String])
+    assertEquals(arget[String](k, i(2L)).decodeRESP2(Bulk("x")), Option("x"))
+    assertEquals(arget[String](k, i(2L)).decodeRESP2(NullBulk), Option.empty[String])
     assertEquals(armset(k, OneOrMore.unsafeFrom(List(i(1L) -> "x", i(9L) -> "y"))).encode, bulks("ARMSET", "a", "1", "x", "9", "y"))
     assertEquals(armget[String](k, two).encode, bulks("ARMGET", "a", "1", "9"))
-    assertEquals(armget[Int](k, two).decode(Arr(Bulk("1"), NullBulk)), Seq(Option(1), None))
+    assertEquals(armget[Int](k, two).decodeRESP2(Arr(Bulk("1"), NullBulk)), Seq(Option(1), None))
     assertEquals(argetrange[String](k, i(0L), i(1L)).encode, bulks("ARGETRANGE", "a", "0", "1"))
-    assertEquals(argetrange[String](k, i(0L), i(1L)).decode(Arr(NullBulk, Bulk("x"))), Seq(None, Option("x")))
+    assertEquals(argetrange[String](k, i(0L), i(1L)).decodeRESP2(Arr(NullBulk, Bulk("x"))), Seq(None, Option("x")))
   }
 
   test("The Array protocol inserts at the cursor, and in a ring buffer") {
     assertEquals(arinsert(k, values).encode, bulks("ARINSERT", "a", "x", "y"))
-    assertEquals(arinsert(k, values).decode(Num(1L)), i(1L))
+    assertEquals(arinsert(k, values).decodeRESP2(Num(1L)), i(1L))
     assertEquals(arnext(k).encode, bulks("ARNEXT", "a"))
-    assertEquals(arnext(k).decode(Num(2L)), i(2L))
+    assertEquals(arnext(k).decodeRESP2(Num(2L)), i(2L))
     assertEquals(arseek(k, i(5L)).encode, bulks("ARSEEK", "a", "5"))
-    assertEquals(arseek(k, i(5L)).decode(Num(1L)), true)
-    assertEquals(arseek(k, i(5L)).decode(Num(0L)), false)
+    assertEquals(arseek(k, i(5L)).decodeRESP2(Num(1L)), true)
+    assertEquals(arseek(k, i(5L)).decodeRESP2(Num(0L)), false)
     assertEquals(arring(k, PosLong(3L), values).encode, bulks("ARRING", "a", "3", "x", "y"))
     assertEquals(arlastitems[String](k, PosLong(2L)).encode, bulks("ARLASTITEMS", "a", "2"))
     assertEquals(arlastitems[String](k, PosLong(2L), ArrayRev).encode, bulks("ARLASTITEMS", "a", "2", "REV"))
-    assertEquals(arlastitems[String](k, PosLong(2L)).decode(Arr(NullBulk, Bulk("x"))), Seq(None, Option("x")))
+    assertEquals(arlastitems[String](k, PosLong(2L)).decodeRESP2(Arr(NullBulk, Bulk("x"))), Seq(None, Option("x")))
   }
 
   test("The Array protocol deletes, counts and scans") {
@@ -81,7 +81,7 @@ final class ArrayPSpec extends BaseSpec with ArrayP {
     assertEquals(arlen(k).encode, bulks("ARLEN", "a"))
     assertEquals(arscan[String](k, i(0L), i(9L)).encode, bulks("ARSCAN", "a", "0", "9"))
     assertEquals(arscan[String](k, i(0L), i(9L), PosLong(1L)).encode, bulks("ARSCAN", "a", "0", "9", "LIMIT", "1"))
-    assertEquals(arscan[Int](k, i(0L), i(9L)).decode(Arr(Arr(Num(3L), Bulk("7")))), Seq(i(3L) -> 7))
+    assertEquals(arscan[Int](k, i(0L), i(9L)).decodeRESP2(Arr(Arr(Num(3L), Bulk("7")))), Seq(i(3L) -> 7))
   }
 
   test("The Array protocol searches with predicates and options, with or without the values") {
@@ -101,7 +101,7 @@ final class ArrayPSpec extends BaseSpec with ArrayP {
       argrep(k, ArrayBound.min, ArrayBound.max, one, ArrayGrepOptions.or.and).encode,
       bulks("ARGREP", "a", "-", "+", "EXACT", "e", "AND")
     )
-    assertEquals(argrep(k, ArrayBound.min, ArrayBound.max, one).decode(Arr(Num(1L))), Seq(i(1L)))
+    assertEquals(argrep(k, ArrayBound.min, ArrayBound.max, one).decodeRESP2(Arr(Num(1L))), Seq(i(1L)))
     assertEquals(
       argrepwithvalues[String](k, ArrayBound.min, ArrayBound.max, one).encode,
       bulks("ARGREP", "a", "-", "+", "EXACT", "e", "WITHVALUES")
@@ -110,19 +110,19 @@ final class ArrayPSpec extends BaseSpec with ArrayP {
       argrepwithvalues[String](k, ArrayBound.min, ArrayBound.max, one, ArrayGrepOptions.nocase).encode,
       bulks("ARGREP", "a", "-", "+", "EXACT", "e", "NOCASE", "WITHVALUES")
     )
-    assertEquals(argrepwithvalues[Int](k, ArrayBound.min, ArrayBound.max, one).decode(Arr(Arr(Num(3L), Bulk("7")))), Seq(i(3L) -> 7))
+    assertEquals(argrepwithvalues[Int](k, ArrayBound.min, ArrayBound.max, one).decodeRESP2(Arr(Arr(Num(3L), Bulk("7")))), Seq(i(3L) -> 7))
   }
 
   test("The Array protocol aggregates, reading each operation's reply") {
     assertEquals(arop(k, i(0L), i(9L), ArrayOp.sum).encode, bulks("AROP", "a", "0", "9", "SUM"))
-    assertEquals(arop(k, i(0L), i(9L), ArrayOp.sum).decode(Bulk("1.5")), Option(1.5d))
-    assertEquals(arop(k, i(0L), i(9L), ArrayOp.max).decode(NullBulk), Option.empty[Double])
+    assertEquals(arop(k, i(0L), i(9L), ArrayOp.sum).decodeRESP2(Bulk("1.5")), Option(1.5d))
+    assertEquals(arop(k, i(0L), i(9L), ArrayOp.max).decodeRESP2(NullBulk), Option.empty[Double])
     assertEquals(arop(k, i(0L), i(9L), ArrayOp.xor).encode, bulks("AROP", "a", "0", "9", "XOR"))
-    assertEquals(arop(k, i(0L), i(9L), ArrayOp.and).decode(Num(3L)), Option(3L))
-    assertEquals(arop(k, i(0L), i(9L), ArrayOp.or).decode(NullBulk), Option.empty[Long])
+    assertEquals(arop(k, i(0L), i(9L), ArrayOp.and).decodeRESP2(Num(3L)), Option(3L))
+    assertEquals(arop(k, i(0L), i(9L), ArrayOp.or).decodeRESP2(NullBulk), Option.empty[Long])
     assertEquals(arop(k, i(0L), i(9L), ArrayOp.used).encode, bulks("AROP", "a", "0", "9", "USED"))
     assertEquals(arop(k, i(0L), i(9L), ArrayOp.matching(2)).encode, bulks("AROP", "a", "0", "9", "MATCH", "2"))
-    assertEquals(arop(k, i(0L), i(9L), ArrayOp.used).decode(Num(3L)), i(3L))
+    assertEquals(arop(k, i(0L), i(9L), ArrayOp.used).decodeRESP2(Num(3L)), i(3L))
   }
 
   test("The Array protocol reads the array's information") {
@@ -144,10 +144,10 @@ final class ArrayPSpec extends BaseSpec with ArrayP {
     )
     val info = ArrayInfo(i(2L), i(11L), i(101L), i(1L), i(1L), i(0L), i(4096L))
     assertEquals(arinfo(k).encode, bulks("ARINFO", "a"))
-    assertEquals(arinfo(k).decode(Arr(reply)), info)
+    assertEquals(arinfo(k).decodeRESP2(Arr(reply)), info)
     assertEquals(arinfo(k, ArrayFull).encode, bulks("ARINFO", "a", "FULL"))
     assertEquals(
-      arinfo(k, ArrayFull).decode(
+      arinfo(k, ArrayFull).decodeRESP2(
         Arr(
           reply ++ List[RESP](
             Bulk("dense-slices"),

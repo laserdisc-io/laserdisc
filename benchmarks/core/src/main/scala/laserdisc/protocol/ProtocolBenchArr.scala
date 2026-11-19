@@ -82,28 +82,28 @@ class ProtocolBenchArr {
   private final val response5 = Arr(Bulk("abcd-1"), Bulk("1"), Bulk("abcd-2"), Bulk("2"), Bulk("abcd-3"), Bulk("3"), Bulk("abcd-4"), Bulk("4"), Bulk("abcd-5"), Bulk("5"), Bulk("abcd-6"), Bulk("6"), Bulk("abcd-7"), Bulk("7"), Bulk("abcd-8"), Bulk("8"), Bulk("abcd-9"), Bulk("9"), Bulk("abcd-10"), Bulk("10"), Bulk("abcd-11"), Bulk("11"), Bulk("abcd-12"), Bulk("12"), Bulk("abcd-13"), Bulk("13"), Bulk("abcd-14"), Bulk("14"), Bulk("abcd-15"), Bulk("15"), Bulk("abcd-16"), Bulk("16"), Bulk("abcd-17"), Bulk("17"), Bulk("abcd-18"), Bulk("18"), Bulk("abcd-19"), Bulk("19"), Bulk("abcd-20"), Bulk("20"), Bulk("abcd-1"), Bulk("1"), Bulk("abcd-2"), Bulk("2"), Bulk("abcd-3"), Bulk("3"), Bulk("abcd-4"), Bulk("4"), Bulk("abcd-5"), Bulk("5"), Bulk("abcd-6"), Bulk("6"), Bulk("abcd-7"), Bulk("7"), Bulk("abcd-8"), Bulk("8"), Bulk("abcd-9"), Bulk("9"), Bulk("abcd-10"), Bulk("10"), Bulk("abcd-11"), Bulk("11"), Bulk("abcd-12"), Bulk("12"), Bulk("abcd-13"), Bulk("13"), Bulk("abcd-14"), Bulk("14"), Bulk("abcd-15"), Bulk("15"), Bulk("abcd-16"), Bulk("16"), Bulk("abcd-17"), Bulk("17"), Bulk("abcd-18"), Bulk("18"), Bulk("abcd-19"), Bulk("19"), Bulk("abcd-20"), Bulk("20"))
 
   @Benchmark def decodeArrBaseline(bh: Blackhole): Unit = {
-    val decoded = protocol(request).decode(Arr(Nil))
+    val decoded = protocol(request).decodeRESP2(Arr(Nil))
     bh.consume(decoded)
   }
 
   @Benchmark def decodeArrOfBulk(bh: Blackhole): Unit = {
-    val decoded = protocol(request).decode(response1)
+    val decoded = protocol(request).decodeRESP2(response1)
     bh.consume(decoded)
   }
   @Benchmark def decodeArrOfBulkWithNull(bh: Blackhole): Unit = {
-    val decoded = protocolWithNull(request).decode(response2)
+    val decoded = protocolWithNull(request).decodeRESP2(response2)
     bh.consume(decoded)
   }
   @Benchmark def decodeArrOfArrOfBulk(bh: Blackhole): Unit = {
-    val decoded = protocol(request).decode(response3)
+    val decoded = protocol(request).decodeRESP2(response3)
     bh.consume(decoded)
   }
   @Benchmark def decodeArrOfArrOfBulkWithNull(bh: Blackhole): Unit = {
-    val decoded = protocolWithNull(request).decode(response4)
+    val decoded = protocolWithNull(request).decodeRESP2(response4)
     bh.consume(decoded)
   }
   @Benchmark def decodeArrOfPairs(bh: Blackhole): Unit = {
-    val decoded = protocolPairs(request).decode(response5)
+    val decoded = protocolPairs(request).decodeRESP2(response5)
     bh.consume(decoded)
   }
 }

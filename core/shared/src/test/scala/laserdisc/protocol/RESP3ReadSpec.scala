@@ -32,8 +32,8 @@ final class RESP3ReadSpec extends BaseSpec {
   private def bulks(ss: String*): List[RESP] = ss.toList.map(Bulk(_))
 
   private def same[A](protocol: Protocol.Single[A])(resp2: RESP, resp3: RESP): Unit = {
-    val two   = protocol.decode(resp2)
-    val three = protocol.decode(resp3)
+    val two   = protocol.decodeRESP2(resp2)
+    val three = protocol.decodeRESP2(resp3)
     assert(two.isRight, s"protocol 2: $two")
     assertEquals(three, two, s"protocol 3's $resp3 against protocol 2's $resp2")
   }

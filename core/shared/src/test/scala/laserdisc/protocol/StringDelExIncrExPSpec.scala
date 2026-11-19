@@ -30,7 +30,7 @@ final class StringDelExIncrExPSpec extends BaseSpec with StringP {
   property("The String protocol using digest reads the hash, or None when the key doesn't exist") {
     forAll { (k: Key, od: Option[String]) =>
       assertEquals(digest(k).encode, Arr(Bulk("DIGEST"), Bulk(k)))
-      assertEquals(digest(k).decode(od.fold(NullBulk: GenBulk)(Bulk(_))), od)
+      assertEquals(digest(k).decodeRESP2(od.fold(NullBulk: GenBulk)(Bulk(_))), od)
     }
   }
 
@@ -39,14 +39,14 @@ final class StringDelExIncrExPSpec extends BaseSpec with StringP {
       assertEquals(delex(k).encode, Arr(Bulk("DELEX"), Bulk(k)))
       assertEquals(delex(k, stringtypes.ifEq(v)).encode, Arr(Bulk("DELEX"), Bulk(k), Bulk("IFEQ"), Bulk(v)))
       assertEquals(delex(k, stringtypes.compare.ifDne(d)).encode, Arr(Bulk("DELEX"), Bulk(k), Bulk("IFDNE"), Bulk(d)))
-      assertEquals(delex(k, stringtypes.compare.ifNe(v)).decode(Num(if (b) 1L else 0L)), b)
+      assertEquals(delex(k, stringtypes.compare.ifNe(v)).decodeRESP2(Num(if (b) 1L else 0L)), b)
     }
   }
 
   property("The String protocol using delifeq roundtrips successfully given key and value") {
     forAll { (k: Key, v: Int, b: Boolean) =>
       assertEquals(delifeq(k, v).encode, Arr(Bulk("DELIFEQ"), Bulk(k), Bulk(v)))
-      assertEquals(delifeq(k, v).decode(Num(if (b) 1L else 0L)), b)
+      assertEquals(delifeq(k, v).decodeRESP2(Num(if (b) 1L else 0L)), b)
     }
   }
 
@@ -60,7 +60,7 @@ final class StringDelExIncrExPSpec extends BaseSpec with StringP {
             List(Bulk("NX"), Bulk("EX"), Bulk(s))
         )
       )
-      assertEquals(protocol.decode(Num(if (b) 1L else 0L)), b)
+      assertEquals(protocol.decodeRESP2(Num(if (b) 1L else 0L)), b)
     }
   }
 
@@ -87,7 +87,7 @@ final class StringDelExIncrExPSpec extends BaseSpec with StringP {
             .map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(Arr(Num(v), Num(a))), Incremented(v, a))
+      assertEquals(protocol.decodeRESP2(Arr(Num(v), Num(a))), Incremented(v, a))
       assertEquals(increx(k).encode, Arr(Bulk("INCREX"), Bulk(k)))
     }
   }
@@ -96,7 +96,7 @@ final class StringDelExIncrExPSpec extends BaseSpec with StringP {
     forAll { (k: Key, i: ValidDouble, u: ValidDouble, v: ValidDouble, a: ValidDouble) =>
       val protocol = increx(k, i, stringtypes.increx.float.upperBound(u).expiry(stringtypes.expiry.persist))
       assertEquals(protocol.encode, Arr(Bulk("INCREX"), Bulk(k), Bulk("BYFLOAT"), Bulk(i), Bulk("UBOUND"), Bulk(u), Bulk("PERSIST")))
-      assertEquals(protocol.decode(Arr(Bulk(v), Bulk(a))), Incremented(v.value, a.value))
+      assertEquals(protocol.decodeRESP2(Arr(Bulk(v), Bulk(a))), Incremented(v.value, a.value))
     }
   }
 }

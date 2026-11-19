@@ -147,7 +147,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, ps: OneOrMore[GeoPosition], nni: NonNegInt) =>
       val protocol = geoadd(k, ps)
       assertEquals(protocol.encode, Arr(Bulk("GEOADD") :: Bulk(k) :: ps.value.flatMap(geoPositionToBulkList)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -155,7 +155,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, m1: Key, m2: Key, onnd: Option[NonNegDouble]) =>
       val protocol = geodist(k, m1, m2)
       assertEquals(protocol.encode, Arr(Bulk("GEODIST"), Bulk(k), Bulk(m1), Bulk(m2)))
-      assertEquals(protocol.decode(nonNegDoubleOptionToBulk(onnd)), onnd)
+      assertEquals(protocol.decodeRESP2(nonNegDoubleOptionToBulk(onnd)), onnd)
     }
   }
 
@@ -163,7 +163,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, m1: Key, m2: Key, u: GeoUnit, onnd: Option[NonNegDouble]) =>
       val protocol = geodist(k, m1, m2, u)
       assertEquals(protocol.encode, Arr(Bulk("GEODIST"), Bulk(k), Bulk(m1), Bulk(m2), Bulk(u)))
-      assertEquals(protocol.decode(nonNegDoubleOptionToBulk(onnd)), onnd)
+      assertEquals(protocol.decodeRESP2(nonNegDoubleOptionToBulk(onnd)), onnd)
     }
   }
 
@@ -171,7 +171,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, ms: OneOrMoreKeys, oghs: OneOrMore[Option[GeoHash]]) =>
       val protocol = geohash(k, ms)
       assertEquals(protocol.encode, Arr(Bulk("GEOHASH") :: Bulk(k) :: ms.value.map(m => Bulk(m))))
-      assertEquals(protocol.decode(oneOrMoreGeoHashOptionToArr(oghs)), oghs.value)
+      assertEquals(protocol.decodeRESP2(oneOrMoreGeoHashOptionToArr(oghs)), oghs.value)
     }
   }
 
@@ -179,7 +179,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, ms: OneOrMoreKeys, ocs: OneOrMore[Option[GeoCoordinates]]) =>
       val protocol = geopos(k, ms)
       assertEquals(protocol.encode, Arr(Bulk("GEOPOS") :: Bulk(k) :: ms.value.map(m => Bulk(m))))
-      assertEquals(protocol.decode(oneOrMoreGeoCoordinatesOptionToArr(ocs)), ocs.value)
+      assertEquals(protocol.decodeRESP2(oneOrMoreGeoCoordinatesOptionToArr(ocs)), ocs.value)
     }
   }
 
@@ -187,7 +187,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, c: GeoCoordinates, r: NonNegDouble, u: GeoUnit, ms: List[Key]) =>
       val protocol = georadius(k, c, r, u)
       assertEquals(protocol.encode, Arr(Bulk("GEORADIUS"), Bulk(k), Bulk(c.longitude), Bulk(c.latitude), Bulk(r), Bulk(u)))
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -207,7 +207,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk(l)
         )
       )
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -226,7 +226,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk(d)
         )
       )
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -248,7 +248,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk(d)
         )
       )
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -257,13 +257,16 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     val (at, r) = (GeoCoordinates(Latitude(38.0), Longitude(13.0)), NonNegDouble(1.0))
     val h       = NonNegLong(3479099956230698L)
     assertEquals(
-      georadius(k, at, r, GeoUnit.kilometers, GeoRadiusMode.hash).decode(Arr(Arr(Bulk(p), Num(h.value)))),
+      georadius(k, at, r, GeoUnit.kilometers, GeoRadiusMode.hash).decodeRESP2(Arr(Arr(Bulk(p), Num(h.value)))),
       Seq(GeoKeyAndHash(p, h))
     )
-    assertEquals(georadius(k, at, r, GeoUnit.kilometers, GeoRadiusMode.hash).decode(Arr(Arr(Bulk(p), Bulk(h)))), Seq(GeoKeyAndHash(p, h)))
+    assertEquals(
+      georadius(k, at, r, GeoUnit.kilometers, GeoRadiusMode.hash).decodeRESP2(Arr(Arr(Bulk(p), Bulk(h)))),
+      Seq(GeoKeyAndHash(p, h))
+    )
     assertEquals(
       georadius(k, at, r, GeoUnit.kilometers, GeoRadiusMode.all)
-        .decode(Arr(Arr(Bulk(p), Bulk("1.5"), Bulk(h), Arr(Bulk("13.0"), Bulk("38.0"))))),
+        .decodeRESP2(Arr(Arr(Bulk(p), Bulk("1.5"), Bulk(h), Arr(Bulk("13.0"), Bulk("38.0"))))),
       Seq(GeoKeyCoordDistAndHash(p, at, NonNegDouble(1.5), h))
     )
   }
@@ -285,7 +288,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -308,7 +311,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -330,7 +333,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -357,7 +360,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -376,7 +379,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             sm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -398,7 +401,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
               sm.params.map(Bulk(_))
           )
         )
-        assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+        assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
       }
     }
   }
@@ -420,7 +423,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
               sm.params.map(Bulk(_))
           )
         )
-        assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+        assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
       }
     }
   }
@@ -446,7 +449,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             sm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -454,7 +457,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, ms: List[Key]) =>
       val protocol = georadius(k, m, r, u)
       assertEquals(protocol.encode, Arr(Bulk("GEORADIUSBYMEMBER"), Bulk(k), Bulk(m), Bulk(r), Bulk(u)))
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -473,7 +476,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk(l)
         )
       )
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -481,7 +484,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, d: Direction, ms: List[Key]) =>
       val protocol = georadius(k, m, r, u, d)
       assertEquals(protocol.encode, Arr(Bulk("GEORADIUSBYMEMBER"), Bulk(k), Bulk(m), Bulk(r), Bulk(u), Bulk(d)))
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -502,7 +505,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk(d)
         )
       )
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -522,7 +525,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -544,7 +547,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -565,7 +568,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -589,7 +592,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -597,7 +600,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, sm: GeoStoreMode, nni: NonNegInt) =>
       val protocol = georadius(k, m, r, u, sm)
       assertEquals(protocol.encode, Arr(Bulk("GEORADIUSBYMEMBER") :: Bulk(k) :: Bulk(m) :: Bulk(r) :: Bulk(u) :: sm.params.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -618,7 +621,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
               sm.params.map(Bulk(_))
           )
         )
-        assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+        assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
       }
     }
   }
@@ -631,7 +634,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
         protocol.encode,
         Arr(Bulk("GEORADIUSBYMEMBER") :: Bulk(k) :: Bulk(m) :: Bulk(r) :: Bulk(u) :: Bulk(d) :: sm.params.map(Bulk(_)))
       )
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -653,7 +656,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             sm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -661,7 +664,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, c: GeoCoordinates, r: NonNegDouble, u: GeoUnit, ms: List[Key]) =>
       val protocol = ro.georadius(k, c, r, u)
       assertEquals(protocol.encode, Arr(Bulk("GEORADIUS_RO"), Bulk(k), Bulk(c.longitude), Bulk(c.latitude), Bulk(r), Bulk(u)))
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -681,7 +684,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk(l)
         )
       )
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -689,7 +692,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, c: GeoCoordinates, r: NonNegDouble, u: GeoUnit, d: Direction, ms: List[Key]) =>
       val protocol = ro.georadius(k, c, r, u, d)
       assertEquals(protocol.encode, Arr(Bulk("GEORADIUS_RO"), Bulk(k), Bulk(c.longitude), Bulk(c.latitude), Bulk(r), Bulk(u), Bulk(d)))
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -711,7 +714,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk(d)
         )
       )
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -732,7 +735,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -755,7 +758,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -777,7 +780,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -804,7 +807,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -812,7 +815,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, ms: List[Key]) =>
       val protocol = ro.georadius(k, m, r, u)
       assertEquals(protocol.encode, Arr(Bulk("GEORADIUSBYMEMBER_RO"), Bulk(k), Bulk(m), Bulk(r), Bulk(u)))
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -831,7 +834,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk(l)
         )
       )
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -839,7 +842,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, d: Direction, ms: List[Key]) =>
       val protocol = ro.georadius(k, m, r, u, d)
       assertEquals(protocol.encode, Arr(Bulk("GEORADIUSBYMEMBER_RO"), Bulk(k), Bulk(m), Bulk(r), Bulk(u), Bulk(d)))
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -860,7 +863,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk(d)
         )
       )
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -880,7 +883,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -902,7 +905,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -923,7 +926,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -949,7 +952,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -959,7 +962,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
       assertEquals(geoadd(k, GeoFlag.nx, ps).encode, Arr(Bulk("GEOADD") :: Bulk(k) :: Bulk("NX") :: positions))
       assertEquals(geoaddch(k, ps).encode, Arr(Bulk("GEOADD") :: Bulk(k) :: Bulk("CH") :: positions))
       assertEquals(geoaddch(k, GeoFlag.xx, ps).encode, Arr(Bulk("GEOADD") :: Bulk(k) :: Bulk("XX") :: Bulk("CH") :: positions))
-      assertEquals(geoaddch(k, GeoFlag.xx, ps).decode(Num(n.value.toLong)), n)
+      assertEquals(geoaddch(k, GeoFlag.xx, ps).decodeRESP2(Num(n.value.toLong)), n)
     }
   }
 
@@ -982,7 +985,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk("ANY")
         )
       )
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 
@@ -1008,7 +1011,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
             rm.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(listToArr(res)), res)
+      assertEquals(protocol.decodeRESP2(listToArr(res)), res)
     }
   }
 
@@ -1031,7 +1034,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
           Bulk("STOREDIST")
         )
       )
-      assertEquals(protocol.decode(Num(n.value.toLong)), n)
+      assertEquals(protocol.decodeRESP2(Num(n.value.toLong)), n)
     }
   }
 
@@ -1040,7 +1043,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
       val protocol = geosearch(k, GeoPolygon(a, b, c, more*))
       val vertices = (a :: b :: c :: more).flatMap(v => List(Bulk(v.longitude), Bulk(v.latitude)))
       assertEquals(protocol.encode, Arr(Bulk("GEOSEARCH") :: Bulk(k) :: Bulk("BYPOLYGON") :: Bulk(3 + more.size) :: vertices))
-      assertEquals(protocol.decode(Arr(ms.map(Bulk(_)))), ms)
+      assertEquals(protocol.decodeRESP2(Arr(ms.map(Bulk(_)))), ms)
     }
   }
 

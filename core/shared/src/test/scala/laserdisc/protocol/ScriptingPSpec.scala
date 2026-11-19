@@ -37,9 +37,9 @@ final class ScriptingPSpec extends BaseSpec with ScriptingP {
     assertEquals(eval[Num, Long]("return 1", keys).encode, bulks("EVAL", "return 1", "2", "k1", "k2"))
     assertEquals(evalargs[Num, Long]("return 1", args).encode, bulks("EVAL", "return 1", "0", "1", "x"))
     assertEquals(eval[Num, Long]("return 1", keys, args).encode, bulks("EVAL", "return 1", "2", "k1", "k2", "1", "x"))
-    assertEquals(eval[Num, Long]("return 1").decode(Num(1L)), 1L)
-    assertEquals(eval[Bulk, String]("return 'a'").decode(Bulk("a")), "a")
-    assert(eval[Num, Long]("return 1").decode(Bulk("a")).isLeft)
+    assertEquals(eval[Num, Long]("return 1").decodeRESP2(Num(1L)), 1L)
+    assertEquals(eval[Bulk, String]("return 'a'").decodeRESP2(Bulk("a")), "a")
+    assert(eval[Num, Long]("return 1").decodeRESP2(Bulk("a")).isLeft)
 
     assertEquals(evalsha[Num, Long](sha, keys, args).encode, bulks("EVALSHA", sha.value, "2", "k1", "k2", "1", "x"))
     assertEquals(evalshaargs[Num, Long](sha, args).encode, bulks("EVALSHA", sha.value, "0", "1", "x"))
@@ -54,29 +54,29 @@ final class ScriptingPSpec extends BaseSpec with ScriptingP {
   }
 
   test("The Scripting protocol reads a table of one type with Arr.Of, nil as Unit, and a value or nil as an Option") {
-    assertEquals(eval[Arr.Of[Num], Seq[Long]]("return {1, 2}").decode(Arr(Num(1L), Num(2L))), Seq(1L, 2L))
-    assertEquals(eval[Arr.Of[Num], Seq[Long]]("return {}").decode(Arr(Nil)), Seq.empty[Long])
-    assert(eval[Arr.Of[Num], Seq[Long]]("return {1, 'a'}").decode(Arr(Num(1L), Bulk("a"))).isLeft)
-    assertEquals(eval[Arr.Of[Bulk], Seq[Int]]("return {'1', '2'}").decode(Arr(Bulk("1"), Bulk("2"))), Seq(1, 2))
-    assert(eval[Arr.Of[Bulk], Seq[Int]]("return {'1', 'x'}").decode(Arr(Bulk("1"), Bulk("x"))).isLeft)
+    assertEquals(eval[Arr.Of[Num], Seq[Long]]("return {1, 2}").decodeRESP2(Arr(Num(1L), Num(2L))), Seq(1L, 2L))
+    assertEquals(eval[Arr.Of[Num], Seq[Long]]("return {}").decodeRESP2(Arr(Nil)), Seq.empty[Long])
+    assert(eval[Arr.Of[Num], Seq[Long]]("return {1, 'a'}").decodeRESP2(Arr(Num(1L), Bulk("a"))).isLeft)
+    assertEquals(eval[Arr.Of[Bulk], Seq[Int]]("return {'1', '2'}").decodeRESP2(Arr(Bulk("1"), Bulk("2"))), Seq(1, 2))
+    assert(eval[Arr.Of[Bulk], Seq[Int]]("return {'1', 'x'}").decodeRESP2(Arr(Bulk("1"), Bulk("x"))).isLeft)
     assertEquals(
-      eval[Arr.Of[Arr.Of[Num]], Seq[Seq[Long]]]("return {{1}, {2, 3}}").decode(Arr(Arr(Num(1L)), Arr(Num(2L), Num(3L)))),
+      eval[Arr.Of[Arr.Of[Num]], Seq[Seq[Long]]]("return {{1}, {2, 3}}").decodeRESP2(Arr(Arr(Num(1L)), Arr(Num(2L), Num(3L)))),
       Seq(Seq(1L), Seq(2L, 3L))
     )
-    assertEquals(eval[NullBulk, Unit]("return nil").decode(NullBulk), ())
-    assert(eval[NullBulk, Unit]("return nil").decode(Bulk("a")).isLeft)
-    assertEquals(eval[OrNullBulk[Bulk], Option[String]]("return nil").decode(NullBulk), None)
-    assertEquals(eval[OrNullBulk[Bulk], Option[String]]("return 'a'").decode(Bulk("a")), Some("a"))
-    assertEquals(eval[OrNullBulk[Num], Option[Long]]("return nil").decode(NullBulk), None)
-    assertEquals(eval[OrNilArr[Arr.Of[Num]], Option[Seq[Long]]]("return nil").decode(NilArr), None)
+    assertEquals(eval[NullBulk, Unit]("return nil").decodeRESP2(NullBulk), ())
+    assert(eval[NullBulk, Unit]("return nil").decodeRESP2(Bulk("a")).isLeft)
+    assertEquals(eval[OrNullBulk[Bulk], Option[String]]("return nil").decodeRESP2(NullBulk), None)
+    assertEquals(eval[OrNullBulk[Bulk], Option[String]]("return 'a'").decodeRESP2(Bulk("a")), Some("a"))
+    assertEquals(eval[OrNullBulk[Num], Option[Long]]("return nil").decodeRESP2(NullBulk), None)
+    assertEquals(eval[OrNilArr[Arr.Of[Num]], Option[Seq[Long]]]("return nil").decodeRESP2(NilArr), None)
   }
 
   test("The Scripting protocol using script loads, checks, shows, flushes and kills scripts") {
     assertEquals(script.load("return 1").encode, bulks("SCRIPT", "LOAD", "return 1"))
-    assertEquals(script.load("return 1").decode(Bulk(sha.value)), sha)
-    assert(script.load("return 1").decode(Bulk("nope")).isLeft)
+    assertEquals(script.load("return 1").decodeRESP2(Bulk(sha.value)), sha)
+    assert(script.load("return 1").decodeRESP2(Bulk("nope")).isLeft)
     assertEquals(script.exists(OneOrMore.unsafeFrom(List(sha))).encode, bulks("SCRIPT", "EXISTS", sha.value))
-    assertEquals(script.exists(OneOrMore.unsafeFrom(List(sha, sha))).decode(Arr(Num(1L), Num(0L))), Seq(true, false))
+    assertEquals(script.exists(OneOrMore.unsafeFrom(List(sha, sha))).decodeRESP2(Arr(Num(1L), Num(0L))), Seq(true, false))
     assertEquals(script.show(sha).encode, bulks("SCRIPT", "SHOW", sha.value))
     assertEquals(script.flush(ScriptingFlushMode.async).encode, bulks("SCRIPT", "FLUSH", "ASYNC"))
     assertEquals(script.kill.encode, bulks("SCRIPT", "KILL"))
@@ -101,7 +101,7 @@ final class ScriptingPSpec extends BaseSpec with ScriptingP {
     assertEquals(function.list.encode, bulks("FUNCTION", "LIST"))
     assertEquals(function.list(GlobPattern("my*"), ScriptingWithCode).encode, bulks("FUNCTION", "LIST", "LIBRARYNAME", "my*", "WITHCODE"))
     assertEquals(
-      function.list(ScriptingWithCode).decode(Arr(library)),
+      function.list(ScriptingWithCode).decodeRESP2(Arr(library)),
       Seq(
         ScriptingLibrary(
           Key("mylib"),
@@ -111,14 +111,14 @@ final class ScriptingPSpec extends BaseSpec with ScriptingP {
         )
       )
     )
-    assertEquals(function.list.decode(Arr(Nil)), Seq.empty[ScriptingLibrary])
-    assert(function.list.decode(Arr(bulks("library_name", "mylib"))).isLeft)
+    assertEquals(function.list.decodeRESP2(Arr(Nil)), Seq.empty[ScriptingLibrary])
+    assert(function.list.decodeRESP2(Arr(bulks("library_name", "mylib"))).isLeft)
   }
 
   test("The Scripting protocol using function loads, deletes, flushes and kills libraries") {
     assertEquals(function.load("#!lua name=l").encode, bulks("FUNCTION", "LOAD", "#!lua name=l"))
     assertEquals(function.load("#!lua name=l", ScriptingReplace).encode, bulks("FUNCTION", "LOAD", "REPLACE", "#!lua name=l"))
-    assertEquals(function.load("#!lua name=l").decode(Bulk("l")), Key("l"))
+    assertEquals(function.load("#!lua name=l").decodeRESP2(Bulk("l")), Key("l"))
     assertEquals(function.delete(Key("l")).encode, bulks("FUNCTION", "DELETE", "l"))
     assertEquals(function.flush(ScriptingFlushMode.sync).encode, bulks("FUNCTION", "FLUSH", "SYNC"))
     assertEquals(function.kill.encode, bulks("FUNCTION", "KILL"))
@@ -128,7 +128,7 @@ final class ScriptingPSpec extends BaseSpec with ScriptingP {
     val payload = Bulk(hex"f5c30301ff")
 
     assertEquals(function.dump.encode, bulks("FUNCTION", "DUMP"))
-    assertEquals(function.dump.decode(payload), payload)
+    assertEquals(function.dump.decodeRESP2(payload), payload)
     assertEquals(function.restore(payload).encode, Arr(Bulk("FUNCTION"), Bulk("RESTORE"), payload))
     assertEquals(
       function.restore(payload, ScriptingRestorePolicy.append).encode,
@@ -142,18 +142,18 @@ final class ScriptingPSpec extends BaseSpec with ScriptingP {
       function.restore(payload, ScriptingRestorePolicy.replace).encode,
       Arr(Bulk("FUNCTION"), Bulk("RESTORE"), payload, Bulk("REPLACE"))
     )
-    assertEquals(function.restore(payload).decode(Str("OK")), OK)
+    assertEquals(function.restore(payload).decodeRESP2(Str("OK")), OK)
   }
 
   test("The Scripting protocol using function reads the stats, with or without a function running") {
     val engines = Arr(Bulk("LUA"), Arr(Bulk("libraries_count"), Num(2L), Bulk("functions_count"), Num(3L)))
     assertEquals(
-      function.stats.decode(Arr(Bulk("running_script"), NullBulk, Bulk("engines"), engines)),
+      function.stats.decodeRESP2(Arr(Bulk("running_script"), NullBulk, Bulk("engines"), engines)),
       ScriptingStats(None, Seq(ScriptingEngine("LUA", NonNegLong(2L), NonNegLong(3L))))
     )
     val running = Arr(Bulk("name"), Bulk("spin"), Bulk("command"), bulks("FCALL", "spin", "0"), Bulk("duration_ms"), Num(5002L))
     assertEquals(
-      function.stats.decode(Arr(Bulk("running_script"), running, Bulk("engines"), engines)),
+      function.stats.decodeRESP2(Arr(Bulk("running_script"), running, Bulk("engines"), engines)),
       ScriptingStats(
         Some(ScriptingRunning(Key("spin"), Seq("FCALL", "spin", "0"), NonNegLong(5002L))),
         Seq(ScriptingEngine("LUA", NonNegLong(2L), NonNegLong(3L)))

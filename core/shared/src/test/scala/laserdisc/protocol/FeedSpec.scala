@@ -129,15 +129,15 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
     assertEquals(c.trackingoff.encode, bulks("CLIENT", "TRACKING", "OFF"))
     assertEquals(c.caching(true).encode, bulks("CLIENT", "CACHING", "YES"))
     assertEquals(c.caching(false).encode, bulks("CLIENT", "CACHING", "NO"))
-    assertEquals(c.getredir.decode(Num(-1L)), None)
-    assertEquals(c.getredir.decode(Num(0L)), None)
-    assertEquals(c.getredir.decode(Num(5L)), Some(id))
+    assertEquals(c.getredir.decodeRESP2(Num(-1L)), None)
+    assertEquals(c.getredir.decodeRESP2(Num(0L)), None)
+    assertEquals(c.getredir.decodeRESP2(Num(5L)), Some(id))
     assertEquals(
-      c.trackinginfo.decode(Arr(Bulk("flags"), bulks("on", "bcast"), Bulk("redirect"), Num(5L), Bulk("prefixes"), bulks("a"))),
+      c.trackinginfo.decodeRESP2(Arr(Bulk("flags"), bulks("on", "bcast"), Bulk("redirect"), Num(5L), Bulk("prefixes"), bulks("a"))),
       ServerP.TrackingInfo(Seq("on", "bcast"), Some(id), Seq("a"))
     )
     assertEquals(
-      c.trackinginfo.decode(Arr(Bulk("flags"), bulks("off"), Bulk("redirect"), Num(-1L), Bulk("prefixes"), Arr(Nil))).map(_.redirect),
+      c.trackinginfo.decodeRESP2(Arr(Bulk("flags"), bulks("off"), Bulk("redirect"), Num(-1L), Bulk("prefixes"), Arr(Nil))).map(_.redirect),
       None
     )
   }
@@ -153,17 +153,17 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
       )
     // Dragonfly sends no modules, and Redis and Valkey always do, with each module's path and arguments from Redis 7.0
     assertEquals(
-      dragonfly_2_0.hello.decode(fields(Bulk("dragonfly_version"), Bulk("df-v2.0.2"))),
+      dragonfly_2_0.hello.decodeRESP2(fields(Bulk("dragonfly_version"), Bulk("df-v2.0.2"))),
       ServerInspection.HelloOfCore("redis", "7.4.0", 2L, NonNegLong(1L), "standalone", "master", Map("dragonfly_version" -> "df-v2.0.2"))
     )
-    assert(h.hello.decode(fields(Bulk("dragonfly_version"), Bulk("df-v2.0.2"))).isLeft)
+    assert(h.hello.decodeRESP2(fields(Bulk("dragonfly_version"), Bulk("df-v2.0.2"))).isLeft)
     val module = Arr(Bulk("name"), Bulk("m"), Bulk("ver"), Num(1L), Bulk("path"), Bulk("/m"), Bulk("args"), Arr(Nil))
-    assertEquals(h.hello.decode(fields(Bulk("modules"), Arr(module))).map(_.modules), Seq(ServerInspection.ModuleInfoOf6_2("m", 1L)))
+    assertEquals(h.hello.decodeRESP2(fields(Bulk("modules"), Arr(module))).map(_.modules), Seq(ServerInspection.ModuleInfoOf6_2("m", 1L)))
     assertEquals(
-      redis_7_0.hello.decode(fields(Bulk("modules"), Arr(module))).map(_.modules),
+      redis_7_0.hello.decodeRESP2(fields(Bulk("modules"), Arr(module))).map(_.modules),
       Seq(ServerInspection.ModuleInfoOf7_0("m", 1L, "/m", Nil))
     )
-    assertEquals(redis_7_0.connection.hello.decode(fields(Bulk("modules"), Arr(Nil))).map(_.modules), Nil)
-    assert(compileErrors("dragonfly_2_0.hello.decode(fields()).map(_.modules)").nonEmpty)
+    assertEquals(redis_7_0.connection.hello.decodeRESP2(fields(Bulk("modules"), Arr(Nil))).map(_.modules), Nil)
+    assert(compileErrors("dragonfly_2_0.hello.decodeRESP2(fields()).map(_.modules)").nonEmpty)
   }
 }

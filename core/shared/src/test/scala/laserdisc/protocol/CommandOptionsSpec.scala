@@ -48,7 +48,7 @@ final class CommandOptionsSpec extends BaseSpec {
     assertEquals(geosearchstore("s", "d", area, sort, store).encode, sent("ASC", "STOREDIST"))
     assertEquals(geosearchstore("s", "d", area, count, store).encode, sent("COUNT", "2", "ANY", "STOREDIST"))
     assertEquals(geosearchstore("s", "d", area, sort, count, store).encode, sent("ASC", "COUNT", "2", "ANY", "STOREDIST"))
-    assertEquals(geosearchstore("s", "d", area).decode(Num(3L)), NonNegInt(3))
+    assertEquals(geosearchstore("s", "d", area).decodeRESP2(Num(3L)), NonNegInt(3))
   }
 
   test("geosearch and geosearchstore send a polygon as its number of vertices, then each one's longitude and latitude") {

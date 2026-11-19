@@ -101,7 +101,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (ks: OneOrMoreKeys, nni: NonNegInt) =>
       val protocol = del(ks)
       assertEquals(protocol.encode, Arr(Bulk("DEL") :: ks.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -109,7 +109,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, os: Option[String]) =>
       val protocol = dump(k)
       assertEquals(protocol.encode, Arr(Bulk("DUMP"), Bulk(k)))
-      assertEquals(protocol.decode(os.fold(NullBulk: GenBulk)(Bulk(_))), os.map(Bulk(_)))
+      assertEquals(protocol.decodeRESP2(os.fold(NullBulk: GenBulk)(Bulk(_))), os.map(Bulk(_)))
     }
   }
 
@@ -117,7 +117,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (ks: OneOrMoreKeys, opi: Option[PosInt]) =>
       val protocol = exists(ks)
       assertEquals(protocol.encode, Arr(Bulk("EXISTS") :: ks.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(opi.fold(0L)(_.value.toLong))), opi)
+      assertEquals(protocol.decodeRESP2(Num(opi.fold(0L)(_.value.toLong))), opi)
     }
   }
 
@@ -125,7 +125,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, nni: NonNegInt, b: Boolean) =>
       val protocol = expire(k, nni)
       assertEquals(protocol.encode, Arr(Bulk("EXPIRE"), Bulk(k), Bulk(nni)))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -133,7 +133,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, nnl: NonNegLong, b: Boolean) =>
       val protocol = expireat(k, nnl)
       assertEquals(protocol.encode, Arr(Bulk("EXPIREAT"), Bulk(k), Bulk(nnl)))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -141,13 +141,13 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (g: GlobPattern, ks: List[Key]) =>
       val protocol = keys(g)
       assertEquals(protocol.encode, Arr(Bulk("KEYS"), Bulk(g)))
-      assertEquals(protocol.decode(Arr(ks.map(Bulk(_)))), ks)
+      assertEquals(protocol.decodeRESP2(Arr(ks.map(Bulk(_)))), ks)
     }
   }
 
   test("The Key protocol reads a name with control characters as it is, which can be sent back") {
     val odd = Key.unsafeFrom("a\u0001\nb")
-    assertEquals(keys(GlobPattern("*")).decode(Arr(Bulk(odd))), Seq(odd))
+    assertEquals(keys(GlobPattern("*")).decodeRESP2(Arr(Bulk(odd))), Seq(odd))
     assertEquals(del(odd).encode, Arr(Bulk("DEL"), Bulk("a\u0001\nb")))
   }
 
@@ -155,7 +155,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, h: Host, p: Port, dbi: DbIndex, nni: NonNegInt, nkOrOk: Either[NOKEY, OK]) =>
       val protocol = migrate(k, h, p, dbi, nni)
       assertEquals(protocol.encode, Arr(Bulk("MIGRATE"), Bulk(h), Bulk(p), Bulk(k), Bulk(dbi), Bulk(nni)))
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
 
@@ -175,7 +175,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
             ks.value.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
 
@@ -187,7 +187,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
         protocol.encode,
         Arr(Bulk("MIGRATE") :: Bulk(h) :: Bulk(p) :: Bulk(k) :: Bulk(dbi) :: Bulk(nni) :: mm.params.map(Bulk(_)))
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
 
@@ -202,7 +202,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
             .map(Bulk(_)) ::: (Bulk("KEYS") :: ks.value.map(Bulk(_)))
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
 
@@ -210,7 +210,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, db: DbIndex, b: Boolean) =>
       val protocol = move(k, db)
       assertEquals(protocol.encode, Arr(Bulk("MOVE"), Bulk(k), Bulk(db)))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -218,8 +218,8 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key) =>
       val protocol = obj.encoding(k)
       assertEquals(protocol.encode, Arr(Bulk("OBJECT"), Bulk("ENCODING"), Bulk(k)))
-      assertEquals(protocol.decode(NullBulk), None)
-      encodings.foreach { case (encoding, name) => assertEquals(protocol.decode(Bulk(name)), Some(encoding)) }
+      assertEquals(protocol.decodeRESP2(NullBulk), None)
+      encodings.foreach { case (encoding, name) => assertEquals(protocol.decodeRESP2(Bulk(name)), Some(encoding)) }
     }
   }
 
@@ -227,19 +227,19 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, af: AccessFrequency) =>
       val protocol = obj.freq(k)
       assertEquals(protocol.encode, Arr(Bulk("OBJECT"), Bulk("FREQ"), Bulk(k)))
-      assertEquals(protocol.decode(Num(af.value.toLong)), af)
+      assertEquals(protocol.decodeRESP2(Num(af.value.toLong)), af)
     }
   }
 
   test("The Key protocol using obj.freq fails on a counter above 255") {
-    assert(obj.freq(Key("k")).decode(Num(256L)).isLeft)
+    assert(obj.freq(Key("k")).decodeRESP2(Num(256L)).isLeft)
   }
 
   property("The Key protocol using obj.idletime roundtrips successfully given key") {
     forAll { (k: Key, nni: NonNegInt) =>
       val protocol = obj.idletime(k)
       assertEquals(protocol.encode, Arr(Bulk("OBJECT"), Bulk("IDLETIME"), Bulk(k)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -247,7 +247,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, nni: NonNegInt) =>
       val protocol = obj.refcount(k)
       assertEquals(protocol.encode, Arr(Bulk("OBJECT"), Bulk("REFCOUNT"), Bulk(k)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -255,7 +255,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, b: Boolean) =>
       val protocol = persist(k)
       assertEquals(protocol.encode, Arr(Bulk("PERSIST"), Bulk(k)))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -263,7 +263,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, nnl: NonNegLong, b: Boolean) =>
       val protocol = pexpire(k, nnl)
       assertEquals(protocol.encode, Arr(Bulk("PEXPIRE"), Bulk(k), Bulk(nnl)))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -271,7 +271,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, nnl: NonNegLong, b: Boolean) =>
       val protocol = pexpireat(k, nnl)
       assertEquals(protocol.encode, Arr(Bulk("PEXPIREAT"), Bulk(k), Bulk(nnl)))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -279,7 +279,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, ttl: KeyTTLResponse) =>
       val protocol = pttl(k)
       assertEquals(protocol.encode, Arr(Bulk("PTTL"), Bulk(k)))
-      assertEquals(protocol.decode(ttlResponseToNum(ttl)), ttl)
+      assertEquals(protocol.decodeRESP2(ttlResponseToNum(ttl)), ttl)
     }
   }
 
@@ -287,7 +287,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (ok: Option[Key]) =>
       val protocol = randomkey
       assertEquals(protocol.encode, Arr(Bulk("RANDOMKEY")))
-      assertEquals(protocol.decode(ok.fold(NullBulk: GenBulk)(Bulk(_))), ok)
+      assertEquals(protocol.decodeRESP2(ok.fold(NullBulk: GenBulk)(Bulk(_))), ok)
     }
   }
 
@@ -295,7 +295,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (ok: Key, nk: Key) =>
       val protocol = rename(ok, nk)
       assertEquals(protocol.encode, Arr(Bulk("RENAME"), Bulk(ok), Bulk(nk)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -303,7 +303,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (ok: Key, nk: Key, b: Boolean) =>
       val protocol = renamenx(ok, nk)
       assertEquals(protocol.encode, Arr(Bulk("RENAMENX"), Bulk(ok), Bulk(nk)))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -311,7 +311,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, nnl: NonNegLong, s: String) =>
       val protocol = restore(k, nnl, Bulk(s))
       assertEquals(protocol.encode, Arr(Bulk("RESTORE"), Bulk(k), Bulk(nnl), Bulk(s)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -319,7 +319,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, nnl: NonNegLong, s: String, m: KeyRestoreMode) =>
       val protocol = restore(k, nnl, Bulk(s), m)
       assertEquals(protocol.encode, Arr(Bulk("RESTORE") :: Bulk(k) :: Bulk(nnl) :: Bulk(s) :: m.params.map(Bulk(_))))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -327,7 +327,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, nnl: NonNegLong, s: String, e: KeyRestoreEviction) =>
       val protocol = restore(k, nnl, Bulk(s), e)
       assertEquals(protocol.encode, Arr(Bulk("RESTORE") :: Bulk(k) :: Bulk(nnl) :: Bulk(s) :: e.params.map(Bulk(_))))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -353,7 +353,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
           Bulk("RESTORE") :: Bulk(k) :: Bulk(nnl) :: Bulk(s) :: m.params.map(Bulk(_)) ::: e.params.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -361,7 +361,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (nnl: NonNegLong, sk: Scan[Key]) =>
       val protocol = scan(nnl)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl)))
-      assertEquals(protocol.decode(scanKeyToArr(sk)), sk)
+      assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
     }
   }
 
@@ -369,7 +369,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (nnl: NonNegLong, g: GlobPattern, sk: Scan[Key]) =>
       val protocol = scan(nnl, g)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl), Bulk("MATCH"), Bulk(g)))
-      assertEquals(protocol.decode(scanKeyToArr(sk)), sk)
+      assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
     }
   }
 
@@ -377,7 +377,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (nnl: NonNegLong, pi: PosInt, sk: Scan[Key]) =>
       val protocol = scan(nnl, pi)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl), Bulk("COUNT"), Bulk(pi)))
-      assertEquals(protocol.decode(scanKeyToArr(sk)), sk)
+      assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
     }
   }
 
@@ -385,7 +385,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (nnl: NonNegLong, g: GlobPattern, pi: PosInt, sk: Scan[Key]) =>
       val protocol = scan(nnl, g, pi)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl), Bulk("MATCH"), Bulk(g), Bulk("COUNT"), Bulk(pi)))
-      assertEquals(protocol.decode(scanKeyToArr(sk)), sk)
+      assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
     }
   }
 
@@ -393,7 +393,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (ks: OneOrMoreKeys, nni: NonNegInt) =>
       val protocol = touch(ks)
       assertEquals(protocol.encode, Arr(Bulk("TOUCH") :: ks.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -401,7 +401,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, ttl0: KeyTTLResponse) =>
       val protocol = ttl(k)
       assertEquals(protocol.encode, Arr(Bulk("TTL"), Bulk(k)))
-      assertEquals(protocol.decode(ttlResponseToNum(ttl0)), ttl0)
+      assertEquals(protocol.decodeRESP2(ttlResponseToNum(ttl0)), ttl0)
     }
   }
 
@@ -409,7 +409,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, ot: Option[KeyType]) =>
       val protocol = typeof(k)
       assertEquals(protocol.encode, Arr(Bulk("TYPE"), Bulk(k)))
-      assertEquals(protocol.decode(ot.fold(Str("none"))(Str(_))), ot)
+      assertEquals(protocol.decodeRESP2(ot.fold(Str("none"))(Str(_))), ot)
     }
   }
 
@@ -417,7 +417,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (ks: OneOrMoreKeys, nni: NonNegInt) =>
       val protocol = unlink(ks)
       assertEquals(protocol.encode, Arr(Bulk("UNLINK") :: ks.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -425,19 +425,19 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (pi1: PosInt, pl: PosLong, nni: NonNegInt) =>
       val protocol = wait(pi1, pl)
       assertEquals(protocol.encode, Arr(Bulk("WAIT"), Bulk(pi1), Bulk(pl)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
   test("The Key protocol using wait reads that no replica acknowledged the writes") {
-    assertEquals(wait(PosInt(1), PosLong(10L)).decode(Num(0L)), NonNegInt(0))
+    assertEquals(wait(PosInt(1), PosLong(10L)).decodeRESP2(Num(0L)), NonNegInt(0))
   }
 
   property("The Key protocol using copy roundtrips successfully given source, destination, db and REPLACE") {
     forAll { (s: Key, d: Key, db: DbIndex, b: Boolean) =>
       val protocol = copy(s, d, db, KeyReplace)
       assertEquals(protocol.encode, Arr(Bulk("COPY"), Bulk(s), Bulk(d), Bulk("DB"), Bulk(db), Bulk("REPLACE")))
-      assertEquals(protocol.decode(Num(if (b) 1L else 0L)), b)
+      assertEquals(protocol.decodeRESP2(Num(if (b) 1L else 0L)), b)
     }
   }
 
@@ -464,7 +464,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
             ks.value.map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(Str("NOKEY")), Left(NOKEY))
+      assertEquals(protocol.decodeRESP2(Str("NOKEY")), Left(NOKEY))
     }
   }
 
@@ -472,7 +472,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (nnl: NonNegLong, g: GlobPattern, t: KeyType, sk: Scan[Key]) =>
       val protocol = scan(nnl, g, t)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl), Bulk("MATCH"), Bulk(g), Bulk("TYPE"), Bulk(t)))
-      assertEquals(protocol.decode(scanKeyToArr(sk)), sk)
+      assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
     }
   }
 
@@ -480,16 +480,16 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (nnl: NonNegLong, g: GlobPattern, pi: PosInt, t: KeyType, sk: Scan[Key]) =>
       val protocol = scan(nnl, g, pi, t)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl), Bulk("MATCH"), Bulk(g), Bulk("COUNT"), Bulk(pi), Bulk("TYPE"), Bulk(t)))
-      assertEquals(protocol.decode(scanKeyToArr(sk)), sk)
+      assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
     }
   }
 
   property("The Key protocol using typeof reads a stream, an array, a type of a module, and none as no key") {
     forAll { (k: Key) =>
-      assertEquals(typeof(k).decode(Str("stream")), Some(KeyType.stream))
-      assertEquals(typeof(k).decode(Str("array")), Some(KeyType.array))
-      assertEquals(typeof(k).decode(Str("ReJSON-RL")), Some(KeyType.other(Key("ReJSON-RL"))))
-      assertEquals(typeof(k).decode(Str("none")), None)
+      assertEquals(typeof(k).decodeRESP2(Str("stream")), Some(KeyType.stream))
+      assertEquals(typeof(k).decodeRESP2(Str("array")), Some(KeyType.array))
+      assertEquals(typeof(k).decodeRESP2(Str("ReJSON-RL")), Some(KeyType.other(Key("ReJSON-RL"))))
+      assertEquals(typeof(k).decodeRESP2(Str("none")), None)
     }
   }
 
@@ -515,7 +515,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
           Bulk("h_*->f")
         )
       )
-      assertEquals(protocol.decode(Arr(ovs.map(_.fold(NullBulk: GenBulk)(Bulk(_))))), ovs)
+      assertEquals(protocol.decodeRESP2(Arr(ovs.map(_.fold(NullBulk: GenBulk)(Bulk(_))))), ovs)
       assertEquals(sort(k, KeySort.noSort, d).encode, Arr(Bulk("SORT"), Bulk(k), Bulk("BY"), Bulk("nosort"), Bulk("STORE"), Bulk(d)))
     }
   }
@@ -524,7 +524,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, s: NonNegInt, b: Boolean) =>
       val protocol = expire(k, s, KeyExpireCondition.xxGt)
       assertEquals(protocol.encode, Arr(Bulk("EXPIRE"), Bulk(k), Bulk(s), Bulk("XX"), Bulk("GT")))
-      assertEquals(protocol.decode(Num(if (b) 1L else 0L)), b)
+      assertEquals(protocol.decodeRESP2(Num(if (b) 1L else 0L)), b)
     }
   }
 
@@ -532,9 +532,9 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (k: Key, ts: NonNegLong) =>
       val protocol = pexpiretime(k)
       assertEquals(protocol.encode, Arr(Bulk("PEXPIRETIME"), Bulk(k)))
-      assertEquals(protocol.decode(Num(-2L)), KeyNoKeyTTLResponse)
-      assertEquals(protocol.decode(Num(-1L)), KeyNoExpireTTLResponse)
-      assertEquals(protocol.decode(Num(ts.value)), KeyExpireAt(ts))
+      assertEquals(protocol.decodeRESP2(Num(-2L)), KeyNoKeyTTLResponse)
+      assertEquals(protocol.decodeRESP2(Num(-1L)), KeyNoExpireTTLResponse)
+      assertEquals(protocol.decodeRESP2(Num(ts.value)), KeyExpireAt(ts))
     }
   }
 
@@ -542,7 +542,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
     forAll { (l: NonNegInt, r: NonNegInt, t: PosLong) =>
       val protocol = waitaof(l, r, t)
       assertEquals(protocol.encode, Arr(Bulk("WAITAOF"), Bulk(l), Bulk(r), Bulk(t)))
-      assertEquals(protocol.decode(Arr(Num(l.value.toLong), Num(r.value.toLong))), l -> r)
+      assertEquals(protocol.decodeRESP2(Arr(Num(l.value.toLong), Num(r.value.toLong))), l -> r)
     }
   }
 }

@@ -55,12 +55,12 @@ final class VersionImportsSpec extends BaseSpec {
       setget[Int]("a", 2, stringtypes.expiry.keepTtl, stringtypes.flag.xx).frames,
       frame("SET", "a", "2", "XX", "GET", "KEEPTTL")
     )
-    assertEquals(setget[Int]("a", 2).decode(Bulk(1)), Some(1))
-    assertEquals(setget[Int]("a", 2).decode(NullBulk), None)
+    assertEquals(setget[Int]("a", 2).decodeRESP2(Bulk(1)), Some(1))
+    assertEquals(setget[Int]("a", 2).decodeRESP2(NullBulk), None)
     assertEquals(getset[Int]("a", 2).frames, frame("GETSET", "a", "2"))
     assertEquals(getdel[Int]("a").frames, frame("GETDEL", "a"))
     assertEquals(getex[Int]("a", stringtypes.expiry.persist).frames, frame("GETEX", "a", "PERSIST"))
-    assertEquals(getex[Int]("a", stringtypes.expiry.atMillis(7L)).decode(Bulk(1)), Some(1))
+    assertEquals(getex[Int]("a", stringtypes.expiry.atMillis(7L)).decodeRESP2(Bulk(1)), Some(1))
   }
 
   test("SET's KEEPTTL and GETEX's PERSIST only go with their own command") {
@@ -904,12 +904,12 @@ final class VersionImportsSpec extends BaseSpec {
     {
       import laserdisc.valkey_9_0.*
       assertEquals(acl.whoami.frames, frame("ACL", "WHOAMI"))
-      assertEquals(acl.whoami.decode(Bulk("wu")), "wu")
+      assertEquals(acl.whoami.decodeRESP2(Bulk("wu")), "wu")
     }
     {
       // Dragonfly says "User is" before the name
       import laserdisc.dragonfly_2_0.*
-      assertEquals(acl.whoami.decode(Bulk("User is wu")), "wu")
+      assertEquals(acl.whoami.decodeRESP2(Bulk("User is wu")), "wu")
       assert(compileErrors("""acl.setuser("u", servertypes.aclDatabaseRules.allDatabases)""").nonEmpty)
     }
     {
@@ -1214,9 +1214,9 @@ final class VersionImportsSpec extends BaseSpec {
     val start                                      = protocol.StreamP.Id(NonNegLong(0L), NonNegLong(0L))
     val older                                      = Arr(Bulk("0-0"), Arr(Nil))
     def claim(v: protocol.StreamClaimAndInfoBaseP) = v.xautoclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), start)
-    assertEquals(claim(redis_6_2.streams).decode(older).map(_.next), start)
-    assert(claim(redis_7_0.streams).decode(older).isLeft)
-    assert(redis_7_0.server.acl.getuser(Key("u")).decode(NilArr).isLeft)
+    assertEquals(claim(redis_6_2.streams).decodeRESP2(older).map(_.next), start)
+    assert(claim(redis_7_0.streams).decodeRESP2(older).isLeft)
+    assert(redis_7_0.server.acl.getuser(Key("u")).decodeRESP2(NilArr).isLeft)
   }
 
   test("a family of a version has that version's command groups") {
@@ -1248,7 +1248,7 @@ final class VersionImportsSpec extends BaseSpec {
     )
     help.foreach { case (command, protocol) =>
       assertEquals(protocol.frames, frame(command, "HELP"))
-      assertEquals(protocol.decode(Arr(Str("a line"), Str("another"))), Seq("a line", "another"))
+      assertEquals(protocol.decodeRESP2(Arr(Str("a line"), Str("another"))), Seq("a line", "another"))
     }
     assertEquals(redis_6_2.slowlog.help.frames, frame("SLOWLOG", "HELP"))
     assert(compileErrors("""redis_6_2.function.help""").nonEmpty)
@@ -1296,9 +1296,9 @@ final class VersionImportsSpec extends BaseSpec {
     assertEquals(v.himportprepare(Key("n"), fields).frames, frame("HIMPORT", "PREPARE", "n", "f1", "f2"))
     assertEquals(v.himportset(Key("k"), Key("n"), OneOrMore.unsafeFrom(List(1, 2))).frames, frame("HIMPORT", "SET", "k", "n", "1", "2"))
     assertEquals(v.himportdiscard(Key("n")).frames, frame("HIMPORT", "DISCARD", "n"))
-    assertEquals(v.himportdiscard(Key("n")).decode(Num(1L)), true)
+    assertEquals(v.himportdiscard(Key("n")).decodeRESP2(Num(1L)), true)
     assertEquals(v.himportdiscardall.frames, frame("HIMPORT", "DISCARDALL"))
-    assertEquals(v.hashmaps.himportdiscardall.decode(Num(2L)), NonNegInt(2))
+    assertEquals(v.hashmaps.himportdiscardall.decodeRESP2(Num(2L)), NonNegInt(2))
     assert(compileErrors("""redis_8_8.himportdiscardall""").nonEmpty)
   }
 
@@ -1325,8 +1325,8 @@ final class VersionImportsSpec extends BaseSpec {
     )
 
     val step = v.clusterscan(ClusterScanCursor.start)
-    assertEquals(step.decode(Arr(Bulk("0-{06S}-0"), Arr(Nil))).map(_.finished), false)
-    val done = step.decode(Arr(Bulk("0"), Arr(Bulk("a"), Bulk("b"))))
+    assertEquals(step.decodeRESP2(Arr(Bulk("0-{06S}-0"), Arr(Nil))).map(_.finished), false)
+    val done = step.decodeRESP2(Arr(Bulk("0"), Arr(Bulk("a"), Bulk("b"))))
     assertEquals(done.map(_.finished), true)
     assertEquals(done.map(_.keys), Seq(Key("a"), Key("b")))
     assert(compileErrors("""valkey_9_0.clusterscan(valkey_9_1.clustertypes.ClusterScanCursor.start)""").nonEmpty)
@@ -1366,7 +1366,7 @@ final class VersionImportsSpec extends BaseSpec {
       Bulk("subcommands"),
       Arr(Bulk("set|sub"), Arr(Bulk("summary"), Bulk("Sub")))
     )
-    val docs = redis_7_0.command.docs.decode(Arr(Bulk("set"), doc, Bulk("vadd"), Arr(Bulk("module"), Bulk("vectorset"))))
+    val docs = redis_7_0.command.docs.decodeRESP2(Arr(Bulk("set"), doc, Bulk("vadd"), Arr(Bulk("module"), Bulk("vectorset"))))
 
     assert(docs.isRight, docs)
     val Seq(set, vadd) = docs.toOption.get: @unchecked
@@ -1616,10 +1616,10 @@ final class VersionImportsSpec extends BaseSpec {
     // an array is the type `other` names array: older imports send and read it as that, and Redis 8.8's import names it
     assert(compileErrors("""laserdisc.redis_8_6.keytypes.KeyType.array""").nonEmpty)
     val array = laserdisc.redis_8_8.keytypes.KeyType.array
-    assertEquals(laserdisc.redis_6_2.typeof("k").decode(Str("array")), Some(laserdisc.redis_6_2.keytypes.KeyType.other("array")))
-    assertEquals(laserdisc.redis_8_8.typeof("k").decode(Str("array")), Some(array))
+    assertEquals(laserdisc.redis_6_2.typeof("k").decodeRESP2(Str("array")), Some(laserdisc.redis_6_2.keytypes.KeyType.other("array")))
+    assertEquals(laserdisc.redis_8_8.typeof("k").decodeRESP2(Str("array")), Some(array))
     assertEquals(laserdisc.redis_8_8.scan(0L, array).frames, frame("SCAN", "0", "TYPE", "array"))
-    laserdisc.redis_6_2.typeof("k").decode(Str("array")) match {
+    laserdisc.redis_6_2.typeof("k").decodeRESP2(Str("array")) match {
       case Right(Some(laserdisc.redis_6_2.keytypes.KeyType.other(name))) => assertEquals(name, Key("array"))
       case other                                                         => fail(s"expected other, was $other")
     }

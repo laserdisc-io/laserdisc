@@ -39,7 +39,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, i: Index, oi: Option[Int]) =>
       val protocol = lindex[Int](k, i)
       assertEquals(protocol.encode, Arr(Bulk("LINDEX"), Bulk(k), Bulk(i)))
-      assertEquals(protocol.decode(oi.fold(NullBulk: GenBulk)(Bulk(_))), oi)
+      assertEquals(protocol.decodeRESP2(oi.fold(NullBulk: GenBulk)(Bulk(_))), oi)
     }
   }
 
@@ -47,19 +47,19 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, p: ListPosition, pi: String, v: String, onni: Option[NonNegInt]) =>
       val protocol = linsert(k, p, pi, v)
       assertEquals(protocol.encode, Arr(Bulk("LINSERT"), Bulk(k), Bulk(p), Bulk(pi), Bulk(v)))
-      assertEquals(protocol.decode(Num(onni.fold(-1L)(_.value.toLong))), onni)
+      assertEquals(protocol.decodeRESP2(Num(onni.fold(-1L)(_.value.toLong))), onni)
     }
   }
 
   test("The List protocol reads linsert's 0, for a list that isn't there, as a length of 0") {
-    assertEquals(linsert(Key("l"), ListPosition.before, "a", "b").decode(Num(0L)), Some(NonNegInt(0)))
+    assertEquals(linsert(Key("l"), ListPosition.before, "a", "b").decodeRESP2(Num(0L)), Some(NonNegInt(0)))
   }
 
   property("The List protocol using llen roundtrips successfully given key") {
     forAll { (k: Key, nni: NonNegInt) =>
       val protocol = llen(k)
       assertEquals(protocol.encode, Arr(Bulk("LLEN"), Bulk(k)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -67,7 +67,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, os: Option[String]) =>
       val protocol = lpop[String](k)
       assertEquals(protocol.encode, Arr(Bulk("LPOP"), Bulk(k)))
-      assertEquals(protocol.decode(os.fold(NullBulk: GenBulk)(Bulk(_))), os)
+      assertEquals(protocol.decodeRESP2(os.fold(NullBulk: GenBulk)(Bulk(_))), os)
     }
   }
 
@@ -75,7 +75,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, is: OneOrMore[Int], pi: PosInt) =>
       val protocol = lpush(k, is)
       assertEquals(protocol.encode, Arr(Bulk("LPUSH") :: Bulk(k) :: is.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(pi.value.toLong)), pi)
+      assertEquals(protocol.decodeRESP2(Num(pi.value.toLong)), pi)
     }
   }
 
@@ -83,7 +83,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, i: Int, opi: Option[PosInt]) =>
       val protocol = lpushx(k, i)
       assertEquals(protocol.encode, Arr(Bulk("LPUSHX"), Bulk(k), Bulk(i)))
-      assertEquals(protocol.decode(Num(opi.fold(0L)(_.value.toLong))), opi)
+      assertEquals(protocol.decodeRESP2(Num(opi.fold(0L)(_.value.toLong))), opi)
     }
   }
 
@@ -91,7 +91,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, si: Index, ei: Index, is: List[Int]) =>
       val protocol = lrange[Int](k, si, ei)
       assertEquals(protocol.encode, Arr(Bulk("LRANGE"), Bulk(k), Bulk(si), Bulk(ei)))
-      assertEquals(protocol.decode(Arr(is.map(Bulk(_)))), is)
+      assertEquals(protocol.decodeRESP2(Arr(is.map(Bulk(_)))), is)
     }
   }
 
@@ -99,7 +99,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, i: Index, s: String, nni: NonNegInt) =>
       val protocol = lrem(k, i, s)
       assertEquals(protocol.encode, Arr(Bulk("LREM"), Bulk(k), Bulk(i), Bulk(s)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -107,7 +107,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, i: Index, s: String) =>
       val protocol = lset(k, i, s)
       assertEquals(protocol.encode, Arr(Bulk("LSET"), Bulk(k), Bulk(i), Bulk(s)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -115,7 +115,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, si: Index, ei: Index) =>
       val protocol = ltrim(k, si, ei)
       assertEquals(protocol.encode, Arr(Bulk("LTRIM"), Bulk(k), Bulk(si), Bulk(ei)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -123,7 +123,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, os: Option[String]) =>
       val protocol = rpop[String](k)
       assertEquals(protocol.encode, Arr(Bulk("RPOP"), Bulk(k)))
-      assertEquals(protocol.decode(os.fold(NullBulk: GenBulk)(Bulk(_))), os)
+      assertEquals(protocol.decodeRESP2(os.fold(NullBulk: GenBulk)(Bulk(_))), os)
     }
   }
 
@@ -131,7 +131,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (sk: Key, dk: Key, os: Option[String]) =>
       val protocol = rpoplpush[String](sk, dk)
       assertEquals(protocol.encode, Arr(Bulk("RPOPLPUSH"), Bulk(sk), Bulk(dk)))
-      assertEquals(protocol.decode(os.fold(NullBulk: GenBulk)(Bulk(_))), os)
+      assertEquals(protocol.decodeRESP2(os.fold(NullBulk: GenBulk)(Bulk(_))), os)
     }
   }
 
@@ -139,7 +139,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, is: OneOrMore[Int], pi: PosInt) =>
       val protocol = rpush(k, is)
       assertEquals(protocol.encode, Arr(Bulk("RPUSH") :: Bulk(k) :: is.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(pi.value.toLong)), pi)
+      assertEquals(protocol.decodeRESP2(Num(pi.value.toLong)), pi)
     }
   }
 
@@ -147,7 +147,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, i: Int, opi: Option[PosInt]) =>
       val protocol = rpushx(k, i)
       assertEquals(protocol.encode, Arr(Bulk("RPUSHX"), Bulk(k), Bulk(i)))
-      assertEquals(protocol.decode(Num(opi.fold(0L)(_.value.toLong))), opi)
+      assertEquals(protocol.decodeRESP2(Num(opi.fold(0L)(_.value.toLong))), opi)
     }
   }
 
@@ -155,7 +155,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (s: Key, d: Key, from: ListSide, to: ListSide, os: Option[String]) =>
       val protocol = lmove[String](s, d, from, to)
       assertEquals(protocol.encode, Arr(Bulk("LMOVE"), Bulk(s), Bulk(d), Bulk(side(from)), Bulk(side(to))))
-      assertEquals(protocol.decode(os.fold(NullBulk: GenBulk)(Bulk(_))), os)
+      assertEquals(protocol.decodeRESP2(os.fold(NullBulk: GenBulk)(Bulk(_))), os)
     }
   }
 
@@ -163,24 +163,24 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, c: PosInt, oss: Option[List[String]]) =>
       val protocol = lpop[String](k, c)
       assertEquals(protocol.encode, Arr(Bulk("LPOP"), Bulk(k), Bulk(c)))
-      assertEquals(protocol.decode(oss.fold(NilArr: GenArr)(ss => Arr(ss.map(Bulk(_))))), oss)
+      assertEquals(protocol.decodeRESP2(oss.fold(NilArr: GenArr)(ss => Arr(ss.map(Bulk(_))))), oss)
     }
   }
 
   test("The List protocol using lpop and rpop with a count takes KeyDB's null bulk string on Redis 6.2's import only") {
     val one = PosInt(1)
-    assertEquals(redis_6_2.lpop[String](Key("k"), one).decode(NullBulk), None)
-    assertEquals(redis_6_2.rpop[String](Key("k"), one).decode(NilArr), None)
-    assert(redis_7_0.lpop[String](Key("k"), one).decode(NullBulk).isLeft)
-    assert(redis_7_0.rpop[String](Key("k"), one).decode(NullBulk).isLeft)
-    assertEquals(redis_7_0.lpop[String](Key("k"), one).decode(NilArr), None)
+    assertEquals(redis_6_2.lpop[String](Key("k"), one).decodeRESP2(NullBulk), None)
+    assertEquals(redis_6_2.rpop[String](Key("k"), one).decodeRESP2(NilArr), None)
+    assert(redis_7_0.lpop[String](Key("k"), one).decodeRESP2(NullBulk).isLeft)
+    assert(redis_7_0.rpop[String](Key("k"), one).decodeRESP2(NullBulk).isLeft)
+    assertEquals(redis_7_0.lpop[String](Key("k"), one).decodeRESP2(NilArr), None)
   }
 
   property("The List protocol using lpos reads the position, or None") {
     forAll { (k: Key, e: String, r: NonZeroInt, l: PosInt, oi: Option[NonNegInt]) =>
       val protocol = lpos(k, e, ListSearch.rankAndMaxLen(r, l))
       assertEquals(protocol.encode, Arr(Bulk("LPOS"), Bulk(k), Bulk(e), Bulk("RANK"), Bulk(r), Bulk("MAXLEN"), Bulk(l)))
-      assertEquals(protocol.decode(numOrNull(oi)(_.value.toLong)), oi)
+      assertEquals(protocol.decodeRESP2(numOrNull(oi)(_.value.toLong)), oi)
     }
   }
 
@@ -188,7 +188,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, e: String, c: NonNegInt, is: List[NonNegInt]) =>
       val protocol = lpos(k, e, c)
       assertEquals(protocol.encode, Arr(Bulk("LPOS"), Bulk(k), Bulk(e), Bulk("COUNT"), Bulk(c)))
-      assertEquals(protocol.decode(Arr(is.map(i => Num(i.value.toLong)))), is)
+      assertEquals(protocol.decodeRESP2(Arr(is.map(i => Num(i.value.toLong)))), is)
     }
   }
 
@@ -196,7 +196,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (k: Key, is: OneOrMore[Int], opi: Option[PosInt]) =>
       val protocol = rpushx(k, is)
       assertEquals(protocol.encode, Arr(Bulk("RPUSHX") :: Bulk(k) :: is.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(opi.fold(0L)(_.value.toLong))), opi)
+      assertEquals(protocol.decodeRESP2(Num(opi.fold(0L)(_.value.toLong))), opi)
     }
   }
 
@@ -208,7 +208,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
         Arr(Bulk("LMPOP") :: Bulk(ks.value.size) :: ks.value.map(Bulk(_)) ::: List(Bulk("RIGHT"), Bulk("COUNT"), Bulk(c)))
       )
       val reply = okv.fold(NilArr: GenArr) { case KV(k, vs) => Arr(Bulk(k), Arr(vs.map(Bulk(_)))) }
-      assertEquals(protocol.decode(reply), okv)
+      assertEquals(protocol.decodeRESP2(reply), okv)
     }
   }
 
@@ -216,7 +216,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
     forAll { (s: Key, d: Key, oss: Option[List[String]]) =>
       val protocol = lmovem[String](s, d, ListSide.left, ListSide.right)
       assertEquals(protocol.encode, Arr(Bulk("LMOVEM"), Bulk(s), Bulk(d), Bulk("LEFT"), Bulk("RIGHT")))
-      assertEquals(protocol.decode(oss.fold(NilArr: GenArr)(ss => Arr(ss.map(Bulk(_))))), oss)
+      assertEquals(protocol.decodeRESP2(oss.fold(NilArr: GenArr)(ss => Arr(ss.map(Bulk(_))))), oss)
     }
   }
 
@@ -227,7 +227,7 @@ abstract class ListPSpec extends BaseSpec with ListP {
         protocol.encode,
         Arr(Bulk("LMOVEM"), Bulk(s), Bulk(d), Bulk("LEFT"), Bulk("RIGHT"), Bulk("EXACTLY"), Bulk(c), Bulk("BULK"))
       )
-      assertEquals(protocol.decode(oss.fold(NilArr: GenArr)(ss => Arr(ss.map(Bulk(_))))), oss)
+      assertEquals(protocol.decodeRESP2(oss.fold(NilArr: GenArr)(ss => Arr(ss.map(Bulk(_))))), oss)
     }
   }
 }

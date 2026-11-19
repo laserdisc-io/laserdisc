@@ -488,7 +488,13 @@ trait Valkey9_1 extends Valkey9_0 with ClusterValkey9_1 with HashesValkey9_1 wit
 // made of the features Dragonfly accepts, checked one by one, as its COMMAND DOCS doesn't say
 trait ClusterDragonfly2_0 extends ClusterCoreP with ClusterShardsCoreP
 trait GeoDragonfly2_0     extends Geo6_2
-trait HashesDragonfly2_0  extends HashBaseP with HashExtP with HashScanNoValuesP with HashFieldExpiryCoreP with HashGetSetExpiryP {
+trait HashesDragonfly2_0
+    extends HashBaseP
+    with HashExtP
+    with HashScanNoValuesP
+    with HashFieldExpiryCoreP
+    with HashGetSetExpiryP
+    with HashIncrByFloatDragonflyP {
   override val hashtypes: HashP.HashTypes & HashP.HashExpiryTypes & HashP.HashFieldsConditionTypes = new HashP.HashTypes
     with HashP.HashExpiryTypes
     with HashP.HashFieldsConditionTypes {}

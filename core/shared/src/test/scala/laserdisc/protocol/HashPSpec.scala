@@ -401,4 +401,28 @@ abstract class HashPSpec extends BaseSpec with HashP {
     assertEquals(hscannovalues(k, c, g).decodeRESP2(reply), scan)
     assertEquals(hscannovalues(k, c, g, n).decodeRESP2(reply), scan)
   }
+
+  test("The Hash protocol reads the replies RESP3 sends, which only it sends") {
+    val k = Key("k")
+    val f = Key("f")
+    val v = RESPVersion.RESP3
+    assertEquals(hget[String](k, f).decode(NullReply, v), None)
+    assertEquals(
+      hgetall[Map[Key, String]](k).decode(Dict(List(Bulk("a") -> Bulk("1"), Bulk("b") -> Bulk("2"))), v),
+      Map(Key("a") -> "1", Key("b") -> "2")
+    )
+    assertEquals(
+      hgetall[HashPSpecUser](k).decode(Dict(List(Bulk("name") -> Bulk("ada"), Bulk("age") -> Bulk("36"))), v),
+      HashPSpecUser("ada", 36, None)
+    )
+    assertEquals(
+      hmget[Int *: Option[String] *: EmptyTuple](k, OneOrMoreKeys.unsafeFrom(List(f, k))).decode(Arr(Bulk("1"), NullReply), v),
+      1 *: None *: EmptyTuple
+    )
+    assertEquals(hrandfield(k).decode(NullReply, v), None)
+    assertEquals(
+      hrandfieldswithvalues[Int](k, NonZeroInt(2)).decode(Arr(Arr(Bulk("a"), Bulk("1")), Arr(Bulk("b"), Bulk("2"))), v),
+      Seq(Key("a") -> 1, Key("b") -> 2)
+    )
+  }
 }

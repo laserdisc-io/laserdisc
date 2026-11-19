@@ -918,6 +918,20 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
+  test("dragonfly_2_0 reads HINCRBYFLOAT's double under RESP3, where the others read text") {
+    val (k, f) = (Key("k"), Key("f"))
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
+      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decodeRESP2(Bulk("1.5")), 1.5)
+    }
+    {
+      import laserdisc.redis_8_10.*
+      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
+    }
+  }
+
   test("redis_6_2 has ACL, but not ACL DRYRUN or rules with selectors, which redis_7_0 has") {
     import laserdisc.auto.*
 

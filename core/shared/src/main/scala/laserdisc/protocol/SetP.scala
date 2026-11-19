@@ -75,12 +75,14 @@ trait SetBaseP extends Features {
 
   final def scard(key: Key): Single[Option[PosInt]] = Protocol("SCARD", key).as(using zeroIsNone)
 
-  final def sdiff[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] = Protocol("SDIFF", keys.value).as[Arr.Of[Bulk], Seq[A]]
+  final def sdiff[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] =
+    Protocol("SDIFF", keys.value).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 
   final def sdiffstore(keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
     Protocol("SDIFFSTORE", destinationKey :: keys.value).as[Num, NonNegInt]
 
-  final def sinter[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] = Protocol("SINTER", keys.value).as[Arr.Of[Bulk], Seq[A]]
+  final def sinter[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] =
+    Protocol("SINTER", keys.value).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 
   final def sinterstore(keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
     Protocol("SINTERSTORE", destinationKey :: keys.value).as[Num, NonNegInt]
@@ -88,7 +90,8 @@ trait SetBaseP extends Features {
   final def sismember[A: Show](key: Key, member: A): Single[Boolean] =
     Protocol("SISMEMBER", key *: member *: EmptyTuple).as[Num, Boolean]
 
-  final def smembers[A: Read[Bulk, _]](key: Key): Single[Seq[A]] = Protocol("SMEMBERS", key).as[Arr.Of[Bulk], Seq[A]]
+  final def smembers[A: Read[Bulk, _]](key: Key): Single[Seq[A]] =
+    Protocol("SMEMBERS", key).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 
   final def smismember[A: Show](key: Key, members: OneOrMore[A]): Single[Seq[Boolean]] =
     Protocol("SMISMEMBER", key *: members.value *: EmptyTuple).as[Arr.Of[Num], Seq[Boolean]]
@@ -98,13 +101,15 @@ trait SetBaseP extends Features {
   final def smove[A: Show](source: Key, destination: Key, member: A): Single[Boolean] =
     Protocol("SMOVE", source *: destination *: member *: EmptyTuple).as[Num, Boolean]
 
-  final def spop[A: Read[Bulk, _]](key: Key): Single[Option[A]]             = Protocol("SPOP", key).as[OrNullBulk[Bulk], Option[A]]
+  final def spop[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
+    Protocol("SPOP", key).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
   final def spop[A: Read[Bulk, _]](key: Key, count: PosInt): Single[Seq[A]] =
-    Protocol("SPOP", key *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
+    Protocol("SPOP", key *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 
   final def srandmember[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
-    Protocol("SRANDMEMBER", key).as[OrNullBulk[Bulk], Option[A]]
-  final def srandmembers[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[A]] =
+    Protocol("SRANDMEMBER", key).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
+  // an array under RESP3 too, except on Dragonfly
+  def srandmembers[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[A]] =
     Protocol("SRANDMEMBER", key *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
 
   final def srem[A: Show](key: Key, members: OneOrMore[A]): Single[NonNegInt] =
@@ -126,10 +131,17 @@ trait SetBaseP extends Features {
   final def sscanAll[A: Read[Bulk, _]](key: Key, pattern: GlobPattern, count: PosInt): Loop[A] =
     Loop.cursor(sscan[A](key, _, pattern, count))(scanned[A])
 
-  final def sunion[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] = Protocol("SUNION", keys.value).as[Arr.Of[Bulk], Seq[A]]
+  final def sunion[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] =
+    Protocol("SUNION", keys.value).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 
   final def sunionstore(keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
     Protocol("SUNIONSTORE", destinationKey :: keys.value).as[Num, NonNegInt]
+}
+
+/** SRANDMEMBER with a count as Dragonfly replies under RESP3, with a set, where the others reply with an array */
+trait SetRandMembersDragonflyP extends SetBaseP {
+  override def srandmembers[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[A]] =
+    Protocol("SRANDMEMBER", key *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 }
 
 /** SINTERCARD: Redis 7.0 */

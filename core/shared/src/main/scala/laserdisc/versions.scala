@@ -110,9 +110,10 @@ trait Lists8_10 extends Lists7_0 with ListMoveManyP {
   override val listtypes: ListP.ListTypes & ListP.ListMoveManyTypes = new ListP.ListTypes with ListP.ListMoveManyTypes {}
 }
 
-trait Sets6_2  extends SetBaseP with SetExtP
-trait Sets7_0  extends Sets6_2 with SetInterCardP
-trait Sets8_10 extends Sets7_0 with SetDiffCardP with SetUnionCardP {
+trait Sets6_2          extends SetBaseP with SetExtP
+trait Sets7_0          extends Sets6_2 with SetInterCardP
+trait SetsDragonfly2_0 extends Sets7_0 with SetRandMembersDragonflyP
+trait Sets8_10         extends Sets7_0 with SetDiffCardP with SetUnionCardP {
   override val settypes: SetP.SetTypes & SetP.SetUnionCardTypes = new SetP.SetTypes with SetP.SetUnionCardTypes {}
 }
 
@@ -558,7 +559,7 @@ trait Dragonfly2_0
     with PublishShardP
     with ScriptingDragonfly2_0
     with ServerDragonfly2_0
-    with Sets7_0
+    with SetsDragonfly2_0
     with SortedSets7_2
     with StreamsDragonfly2_0
     with StringsDragonfly2_0
@@ -576,7 +577,7 @@ trait Dragonfly2_0
   val publish: PublishShardP               = new PublishShardP {}
   val scripting: ScriptingDragonfly2_0     = new ScriptingDragonfly2_0 {}
   val server: ServerDragonfly2_0           = new ServerDragonfly2_0 {}
-  val sets: Sets7_0                        = new Sets7_0 {}
+  val sets: SetsDragonfly2_0               = new SetsDragonfly2_0 {}
   val sortedsets: SortedSets7_2            = new SortedSets7_2 {}
   val streams: StreamsDragonfly2_0         = new StreamsDragonfly2_0 {}
   val strings: StringsDragonfly2_0         = new StringsDragonfly2_0 {}

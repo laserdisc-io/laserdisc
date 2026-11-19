@@ -918,6 +918,19 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
+  test("dragonfly_2_0 reads SRANDMEMBER's set under RESP3, where the others read an array") {
+    val k = Key("k")
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      assertEquals(srandmembers[String](k, NonZeroInt(2)).decode(Uniq(List(Bulk("a"))), RESPVersion.RESP3), Seq("a"))
+    }
+    {
+      import laserdisc.redis_8_10.*
+      assertEquals(srandmembers[String](k, NonZeroInt(2)).decode(Arr(Bulk("a")), RESPVersion.RESP3), Seq("a"))
+    }
+  }
+
   test("dragonfly_2_0 reads HINCRBYFLOAT's double under RESP3, where the others read text") {
     val (k, f) = (Key("k"), Key("f"))
 

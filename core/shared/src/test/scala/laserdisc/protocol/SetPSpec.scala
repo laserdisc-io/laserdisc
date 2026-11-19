@@ -146,4 +146,19 @@ final class SetPSpec extends BaseSpec with SetP {
     assertEquals(sscan[String](k, c, g).decodeRESP2(reply), scan)
     assertEquals(sscan[String](k, c, g, n).decodeRESP2(reply), scan)
   }
+
+  test("The Set protocol reads the replies RESP3 sends, which only it sends") {
+    val k  = Key("k")
+    val ks = TwoOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
+    val v  = RESPVersion.RESP3
+    val ab = Uniq(List(Bulk("a"), Bulk("b")))
+    assertEquals(smembers[String](k).decode(ab, v), Seq("a", "b"))
+    assertEquals(sdiff[String](ks).decode(ab, v), Seq("a", "b"))
+    assertEquals(sinter[String](ks).decode(ab, v), Seq("a", "b"))
+    assertEquals(sunion[String](ks).decode(ab, v), Seq("a", "b"))
+    assertEquals(spop[String](k).decode(NullReply, v), None)
+    assertEquals(spop[String](k, PosInt(2)).decode(Uniq(Nil), v), Seq.empty[String])
+    assertEquals(srandmember[String](k).decode(NullReply, v), None)
+    assertEquals(srandmembers[String](k, NonZeroInt(2)).decode(Arr(Bulk("a"), Bulk("b")), v), Seq("a", "b"))
+  }
 }

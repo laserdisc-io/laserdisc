@@ -918,6 +918,30 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
+  test("dragonfly_2_0 reads geohashes as text under RESP2, and distances and geohashes as doubles under RESP3, unlike the others") {
+    val k      = Key("k")
+    val c      = protocol.GeoP.Coordinates(Latitude(38.11), Longitude(13.36))
+    val coords = Arr(Dbl(13.36), Dbl(38.11))
+    val found  = Seq(protocol.GeoP.KeyCoordinatesDistanceAndHash(Key("pa"), c, NonNegDouble(0.5), NonNegLong(7L)))
+    val v      = RESPVersion.RESP3
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      val all = georadius(k, c, NonNegDouble(10d), protocol.GeoP.Unit.kilometers, protocol.GeoP.RadiusMode.all)
+      // and the geohash as text under RESP2
+      assertEquals(all.decodeRESP2(Arr(Arr(Bulk("pa"), Bulk("0.5"), Bulk("7"), Arr(Bulk("13.36"), Bulk("38.11"))))), found)
+      assert(all.decodeRESP2(Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), Arr(Bulk("13.36"), Bulk("38.11"))))).isLeft)
+      assertEquals(all.decode(Arr(Arr(Bulk("pa"), Dbl(0.5), Dbl(7d), coords)), v), found)
+      assert(all.decode(Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), coords)), v).isLeft)
+      assertEquals(geodist(k, Key("a"), Key("b")).decode(Dbl(0.5), v), Some(NonNegDouble(0.5)))
+    }
+    {
+      import laserdisc.redis_8_10.*
+      val all = georadius(k, c, NonNegDouble(10d), protocol.GeoP.Unit.kilometers, protocol.GeoP.RadiusMode.all)
+      assertEquals(all.decode(Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), coords)), v), found)
+    }
+  }
+
   test("dragonfly_2_0 reads ZINTER's and ZUNION's flat scores, and ZPOPMAX's nested one, under RESP3, unlike the others") {
     val ks     = TwoOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
     val flat   = Arr(Bulk("a"), Dbl(4d))

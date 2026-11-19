@@ -252,7 +252,7 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     }
   }
 
-  test("The Geo protocol reads a geohash sent as a number or, as Dragonfly does, as a string") {
+  test("The Geo protocol reads a geohash sent as a number, and refuses one sent as text, as Dragonfly sends it to its own import") {
     val (k, p)  = (Key("g"), Key("p"))
     val (at, r) = (GeoCoordinates(Latitude(38.0), Longitude(13.0)), NonNegDouble(1.0))
     val h       = NonNegLong(3479099956230698L)
@@ -260,22 +260,13 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
       georadius(k, at, r, GeoUnit.kilometers, GeoRadiusMode.hash).decodeRESP2(Arr(Arr(Bulk(p), Num(h.value)))),
       Seq(GeoKeyAndHash(p, h))
     )
-    assertEquals(
-      georadius(k, at, r, GeoUnit.kilometers, GeoRadiusMode.hash).decodeRESP2(Arr(Arr(Bulk(p), Bulk(h)))),
-      Seq(GeoKeyAndHash(p, h))
-    )
-    assertEquals(
-      georadius(k, at, r, GeoUnit.kilometers, GeoRadiusMode.all)
-        .decodeRESP2(Arr(Arr(Bulk(p), Bulk("1.5"), Bulk(h), Arr(Bulk("13.0"), Bulk("38.0"))))),
-      Seq(GeoKeyCoordDistAndHash(p, at, NonNegDouble(1.5), h))
-    )
+    assert(georadius(k, at, r, GeoUnit.kilometers, GeoRadiusMode.hash).decodeRESP2(Arr(Arr(Bulk(p), Bulk(h)))).isLeft)
   }
 
   property("The Geo protocol using georadius roundtrips successfully given key, coordinates, radius, unit and radius mode") {
     forAll { (k: Key, c: GeoCoordinates, r: NonNegDouble, u: GeoUnit, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = georadius(k, c, r, u, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = georadius(k, c, r, u, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -294,9 +285,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using georadius roundtrips successfully given key, coordinates, radius, unit, limit and radius mode") {
     forAll { (k: Key, c: GeoCoordinates, r: NonNegDouble, u: GeoUnit, l: PosInt, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = georadius(k, c, r, u, l, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = georadius(k, c, r, u, l, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -317,9 +307,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using georadius roundtrips successfully given key, coordinates, radius, unit, direction and radius mode") {
     forAll { (k: Key, c: GeoCoordinates, r: NonNegDouble, u: GeoUnit, d: Direction, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = georadius(k, c, r, u, d, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = georadius(k, c, r, u, d, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -343,7 +332,6 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (input: (Key, GeoCoordinates, NonNegDouble, GeoUnit, PosInt, Direction), rmAndRes: (GeoRadiusMode, List[?])) =>
       val (k, c, r, u, l, d) = input
       val (rm, res)          = rmAndRes
-      implicit val ev        = rm.r
       val protocol           = georadius(k, c, r, u, l, d, rm)
       assertEquals(
         protocol.encode,
@@ -511,9 +499,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using georadius roundtrips successfully given key, member, radius, unit and radius mode") {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = georadius(k, m, r, u, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = georadius(k, m, r, u, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -531,9 +518,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using georadius roundtrips successfully given key, member, radius, unit, limit and radius mode") {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, l: PosInt, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = georadius(k, m, r, u, l, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = georadius(k, m, r, u, l, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -553,9 +539,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using georadius roundtrips successfully given key, member, radius, unit, direction and radius mode") {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, d: Direction, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = georadius(k, m, r, u, d, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = georadius(k, m, r, u, d, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -576,7 +561,6 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (input: (Key, Key, NonNegDouble, GeoUnit, PosInt, Direction), rmAndRes: (GeoRadiusMode, List[?])) =>
       val (k, m, r, u, l, d) = input
       val (rm, res)          = rmAndRes
-      implicit val ev        = rm.r
       val protocol           = georadius(k, m, r, u, l, d, rm)
       assertEquals(
         protocol.encode,
@@ -720,9 +704,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using ro.georadius roundtrips successfully given key, coordinates, radius, unit and radius mode") {
     forAll { (k: Key, c: GeoCoordinates, r: NonNegDouble, u: GeoUnit, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = ro.georadius(k, c, r, u, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = ro.georadius(k, c, r, u, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -741,9 +724,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using ro.georadius roundtrips successfully given key, coordinates, radius, unit, limit and radius mode") {
     forAll { (k: Key, c: GeoCoordinates, r: NonNegDouble, u: GeoUnit, l: PosInt, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = ro.georadius(k, c, r, u, l, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = ro.georadius(k, c, r, u, l, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -764,9 +746,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using ro.georadius roundtrips successfully given key, coordinates, radius, unit, direction and radius mode") {
     forAll { (k: Key, c: GeoCoordinates, r: NonNegDouble, u: GeoUnit, d: Direction, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = ro.georadius(k, c, r, u, d, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = ro.georadius(k, c, r, u, d, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -790,7 +771,6 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (input: (Key, GeoCoordinates, NonNegDouble, GeoUnit, PosInt, Direction), rmAndRes: (GeoRadiusMode, List[?])) =>
       val (k, c, r, u, l, d) = input
       val (rm, res)          = rmAndRes
-      implicit val ev        = rm.r
       val protocol           = ro.georadius(k, c, r, u, l, d, rm)
       assertEquals(
         protocol.encode,
@@ -869,9 +849,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using ro.georadius roundtrips successfully given key, member, radius, unit and radius mode") {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = ro.georadius(k, m, r, u, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = ro.georadius(k, m, r, u, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -889,9 +868,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using ro.georadius roundtrips successfully given key, member, radius, unit, limit and radius mode") {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, l: PosInt, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = ro.georadius(k, m, r, u, l, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = ro.georadius(k, m, r, u, l, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -911,9 +889,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using ro.georadius roundtrips successfully given key, member, radius, unit, direction and radius mode") {
     forAll { (k: Key, m: Key, r: NonNegDouble, u: GeoUnit, d: Direction, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = ro.georadius(k, m, r, u, d, rm)
+      val (rm, res) = rmAndRes
+      val protocol  = ro.georadius(k, m, r, u, d, rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -936,7 +913,6 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     forAll { (input: (Key, Key, NonNegDouble, GeoUnit, PosInt, Direction), rmAndRes: (GeoRadiusMode, List[?])) =>
       val (k, m, r, u, l, d) = input
       val (rm, res)          = rmAndRes
-      implicit val ev        = rm.r
       val protocol           = ro.georadius(k, m, r, u, l, d, rm)
       assertEquals(
         protocol.encode,
@@ -991,9 +967,8 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
 
   property("The Geo protocol using geosearch roundtrips successfully given key, a box around coordinates and radius mode") {
     forAll { (k: Key, co: GeoCoordinates, w: NonNegDouble, h: NonNegDouble, u: GeoUnit, rmAndRes: (GeoRadiusMode, List[?])) =>
-      val (rm, res)   = rmAndRes
-      implicit val ev = rm.r
-      val protocol    = geosearch(k, GeoArea.box(GeoCenter.coordinates(co), w, h, u), rm)
+      val (rm, res) = rmAndRes
+      val protocol  = geosearch(k, GeoArea.box(GeoCenter.coordinates(co), w, h, u), rm)
       assertEquals(
         protocol.encode,
         Arr(
@@ -1065,5 +1040,28 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     assertEquals(georadius(k, m, radius, km, any).encode, frame("GEORADIUSBYMEMBER", "k", "m", "5.5", "km", "COUNT", "2", "ANY"))
     assertEquals(ro.georadius(k, at, radius, km, any).encode, frame("GEORADIUS_RO", "k", "20.5", "10.5", "5.5", "km", "COUNT", "2", "ANY"))
     assertEquals(ro.georadius(k, m, radius, km, any).encode, frame("GEORADIUSBYMEMBER_RO", "k", "m", "5.5", "km", "COUNT", "2", "ANY"))
+  }
+
+  test("The Geo protocol reads the replies RESP3 sends, which only it sends") {
+    val k      = Key("k")
+    val p      = Key("pa")
+    val v      = RESPVersion.RESP3
+    val coords = Arr(Dbl(13.35999995470047), Dbl(38.11000028671503))
+    val at     = GeoCoordinates(Latitude(38.11000028671503), Longitude(13.35999995470047))
+    val c      = GeoCoordinates(Latitude(38.11), Longitude(13.36))
+    val all    = georadius(k, c, NonNegDouble(10d), GeoUnit.kilometers, GeoRadiusMode.all)
+    assertEquals(geodist(k, p, p).decode(Bulk("0.0000"), v), Some(NonNegDouble(0d)))
+    assertEquals(geodist(k, p, p).decode(NullReply, v), None)
+    assertEquals(
+      geohash(k, OneOrMoreKeys.unsafeFrom(List(p, k))).decode(Arr(Bulk("sqc8b18qyd0"), NullReply), v),
+      Seq(Some(GeoHash("sqc8b18qyd0")), None)
+    )
+    assertEquals(geopos(k, OneOrMoreKeys.unsafeFrom(List(p, k))).decode(Arr(coords, NullReply), v), Seq(Some(at), None))
+    // the distance as text and the geohash as a number
+    assertEquals(
+      all.decode(Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), coords)), v),
+      Seq(GeoKeyCoordDistAndHash(p, at, NonNegDouble(0.5), NonNegLong(7L)))
+    )
+    assert(all.decode(Arr(Arr(Bulk("pa"), Dbl(0.5), Dbl(7d), coords)), v).isLeft)
   }
 }

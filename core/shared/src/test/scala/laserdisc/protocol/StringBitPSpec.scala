@@ -155,4 +155,23 @@ final class StringBitPSpec extends BaseSpec with StringP {
       )
     )
   }
+
+  test("The String protocol reads LCS's matches as a map, and BITFIELD's nils, as RESP3 sends them") {
+    val reply = Dict(
+      List(
+        Bulk("matches") -> Arr(Arr(Arr(Num(4L), Num(7L)), Arr(Num(5L), Num(8L)), Num(4L))),
+        Bulk("len")     -> Num(6L)
+      )
+    )
+    assertEquals(
+      lcsidx(Key("a"), Key("b")).decode(reply, RESPVersion.RESP3),
+      LcsMatches(Seq(LcsMatch(LcsRange(NonNegInt(4), NonNegInt(7)), LcsRange(NonNegInt(5), NonNegInt(8)), NonNegInt(4))), NonNegInt(6))
+    )
+    val bf = stringtypes.bitfield
+    assertEquals(
+      bitfield(Key("b"), bf.overflow(bf.fail).incrBy(bf.u(UnsignedBitWidth(2)), bf.bit(NonNegLong(0L)), 5L))
+        .decode(Arr(NullReply), RESPVersion.RESP3),
+      Seq(None)
+    )
+  }
 }

@@ -138,4 +138,18 @@ final class StringPSpec extends BaseSpec with StringP {
       assertEquals(bitopnot(k, d).decodeRESP2(Num(n.value.toLong)), n)
     }
   }
+
+  test("The String protocol reads the replies RESP3 sends, which only it sends") {
+    val k = Key("k")
+    val v = RESPVersion.RESP3
+    assertEquals(get[String](k).decode(NullReply, v), None)
+    assertEquals(getdel[String](k).decode(NullReply, v), None)
+    assertEquals(getex[String](k).decode(NullReply, v), None)
+    assertEquals(set(k, "v", StringP.Flag.nx).decode(NullReply, v), None)
+    assertEquals(set(k, "v", StringP.Flag.nx).decode(Str("OK"), v), Some(OK))
+    assertEquals(mget[Seq[Option[String]]](OneOrMoreKeys.unsafeFrom(List(k, k))).decode(Arr(Bulk("a"), NullReply), v), Seq(Some("a"), None))
+    assertEquals(incrbyfloat(k, NonZeroDouble(1.5)).decode(Bulk("1.5"), v), 1.5)
+    assertEquals(increx(k, ValidDouble(1.5)).decode(Arr(Dbl(1.5), Dbl(1.5)), v), StringP.Incremented(1.5, 1.5))
+    assertEquals(increx(k).decode(Arr(Num(1L), Num(1L)), v), StringP.Incremented(1L, 1L))
+  }
 }

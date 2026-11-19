@@ -514,7 +514,12 @@ trait StreamsDragonfly2_0
     with StreamPendingDragonflyP {
   override val streamtypes: StreamP.StreamTypes & StreamP.StreamIdAtTypes = new StreamP.StreamTypes with StreamP.StreamIdAtTypes {}
 }
-trait StringsDragonfly2_0 extends Strings6_2 with StringSetGetFlagP with StringBitUnitP with StringDigestAndDelExP {
+trait StringsDragonfly2_0
+    extends Strings6_2
+    with StringSetGetFlagP
+    with StringBitUnitP
+    with StringDigestAndDelExP
+    with StringIncrByFloatDragonflyP {
   override val stringtypes: StringP.StringTypes & StringP.StringBitUnitTypes & StringP.StringCompareTypes & StringP.StringIfEqTypes =
     new StringP.StringTypes with StringP.StringBitUnitTypes with StringP.StringCompareTypes with StringP.StringIfEqTypes {}
 }

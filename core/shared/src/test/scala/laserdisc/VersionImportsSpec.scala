@@ -982,6 +982,19 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
+  test("dragonfly_2_0 reads INCRBYFLOAT's double under RESP3, where the others read text") {
+    val k = Key("k")
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      assertEquals(incrbyfloat(k, NonZeroDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
+    }
+    {
+      import laserdisc.redis_8_10.*
+      assertEquals(incrbyfloat(k, NonZeroDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
+    }
+  }
+
   test("dragonfly_2_0 reads HINCRBYFLOAT's double under RESP3, where the others read text") {
     val (k, f) = (Key("k"), Key("f"))
 

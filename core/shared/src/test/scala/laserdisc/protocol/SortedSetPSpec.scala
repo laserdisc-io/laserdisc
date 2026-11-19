@@ -412,4 +412,39 @@ final class SortedSetPSpec extends BaseSpec with SortedSetP with BSortedSetP {
     assertEquals(zscannoscores[String](k, c, n).decodeRESP2(reply), scan)
     assertEquals(zscannoscores[String](k, c, g, n).decodeRESP2(reply), scan)
   }
+
+  test("The SortedSet protocol reads the replies RESP3 sends, which only it sends") {
+    val k     = Key("k")
+    val ks    = TwoOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
+    val v     = RESPVersion.RESP3
+    val two   = Arr(Arr(Bulk("b"), Dbl(2.5)), Arr(Bulk("a"), Dbl(3d)))
+    val pairs = Seq("b" -> 2.5, "a" -> 3d)
+    assertEquals(zaddincr(k, "a", NonZeroDouble(1d)).decode(Dbl(2d), v), 2d)
+    assertEquals(zaddincr(k, sortedsettypes.flag.xx, "a", NonZeroDouble(1d)).decode(NullReply, v), None)
+    assertEquals(zincrby(k, "a", ValidDouble(1d)).decode(Dbl(3d), v), 3d)
+    assertEquals(zscore(k, "a").decode(Dbl(3d), v), Some(3d))
+    assertEquals(zscore(k, "a").decode(NullReply, v), None)
+    assertEquals(zmscore(k, OneOrMore.unsafeFrom(List("a", "z"))).decode(Arr(Dbl(3d), NullReply), v), Seq(Some(3d), None))
+    assertEquals(zrangewithscores[String](k, Index(0L), Index(-1L)).decode(two, v), pairs)
+    assertEquals(zinterwithscores[String](ks).decode(two, v), pairs)
+    assertEquals(zunionwithscores[String](ks).decode(two, v), pairs)
+    assertEquals(zdiffwithscores[String](ks).decode(two, v), pairs)
+    assertEquals(zrandmemberswithscores[String](k, NonZeroInt(2)).decode(two, v), pairs)
+    assertEquals(zrandmember[String](k).decode(NullReply, v), None)
+    assertEquals(zrandmember[String](k).decode(Bulk("a"), v), Some("a"))
+    assertEquals(zrank(k, Key("a")).decode(NullReply, v), None)
+    assertEquals(zrankwithscore(k, "a").decode(Arr(Num(1L), Dbl(3d)), v), Some(NonNegInt(1) -> 3d))
+    assertEquals(zpopmax[String](k).decode(Arr(Bulk("a"), Dbl(3d)), v), Some("a" -> 3d))
+    assertEquals(zpopmin[String](k).decode(Arr(Nil), v), None)
+    assertEquals(zpopmax[String](k, PosInt(1)).decode(Arr(Arr(Bulk("b"), Dbl(2.5))), v), Seq("b" -> 2.5))
+    assertEquals(
+      zmpop[String](OneOrMoreKeys.unsafeFrom(List(k)), sortedsettypes.pop.min).decode(Arr(Bulk("k"), Arr(Arr(Bulk("a"), Dbl(1d)))), v),
+      Some(KV(k, Seq("a" -> 1d)))
+    )
+    assertEquals(
+      bzpopmin[String](OneOrMoreKeys.unsafeFrom(List(k)), BlockingSeconds.unsafeFrom(1d)).decode(Arr(Bulk("k"), Bulk("a"), Dbl(1d)), v),
+      Some(KV(k, "a" -> 1d))
+    )
+    assertEquals(bzpopmin[String](OneOrMoreKeys.unsafeFrom(List(k)), BlockingSeconds.unsafeFrom(1d)).decode(NullReply, v), None)
+  }
 }

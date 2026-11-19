@@ -25,7 +25,7 @@ package protocol
 import Protocol.Single
 
 trait BSortedSetBaseP extends Features {
-  import SortedSetP.keyedScored
+  import SortedSetP.{keyedScored, keyedScoredRESP3}
 
   override private[laserdisc] def supported: List[String] =
     super.supported ++ List(
@@ -34,27 +34,31 @@ trait BSortedSetBaseP extends Features {
     )
 
   final def bzpopmax[A: Read[Bulk, _]](keys: OneOrMoreKeys, seconds: BlockingSeconds): Single[Option[KV[(A, Double)]]] =
-    Protocol("BZPOPMAX", keys.value *: seconds *: EmptyTuple).as(using keyedScored[A])
+    Protocol("BZPOPMAX", keys.value *: seconds *: EmptyTuple).as(using keyedScored[A]).whenRESP3(using keyedScoredRESP3[A])
 
   final def bzpopmin[A: Read[Bulk, _]](keys: OneOrMoreKeys, seconds: BlockingSeconds): Single[Option[KV[(A, Double)]]] =
-    Protocol("BZPOPMIN", keys.value *: seconds *: EmptyTuple).as(using keyedScored[A])
+    Protocol("BZPOPMIN", keys.value *: seconds *: EmptyTuple).as(using keyedScored[A]).whenRESP3(using keyedScoredRESP3[A])
 }
 
 /** BZMPOP: Redis 7.0 */
 trait BSortedSetMPopP extends Features {
-  import SortedSetP.{Pop, keyedScoredSeq}
+  import SortedSetP.{Pop, keyedScoredSeq, keyedScoredSeqRESP3}
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("BZMPOP: COUNT MAX MIN")
 
   final def bzmpop[A: Read[Bulk, _]](keys: OneOrMoreKeys, pop: Pop, seconds: BlockingSeconds): Single[Option[KV[Seq[(A, Double)]]]] =
-    Protocol("BZMPOP", seconds *: keys.value.length *: keys.value *: pop *: EmptyTuple).as(using keyedScoredSeq[A])
+    Protocol("BZMPOP", seconds *: keys.value.length *: keys.value *: pop *: EmptyTuple)
+      .as(using keyedScoredSeq[A])
+      .whenRESP3(using keyedScoredSeqRESP3[A])
   final def bzmpop[A: Read[Bulk, _]](
       keys: OneOrMoreKeys,
       pop: Pop,
       count: PosInt,
       seconds: BlockingSeconds
   ): Single[Option[KV[Seq[(A, Double)]]]] =
-    Protocol("BZMPOP", seconds *: keys.value.length *: keys.value *: pop *: "COUNT" *: count *: EmptyTuple).as(using keyedScoredSeq[A])
+    Protocol("BZMPOP", seconds *: keys.value.length *: keys.value *: pop *: "COUNT" *: count *: EmptyTuple)
+      .as(using keyedScoredSeq[A])
+      .whenRESP3(using keyedScoredSeqRESP3[A])
 }
 
 trait BSortedSetP extends BSortedSetBaseP with BSortedSetMPopP

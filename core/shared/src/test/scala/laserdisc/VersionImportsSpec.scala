@@ -918,6 +918,26 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
+  test("dragonfly_2_0 reads ZINTER's and ZUNION's flat scores, and ZPOPMAX's nested one, under RESP3, unlike the others") {
+    val ks     = TwoOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
+    val flat   = Arr(Bulk("a"), Dbl(4d))
+    val nested = Arr(Arr(Bulk("a"), Dbl(4d)))
+    val v      = RESPVersion.RESP3
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      assertEquals(zinterwithscores[String](ks).decode(flat, v), Seq("a" -> 4d))
+      assertEquals(zunionwithscores[String](ks).decode(flat, v), Seq("a" -> 4d))
+      assertEquals(zpopmax[String](Key("a")).decode(nested, v), Some("a" -> 4d))
+    }
+    {
+      import laserdisc.redis_8_10.*
+      assertEquals(zinterwithscores[String](ks).decode(nested, v), Seq("a" -> 4d))
+      assertEquals(zpopmax[String](Key("a")).decode(flat, v), Some("a" -> 4d))
+      assert(zinterwithscores[String](ks).decode(flat, v).isLeft)
+    }
+  }
+
   test("dragonfly_2_0 reads SRANDMEMBER's set under RESP3, where the others read an array") {
     val k = Key("k")
 

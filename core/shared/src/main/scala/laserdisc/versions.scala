@@ -122,8 +122,9 @@ trait SortedSets7_0 extends SortedSets6_2 with SortedSetInterCardP with SortedSe
   override val sortedsettypes: SortedSetP.SortedSetTypes & SortedSetP.SortedSetMPopTypes = new SortedSetP.SortedSetTypes
     with SortedSetP.SortedSetMPopTypes {}
 }
-trait SortedSets7_2 extends SortedSets7_0 with SortedSetRankWithScoreP
-trait SortedSets8_8 extends SortedSets7_2 with SortedSetAggregateCountP {
+trait SortedSets7_2          extends SortedSets7_0 with SortedSetRankWithScoreP
+trait SortedSetsDragonfly2_0 extends SortedSets7_2 with SortedSetDragonflyP
+trait SortedSets8_8          extends SortedSets7_2 with SortedSetAggregateCountP {
   override val sortedsettypes: SortedSetP.SortedSetAggregateCountTypes & SortedSetP.SortedSetMPopTypes =
     new SortedSetP.SortedSetAggregateCountTypes with SortedSetP.SortedSetMPopTypes {}
 }
@@ -560,7 +561,7 @@ trait Dragonfly2_0
     with ScriptingDragonfly2_0
     with ServerDragonfly2_0
     with SetsDragonfly2_0
-    with SortedSets7_2
+    with SortedSetsDragonfly2_0
     with StreamsDragonfly2_0
     with StringsDragonfly2_0
     with TransactionP {
@@ -578,7 +579,7 @@ trait Dragonfly2_0
   val scripting: ScriptingDragonfly2_0     = new ScriptingDragonfly2_0 {}
   val server: ServerDragonfly2_0           = new ServerDragonfly2_0 {}
   val sets: SetsDragonfly2_0               = new SetsDragonfly2_0 {}
-  val sortedsets: SortedSets7_2            = new SortedSets7_2 {}
+  val sortedsets: SortedSetsDragonfly2_0   = new SortedSetsDragonfly2_0 {}
   val streams: StreamsDragonfly2_0         = new StreamsDragonfly2_0 {}
   val strings: StringsDragonfly2_0         = new StringsDragonfly2_0 {}
   val transaction: TransactionP            = new TransactionP {}

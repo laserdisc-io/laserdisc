@@ -26,6 +26,10 @@ package object protocol extends protocol.EitherSyntax {
   private[protocol] final type Record  = Arr.OfPairs[Bulk, RESP]
   private[protocol] final type Records = Arr.Of[Record]
 
+  // the same, as RESP3 sends them, as maps
+  private[protocol] final type Record3  = Dict.Of[Bulk, RESP]
+  private[protocol] final type Records3 = Arr.Of[Record3]
+
   // text that may come as a Bulk or as a Str
   private[protocol] final type Texts = Arr.Of[OneOf[Bulk *: Str *: EmptyTuple]]
 

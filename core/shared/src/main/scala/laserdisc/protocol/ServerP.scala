@@ -421,7 +421,7 @@ object ServerP {
   /** CLIENT TRACKINGINFO: the connection's tracking flags, where its notices go, if anywhere, and its prefixes */
   final case class TrackingInfo(flags: Seq[String], redirect: Option[NonNegLong], prefixes: Seq[String])
 
-  private[protocol] final val trackingInfo: Read[Record, TrackingInfo] = {
+  private[protocol] final val trackingInfo: RecordRead[TrackingInfo] = {
     implicit val redirect: Read[Num, Option[NonNegLong]] = Read.instance {
       case Num(-1L) | Num(0L) => Right(None)
       case other              => Read[Num, NonNegLong].read(other).map(Some(_))

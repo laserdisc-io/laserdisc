@@ -198,7 +198,7 @@ object StringP {
     ], LcsRange *: LcsRange *: NonNegInt *: EmptyTuple]
       .map { case first *: second *: length *: _ => LcsMatch(first, second, length) }
 
-  private[protocol] final val lcsMatches: Read[Record, LcsMatches] = Read.record("LCS matches") { f =>
+  private[protocol] final val lcsMatches: RecordRead[LcsMatches] = Read.record("LCS matches") { f =>
     for {
       matches <- f[Arr.Of[
         Arr.AsTuple[Arr.AsTuple[Num *: Num *: EmptyTuple] *: Arr.AsTuple[Num *: Num *: EmptyTuple] *: Num *: EmptyTuple]

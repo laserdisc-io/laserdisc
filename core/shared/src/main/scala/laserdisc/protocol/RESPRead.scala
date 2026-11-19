@@ -31,7 +31,7 @@ import scala.annotation.{implicitNotFound, nowarn}
 @implicitNotFound(
   """Implicit not found RESPSub[${A}].
 
-${A} must be one of the RESP types Arr, Arr.Of, Arr.OfPairs, Arr.AsTupleThen, Arr.AsTuple, Bulk, NilArr, NullBulk, Num or Str, a OneOf of them, or RESP for any of them
+${A} must be one of the RESP types Arr, Arr.Of, Arr.OfPairs, Arr.AsTupleThen, Arr.AsTuple, Bulk, NilArr, NullBulk, Num or Str, RESP3's Dict.Of, Uniq.Of, Dbl, Bool, BigNum, Verbatim or NullReply, a OneOf of them, or RESP for any of them
   """
 ) sealed abstract class RESPSub[A] {
   def unapply(resp: RESP): Option[A]
@@ -69,6 +69,15 @@ object RESPSub {
     case Bool(_)    => Num(0L)
   }
   implicit final val strRESPSub: RESPSub[Str] = instance { case str: Str => str }
+
+  // RESP3's own kinds, each only as RESP3 sends it
+  implicit final def dictOfRESPSub[K, V]: RESPSub[Dict.Of[K, V]] = instance { case Dict(entries) => new Dict.Of[K, V](entries) }
+  implicit final def uniqOfRESPSub[A]: RESPSub[Uniq.Of[A]]       = instance { case Uniq(elements) => new Uniq.Of[A](elements) }
+  implicit final val dblRESPSub: RESPSub[Dbl]                    = instance { case dbl: Dbl => dbl }
+  implicit final val boolRESPSub: RESPSub[Bool]                  = instance { case bool: Bool => bool }
+  implicit final val bigNumRESPSub: RESPSub[BigNum]              = instance { case n: BigNum => n }
+  implicit final val verbatimRESPSub: RESPSub[Verbatim]          = instance { case text: Verbatim => text }
+  implicit final val nullReplyRESPSub: RESPSub[NullReply]        = instance { case NullReply => NullReply }
 
   // any array: its elements are checked as they're read. A map is read as an array of its entries, each an array of its key and value,
   // as protocol 2 sends XREAD's streams; pairs and positions read it as its keys and values one after the other

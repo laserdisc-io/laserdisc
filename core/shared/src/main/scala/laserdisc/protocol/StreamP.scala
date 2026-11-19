@@ -633,7 +633,7 @@ object StreamP {
     ]]
   }
 
-  private[protocol] final def streamInfo[A: Read[Bulk, _]]: Read[Record, StreamInfo[A]] = {
+  private[protocol] final def streamInfo[A: Read[Bulk, _]]: RecordRead[StreamInfo[A]] = {
     val typed = Set("length", "radix-tree-keys", "radix-tree-nodes", "last-generated-id", "groups", "first-entry", "last-entry")
     Read.record("stream info") { f =>
       for {
@@ -672,8 +672,8 @@ object StreamP {
       count   <- f.num[NonNegLong]("pel-count")
       pending <- f[Arr.Of[Arr.AsTuple[Bulk *: Num *: Num *: EmptyTuple]], Seq[ConsumerPendingFull]]("pending")
     } yield ConsumerInfoFullOf6_2(name, seen, count, pending)
-  private implicit final val consumerInfoFull6_2: Read[Record, ConsumerInfoFull6_2] = Read.record("consumer info")(consumerFull)
-  private implicit final val consumerInfoFull7_2: Read[Record, ConsumerInfoFull7_2] = Read.record("consumer info") { f =>
+  private implicit final val consumerInfoFull6_2: RecordRead[ConsumerInfoFull6_2] = Read.record("consumer info")(consumerFull)
+  private implicit final val consumerInfoFull7_2: RecordRead[ConsumerInfoFull7_2] = Read.record("consumer info") { f =>
     // a consumer that hasn't read anything yet has -1
     implicit val activeAt: Read[Num, Option[NonNegLong]] = Read.numMinusOneIsNone[NonNegLong]
     for {
@@ -698,19 +698,19 @@ object StreamP {
       entriesRead <- f[OrNullBulk[Num], Option[NonNegLong]]("entries-read")
       lag         <- f[OrNullBulk[Num], Option[NonNegLong]]("lag")
     } yield (entriesRead, lag)
-  private implicit final val groupInfoFull6_2: Read[Record, GroupInfoFull6_2] = Read.record("group info") { f =>
+  private implicit final val groupInfoFull6_2: RecordRead[GroupInfoFull6_2] = Read.record("group info") { f =>
     groupFull[ConsumerInfoFull6_2](f).map { case (name, last, count, pending, consumers) =>
       GroupInfoFullOf6_2(name, last, count, pending, consumers, othersAsText(f, groupTyped6_2))
     }
   }
-  private implicit final val groupInfoFull7_0: Read[Record, GroupInfoFull7_0] = Read.record("group info") { f =>
+  private implicit final val groupInfoFull7_0: RecordRead[GroupInfoFull7_0] = Read.record("group info") { f =>
     groupFull[ConsumerInfoFull6_2](f).flatMap { case (name, last, count, pending, consumers) =>
       readAndLag(f).map { case (entriesRead, lag) =>
         GroupInfoFullOf7_0(name, last, entriesRead, lag, count, pending, consumers, othersAsText(f, groupTyped7_0))
       }
     }
   }
-  private implicit final val groupInfoFull7_2: Read[Record, GroupInfoFull7_2] = Read.record("group info") { f =>
+  private implicit final val groupInfoFull7_2: RecordRead[GroupInfoFull7_2] = Read.record("group info") { f =>
     groupFull[ConsumerInfoFull7_2](f).flatMap { case (name, last, count, pending, consumers) =>
       readAndLag(f).map { case (entriesRead, lag) =>
         GroupInfoFullOf7_2(name, last, entriesRead, lag, count, pending, consumers, othersAsText(f, groupTyped7_0))
@@ -728,13 +728,13 @@ object StreamP {
       entries <- f[Arr.Of[EntryReply], Seq[Entry[A]]]("entries")
       groups  <- f[Records, Seq[G]]("groups")
     } yield (length, keys, nodes, last, entries, groups, othersAsText(f, streamTyped))
-  private[protocol] final def streamInfoFull6_2[A: Read[Bulk, _]]: Read[Record, StreamInfoFull6_2[A]] = Read.record("stream info") { f =>
+  private[protocol] final def streamInfoFull6_2[A: Read[Bulk, _]]: RecordRead[StreamInfoFull6_2[A]] = Read.record("stream info") { f =>
     streamFull[A, GroupInfoFull6_2](f).map { case (l, k, n, last, e, g, o) => StreamInfoFullOf6_2(l, k, n, last, e, g, o) }
   }
-  private[protocol] final def streamInfoFull7_0[A: Read[Bulk, _]]: Read[Record, StreamInfoFull7_0[A]] = Read.record("stream info") { f =>
+  private[protocol] final def streamInfoFull7_0[A: Read[Bulk, _]]: RecordRead[StreamInfoFull7_0[A]] = Read.record("stream info") { f =>
     streamFull[A, GroupInfoFull7_0](f).map { case (l, k, n, last, e, g, o) => StreamInfoFullOf7_0(l, k, n, last, e, g, o) }
   }
-  private[protocol] final def streamInfoFull7_2[A: Read[Bulk, _]]: Read[Record, StreamInfoFull7_2[A]] = Read.record("stream info") { f =>
+  private[protocol] final def streamInfoFull7_2[A: Read[Bulk, _]]: RecordRead[StreamInfoFull7_2[A]] = Read.record("stream info") { f =>
     streamFull[A, GroupInfoFull7_2](f).map { case (l, k, n, last, e, g, o) => StreamInfoFullOf7_2(l, k, n, last, e, g, o) }
   }
 
@@ -745,8 +745,8 @@ object StreamP {
       pending   <- f.num[NonNegLong]("pending")
       last      <- f.bulk[Id]("last-delivered-id")
     } yield GroupInfoOf6_2(name, consumers, pending, last)
-  private implicit final val groupInfo6_2: Read[Record, GroupInfo6_2] = Read.record("group info")(group)
-  private implicit final val groupInfo7_0: Read[Record, GroupInfo7_0] = Read.record("group info") { f =>
+  private implicit final val groupInfo6_2: RecordRead[GroupInfo6_2] = Read.record("group info")(group)
+  private implicit final val groupInfo7_0: RecordRead[GroupInfo7_0] = Read.record("group info") { f =>
     group(f).flatMap { g =>
       readAndLag(f).map { case (entriesRead, lag) => GroupInfoOf7_0(g.name, g.consumers, g.pending, g.lastDeliveredId, entriesRead, lag) }
     }
@@ -760,8 +760,8 @@ object StreamP {
       pending <- f.num[NonNegLong]("pending")
       idle    <- f.num[NonNegLong]("idle")
     } yield ConsumerInfoOf6_2(name, pending, idle)
-  private implicit final val consumerInfo6_2: Read[Record, ConsumerInfo6_2] = Read.record("consumer info")(consumer)
-  private implicit final val consumerInfo7_2: Read[Record, ConsumerInfo7_2] = Read.record("consumer info") { f =>
+  private implicit final val consumerInfo6_2: RecordRead[ConsumerInfo6_2] = Read.record("consumer info")(consumer)
+  private implicit final val consumerInfo7_2: RecordRead[ConsumerInfo7_2] = Read.record("consumer info") { f =>
     for {
       c        <- consumer(f)
       inactive <- f.num[Long]("inactive")

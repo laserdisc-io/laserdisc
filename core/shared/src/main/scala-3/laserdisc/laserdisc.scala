@@ -46,6 +46,9 @@ final type OrNullBulk[A] = OneOf[NullBulk *: A *: EmptyTuple]
 /** An array reply that may be missing: an `A`, or the null array RESP2 sends instead */
 final type OrNilArr[A] = OneOf[NilArr *: A *: EmptyTuple]
 
+/** A reply that may be missing under RESP3: an `A`, or RESP3's one null instead */
+final type OrNull[A] = OneOf[NullReply *: A *: EmptyTuple]
+
 /** What a type whose values are checked, such as `Key` or `Port`, can do: `apply` takes a literal, checked when your code compiles; `from`
   * gives a `Left` for a value that doesn't fit; `unsafeFrom` throws an `IllegalArgumentException` instead; `unapply` matches a value that
   * fits; and `.value` gives back the plain value, such as the `String` of a `Key`

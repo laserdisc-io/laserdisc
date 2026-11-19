@@ -146,10 +146,26 @@ object Arr {
   */
 final case class Dict(entries: List[(RESP, RESP)]) extends RESP
 
+object Dict {
+
+  /** A map whose keys are `K`s and whose values are `V`s, as for HGETALL under RESP3: `Dict.Of[Bulk, Bulk]`. It's read into what
+    * [[Arr.OfPairs]] of the same is, which is how RESP2 sends it
+    */
+  final class Of[K, V] private[protocol] (private[protocol] val entries: List[(RESP, RESP)])
+}
+
 /** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#sets Sets]]: elements that are all different, in the order the
   * server sent them. Protocol 2 sends the same as an [[Arr]]
   */
 final case class Uniq(elements: List[RESP]) extends RESP
+
+object Uniq {
+
+  /** A set whose elements are all `A`s, as for SMEMBERS under RESP3: `Uniq.Of[Bulk]`. It's read into a `Seq`, as [[Arr.Of]] is, which is
+    * how RESP2 sends it
+    */
+  final class Of[A] private[protocol] (private[protocol] val elements: List[RESP])
+}
 
 /** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#pushes Pushes]]: what the server sends without being asked, like a
   * message of a channel subscribed to or a notice that a tracked key changed. It isn't the reply to any command

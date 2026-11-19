@@ -250,8 +250,8 @@ object Acl {
       keys     <- f.bulk[String]("keys")
       channels <- f.bulk[String]("channels")
     } yield AclSelectorOf7_0(commands, keys, channels)
-  private implicit final val selector7_0: Read[Record, AclSelector7_0]             = Read.record("ACL selector")(selector)
-  private implicit final val selectorValkey9_1: Read[Record, AclSelectorValkey9_1] = Read.record("ACL selector") { f =>
+  private implicit final val selector7_0: RecordRead[AclSelector7_0]             = Read.record("ACL selector")(selector)
+  private implicit final val selectorValkey9_1: RecordRead[AclSelectorValkey9_1] = Read.record("ACL selector") { f =>
     for {
       sel       <- selector(f)
       databases <- f.bulk[String]("databases")
@@ -365,8 +365,8 @@ object Acl {
       age      <- f.bulk[Double]("age-seconds")
       info     <- f.bulk[String]("client-info")
     } yield AclLogEntryOf6_2(count, reason, context, denied, username, age, info)
-  private implicit final val logEntry6_2: Read[Record, AclLogEntry6_2] = Read.record("ACL log entry")(logEntry)
-  private implicit final val logEntry7_2: Read[Record, AclLogEntry7_2] = Read.record("ACL log entry") { f =>
+  private implicit final val logEntry6_2: RecordRead[AclLogEntry6_2] = Read.record("ACL log entry")(logEntry)
+  private implicit final val logEntry7_2: RecordRead[AclLogEntry7_2] = Read.record("ACL log entry") { f =>
     for {
       e         <- logEntry(f)
       entryId   <- f.num[Long]("entry-id")

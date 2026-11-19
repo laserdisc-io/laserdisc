@@ -109,6 +109,9 @@ package object laserdisc {
   /** An array reply that may be missing: an `A`, or the null array RESP2 sends instead */
   final type OrNilArr[A] = OneOf[NilArr *: A *: EmptyTuple]
 
+  /** A reply that may be missing under RESP3: an `A`, or RESP3's one null instead */
+  final type OrNull[A] = OneOf[NullReply *: A *: EmptyTuple]
+
   // Witnesses
   final val AccessFrequencyMaxValueWit = W(255)
   final val AllNICsEqWit               = W("0.0.0.0")

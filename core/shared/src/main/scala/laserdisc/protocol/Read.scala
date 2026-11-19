@@ -57,6 +57,18 @@ sealed trait Read[A, B] { self =>
     _extract(read(a)).asInstanceOf[Read.Extract[Either[RESPDecErr, B]]]
 }
 
+/** How a reply made of names and values, a record, is read field by field: as RESP2 sends it, as a [[Read]] of it, and as RESP3 sends it,
+  * as a map, with `resp3`
+  */
+private[protocol] final class RecordRead[A](name: String, fieldsRead: Fields => Either[RESPDecErr, A]) extends Read[Record, A] {
+  override def read(pairs: Record): Either[RESPDecErr, A] =
+    Read.fields.read(pairs).flatMap(m => fieldsRead(new Fields(m))).leftMap(e => RESPDecErr(s"$name: ${e.message}"))
+
+  def resp3: Read[Record3, A] = Read.instance { dict =>
+    Read.fields3.read(dict).flatMap(m => fieldsRead(new Fields(m, resp3 = true))).leftMap(e => RESPDecErr(s"$name: ${e.message}"))
+  }
+}
+
 object Read extends ReadInstances0 {
   private[Read] final class Extract[T](private val t: T) extends AnyVal {
     def isEmpty: Boolean = false
@@ -117,40 +129,53 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
   implicit final val nullBulk2UnitRead: Read[NullBulk, Unit] = infallible(_ => ())
 
   // the first element that fails fails the whole array, naming it
-  private final def elements[B](arr: Arr.Of[?])(read: RESP => Option[Either[RESPDecErr, B]]): Either[RESPDecErr, Seq[B]] = {
+  // each element of an array, or of a set, named `kind` when one fails
+  private final def elements[B](kind: String, all: List[RESP])(read: RESP => Option[Either[RESPDecErr, B]]): Either[RESPDecErr, Seq[B]] = {
     @scala.annotation.tailrec
     def go(rest: List[RESP], i: Int, acc: List[B]): Either[RESPDecErr, Seq[B]] = rest match {
       case Nil          => Right(acc.reverse)
       case resp :: tail =>
         read(resp) match {
           case Some(Right(b)) => go(tail, i + 1, b :: acc)
-          case Some(Left(e))  => Left(RESPDecErr(s"Read[Arr.Of, Seq] error at element $i: ${e.message}"))
-          case None => Left(RESPDecErr(s"Read[Arr.Of, Seq] error at element $i: Unexpected element. Was ${RESPDecErr.shown(resp)}"))
+          case Some(Left(e))  => Left(RESPDecErr(s"Read[$kind, Seq] error at element $i: ${e.message}"))
+          case None => Left(RESPDecErr(s"Read[$kind, Seq] error at element $i: Unexpected element. Was ${RESPDecErr.shown(resp)}"))
         }
     }
-    go(arr.elements, 1, Nil)
+    go(all, 1, Nil)
   }
 
   implicit final def arrOf2Seq[A, B](implicit S: RESPSub[A], R: Read[A, B]): Read[Arr.Of[A], Seq[B]] = instance { arr =>
-    elements(arr)(resp => S.unapply(resp).map(R.read))
+    elements("Arr.Of", arr.elements)(resp => S.unapply(resp).map(R.read))
+  }
+
+  implicit final def uniqOf2Seq[A, B](implicit S: RESPSub[A], R: Read[A, B]): Read[Uniq.Of[A], Seq[B]] = instance { set =>
+    elements("Uniq.Of", set.elements)(resp => S.unapply(resp).map(R.read))
+  }
+
+  // one pair, of a flat array's or of a map's, named `kind` when it fails
+  private final def pair[A, B, C, D](SA: RESPSub[A], RA: Read[A, C], SB: RESPSub[B], RB: Read[B, D])(
+      kind: String,
+      a: RESP,
+      b: RESP,
+      i: Int
+  ): Either[RESPDecErr, (C, D)] = {
+    def element[X, Y](resp: RESP, which: String)(S: RESPSub[X], R: Read[X, Y]): Either[RESPDecErr, Y] = S.unapply(resp) match {
+      case Some(x) => R.read(x).leftMap(e => RESPDecErr(s"Read[$kind, Seq] error in the $which element of pair $i: ${e.message}"))
+      case None    =>
+        Left(RESPDecErr(s"Read[$kind, Seq] error in the $which element of pair $i: Unexpected element. Was ${RESPDecErr.shown(resp)}"))
+    }
+    element(a, "first")(SA, RA).flatMap(c => element(b, "second")(SB, RB).map(c -> _))
   }
 
   // the first pair that fails fails the whole array, naming it
   private final def pairsOf[A, B, C, D](SA: RESPSub[A], RA: Read[A, C], SB: RESPSub[B], RB: Read[B, D])(
       elements: List[RESP]
   ): Either[RESPDecErr, Seq[(C, D)]] = {
-    def element[X, Y](resp: RESP, i: Int, which: String)(S: RESPSub[X], R: Read[X, Y]): Either[RESPDecErr, Y] = S.unapply(resp) match {
-      case Some(x) => R.read(x).leftMap(e => RESPDecErr(s"Read[Arr.OfPairs, Seq] error in the $which element of pair $i: ${e.message}"))
-      case None    =>
-        Left(
-          RESPDecErr(s"Read[Arr.OfPairs, Seq] error in the $which element of pair $i: Unexpected element. Was ${RESPDecErr.shown(resp)}")
-        )
-    }
     @scala.annotation.tailrec
     def go(rest: List[RESP], i: Int, acc: List[(C, D)]): Either[RESPDecErr, Seq[(C, D)]] = rest match {
       case Nil            => Right(acc.reverse)
       case a :: b :: tail =>
-        element(a, i, "first")(SA, RA).flatMap(c => element(b, i, "second")(SB, RB).map(c -> _)) match {
+        pair(SA, RA, SB, RB)("Arr.OfPairs", a, b, i) match {
           case Right(cd) => go(tail, i + 1, cd :: acc)
           case Left(e)   => Left(e)
         }
@@ -158,6 +183,22 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
         Left(RESPDecErr(s"Read[Arr.OfPairs, Seq] error: odd number of elements, the last being ${RESPDecErr.shown(last)}"))
     }
     go(elements, 1, Nil)
+  }
+
+  // the first entry that fails fails the whole map, naming it
+  private final def entriesOf[A, B, C, D](SA: RESPSub[A], RA: Read[A, C], SB: RESPSub[B], RB: Read[B, D])(
+      entries: List[(RESP, RESP)]
+  ): Either[RESPDecErr, Seq[(C, D)]] = {
+    @scala.annotation.tailrec
+    def go(rest: List[(RESP, RESP)], i: Int, acc: List[(C, D)]): Either[RESPDecErr, Seq[(C, D)]] = rest match {
+      case Nil            => Right(acc.reverse)
+      case (a, b) :: tail =>
+        pair(SA, RA, SB, RB)("Dict.Of", a, b, i) match {
+          case Right(cd) => go(tail, i + 1, cd :: acc)
+          case Left(e)   => Left(e)
+        }
+    }
+    go(entries, 1, Nil)
   }
 
   // protocol 3 sends some pairs as arrays of two, like ZRANGE's members and scores: read as pairs when they don't read laid out flat
@@ -184,16 +225,45 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
       RB: Read[B, D]
   ): Read[Arr.OfPairs[A, B], Map[C, D]] = instance(arr => pairsOrNested(SA, RA, SB, RB)(arr.elements).map(_.toMap))
 
-  // the names and values of a reply made of fields
+  implicit final def dictOf2Seq[A, B, C, D](
+      implicit SA: RESPSub[A],
+      RA: Read[A, C],
+      SB: RESPSub[B],
+      RB: Read[B, D]
+  ): Read[Dict.Of[A, B], Seq[(C, D)]] = instance(dict => entriesOf(SA, RA, SB, RB)(dict.entries))
+
+  implicit final def dictOf2Map[A, B, C, D](
+      implicit SA: RESPSub[A],
+      RA: Read[A, C],
+      SB: RESPSub[B],
+      RB: Read[B, D]
+  ): Read[Dict.Of[A, B], Map[C, D]] = instance(dict => entriesOf(SA, RA, SB, RB)(dict.entries).map(_.toMap))
+
+  // RESP3's doubles, big numbers, verbatim text and booleans, read from their values
+  implicit final val dbl2DoubleRead: Read[Dbl, Double]               = infallible(_.value)
+  implicit final val dbl2ValidDoubleRead: Read[Dbl, ValidDouble]     = instancePF("Dbl(ValidDouble)") { case Dbl(ValidDouble(d)) => d }
+  implicit final val dbl2NonNegDoubleRead: Read[Dbl, NonNegDouble]   = instancePF("Dbl(NonNegDouble)") { case Dbl(NonNegDouble(d)) => d }
+  implicit final val dbl2NonZeroDoubleRead: Read[Dbl, NonZeroDouble] = instancePF("Dbl(NonZeroDouble)") { case Dbl(NonZeroDouble(d)) => d }
+  implicit final val bigNum2BigIntRead: Read[BigNum, BigInt]         = infallible(_.value)
+  implicit final val verbatim2StringRead: Read[Verbatim, String]     = infallible(_.value)
+  implicit final val bool2BooleanRead: Read[Bool, Boolean]           = infallible(_.value)
+
+  // the names and values of a reply made of fields, under RESP2 and under RESP3
   private[protocol] final lazy val fields: Read[Record, Map[String, RESP]] = {
     implicit val resp: Read[RESP, RESP] = infallible(r => r)
     arrOfPairs2Map[Bulk, RESP, String, RESP]
   }
-
-  // a reply made of names and values read field by field: a failure says which record, and which field
-  private[protocol] final def record[A](name: String)(read: Fields => Either[RESPDecErr, A]): Read[Record, A] = instance { pairs =>
-    fields.read(pairs).flatMap(m => read(new Fields(m))).leftMap(e => RESPDecErr(s"$name: ${e.message}"))
+  private[protocol] final lazy val fields3: Read[Record3, Map[String, RESP]] = {
+    implicit val resp: Read[RESP, RESP] = infallible(r => r)
+    dictOf2Map[Bulk, RESP, String, RESP]
   }
+
+  // a reply made of names and values read field by field: a failure says which record, and which field. It reads one as RESP2 sends it,
+  // and gives the same as RESP3 sends it, as a map, where some fields may be of another kind
+  private[protocol] final def record[A](name: String)(read: Fields => Either[RESPDecErr, A]): RecordRead[A] = new RecordRead(name, read)
+
+  // a record as RESP3 sends it, read as its RESP2 reader says
+  implicit final def record3[A](implicit R: RecordRead[A]): Read[Record3, A] = R.resp3
 
   implicit final val num2BooleanRead: Read[Num, Boolean] = instancePF("0L or 1L") {
     case Num(0L) => false
@@ -260,7 +330,7 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
       RE: Read[E, B]
   ): Read[Arr.AsTupleThen[T, E], (L, Seq[B])] = instance { arr =>
     restPositions(R)(arr.elements).flatMap { l =>
-      elements(new Arr.Of[E](arr.elements.drop(R.size)))(resp => S.unapply(resp).map(RE.read)) match {
+      elements("Arr.Of", arr.elements.drop(R.size))(resp => S.unapply(resp).map(RE.read)) match {
         case Right(bs) => Right(l -> bs)
         case Left(e)   => Left(RESPDecErr(s"Read[Arr.AsTupleThen] after the first ${R.size} elements: ${e.message}"))
       }

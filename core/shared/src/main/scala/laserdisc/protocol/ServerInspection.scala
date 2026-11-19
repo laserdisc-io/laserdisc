@@ -129,7 +129,7 @@ object ServerInspection {
   /** A command's LATENCY HISTOGRAM: how many calls it had, and for each bucket the number of calls that took at most that many microseconds
     */
   final case class LatencyHistogram(calls: NonNegLong, buckets: Seq[(NonNegLong, NonNegLong)])
-  private implicit final val latencyHistogram: Read[Record, LatencyHistogram] = Read.record("latency histogram") { f =>
+  private implicit final val latencyHistogram: RecordRead[LatencyHistogram] = Read.record("latency histogram") { f =>
     for {
       calls   <- f.num[NonNegLong]("calls")
       buckets <- f[Arr.OfPairs[Num, Num], Seq[(NonNegLong, NonNegLong)]]("histogram_usec")
@@ -140,7 +140,7 @@ object ServerInspection {
 
   /** MEMORY STATS: the figures for the whole server, and those of each database, as text since they mix whole and decimal numbers */
   final case class MemoryStats(values: Map[String, String], databases: Map[Int, Map[String, String]])
-  private[protocol] final val memoryStats: Read[Record, MemoryStats] = {
+  private[protocol] final val memoryStats: RecordRead[MemoryStats] = {
     // RESP3 sends a percentage as a double, and a database's figures as a map
     implicit val value: Read[RESP, String] = Read.instancePF("a number") {
       case Num(n)  => Show[Long].show(n)
@@ -212,7 +212,7 @@ object ServerInspection {
       subcommands: Seq[CommandDoc]
   )
 
-  private implicit lazy val commandArgument: Read[Record, CommandArgument] = Read.record("command argument") { f =>
+  private implicit lazy val commandArgument: RecordRead[CommandArgument] = Read.record("command argument") { f =>
     for {
       name            <- f.bulk[String]("name")
       argumentType    <- f.bulk[String]("type")
@@ -239,7 +239,7 @@ object ServerInspection {
   }
 
   // a reply gives the name of a command next to the rest of it
-  private implicit lazy val unnamedCommandDoc: Read[Record, String => CommandDoc] = Read.record("command docs") { f =>
+  private implicit lazy val unnamedCommandDoc: RecordRead[String => CommandDoc] = Read.record("command docs") { f =>
     for {
       summary         <- f.optionalBulk[String]("summary")
       since           <- f.optionalBulk[String]("since")
@@ -280,14 +280,14 @@ object ServerInspection {
     final case class Keyword(keyword: String, startFrom: Int) extends BeginSearch
     case object Unknown                                       extends BeginSearch
 
-    private val index: Read[Record, BeginSearch]   = Read.record("index")(_.num[Int]("index").map(Index(_)))
-    private val keyword: Read[Record, BeginSearch] = Read.record("keyword") { f =>
+    private val index: RecordRead[BeginSearch]   = Read.record("index")(_.num[Int]("index").map(Index(_)))
+    private val keyword: RecordRead[BeginSearch] = Read.record("keyword") { f =>
       for {
         keyword   <- f.bulk[String]("keyword")
         startFrom <- f.num[Int]("startfrom")
       } yield Keyword(keyword, startFrom)
     }
-    private[ServerInspection] val read: Read[Record, BeginSearch] = Read.record("begin_search") { f =>
+    private[ServerInspection] val read: RecordRead[BeginSearch] = Read.record("begin_search") { f =>
       f.bulk[String]("type").flatMap {
         case "index"   => f[Record, BeginSearch]("spec")(using implicitly, index)
         case "keyword" => f[Record, BeginSearch]("spec")(using implicitly, keyword)
@@ -305,21 +305,21 @@ object ServerInspection {
     final case class KeyNum(keyCountIndex: Int, firstKey: Int, keyStep: Int) extends FindKeys
     case object Unknown                                                      extends FindKeys
 
-    private val range: Read[Record, FindKeys] = Read.record("range") { f =>
+    private val range: RecordRead[FindKeys] = Read.record("range") { f =>
       for {
         lastKey <- f.num[Int]("lastkey")
         keyStep <- f.num[Int]("keystep")
         limit   <- f.num[Int]("limit")
       } yield Range(lastKey, keyStep, limit)
     }
-    private val keyNum: Read[Record, FindKeys] = Read.record("keynum") { f =>
+    private val keyNum: RecordRead[FindKeys] = Read.record("keynum") { f =>
       for {
         keyCountIndex <- f.num[Int]("keynumidx")
         firstKey      <- f.num[Int]("firstkey")
         keyStep       <- f.num[Int]("keystep")
       } yield KeyNum(keyCountIndex, firstKey, keyStep)
     }
-    private[ServerInspection] val read: Read[Record, FindKeys] = Read.record("find_keys") { f =>
+    private[ServerInspection] val read: RecordRead[FindKeys] = Read.record("find_keys") { f =>
       f.bulk[String]("type").flatMap {
         case "range"  => f[Record, FindKeys]("spec")(using implicitly, range)
         case "keynum" => f[Record, FindKeys]("spec")(using implicitly, keyNum)
@@ -330,7 +330,7 @@ object ServerInspection {
 
   /** Where a command's keys are and what it does with them */
   final case class KeySpecification(notes: Option[String], flags: Seq[String], beginSearch: BeginSearch, findKeys: FindKeys)
-  private implicit final val keySpecification: Read[Record, KeySpecification] = Read.record("key specification") { f =>
+  private implicit final val keySpecification: RecordRead[KeySpecification] = Read.record("key specification") { f =>
     for {
       notes       <- f.optionalBulk[String]("notes")
       flags       <- f[Arr.Of[Str], Seq[String]]("flags")
@@ -450,8 +450,8 @@ object ServerInspection {
       name    <- f.bulk[String]("name")
       version <- f.num[Long]("ver")
     } yield ModuleInfoOf6_2(name, version)
-  private implicit final val moduleInfo6_2: Read[Record, ModuleInfo6_2] = Read.record("module")(module)
-  private implicit final val moduleInfo7_0: Read[Record, ModuleInfo7_0] = Read.record("module") { f =>
+  private implicit final val moduleInfo6_2: RecordRead[ModuleInfo6_2] = Read.record("module")(module)
+  private implicit final val moduleInfo7_0: RecordRead[ModuleInfo7_0] = Read.record("module") { f =>
     for {
       m         <- module(f)
       path      <- f.bulk[String]("path")
@@ -535,14 +535,14 @@ object ServerInspection {
       val others = f.others(typed).collect { case (k, Bulk(v)) => k -> v }
       HelloOfCore(server, version, proto, id, mode, role, others)
     }
-  private[protocol] final val helloCore: Read[Record, HelloCore] = Read.record("hello")(helloOf)
-  private[protocol] final val hello6_2: Read[Record, Hello6_2]   = Read.record("hello") { f =>
+  private[protocol] final val helloCore: RecordRead[HelloCore] = Read.record("hello")(helloOf)
+  private[protocol] final val hello6_2: RecordRead[Hello6_2]   = Read.record("hello") { f =>
     for {
       h       <- helloOf(f)
       modules <- f[Records, Seq[ModuleInfo6_2]]("modules")
     } yield HelloOf6_2(h.server, h.version, h.protocol, h.id, h.mode, h.role, modules, h.others)
   }
-  private[protocol] final val hello7_0: Read[Record, Hello7_0] = Read.record("hello") { f =>
+  private[protocol] final val hello7_0: RecordRead[Hello7_0] = Read.record("hello") { f =>
     for {
       h       <- helloOf(f)
       modules <- f[Records, Seq[ModuleInfo7_0]]("modules")
@@ -611,7 +611,7 @@ object ServerInspection {
     * other figures as text
     */
   final case class HotKeys(values: Map[String, String], byCpuTime: Seq[(Key, NonNegLong)], byNetBytes: Seq[(Key, NonNegLong)])
-  private implicit final val hotKeysReport: Read[Record, HotKeys] = Read.record("hot keys report") { f =>
+  private implicit final val hotKeysReport: RecordRead[HotKeys] = Read.record("hot keys report") { f =>
     val byCpuTime  = "by-cpu-time-us"
     val byNetBytes = "by-net-bytes"
     for {

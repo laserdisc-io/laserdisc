@@ -76,7 +76,7 @@ object ScriptingP {
 
   private[protocol] final val sha1: Read[Bulk, Sha1] = Read.instancePF("Bulk(Sha1)") { case Bulk(Sha1(sha)) => sha }
 
-  private implicit final val function: Read[Record, Function] = Read.record("function") { f =>
+  private implicit final val function: RecordRead[Function] = Read.record("function") { f =>
     for {
       name        <- f.bulk[Key]("name")
       description <- f[OrNullBulk[Bulk], Option[String]]("description")
@@ -84,7 +84,7 @@ object ScriptingP {
     } yield Function(name, description, flags)
   }
 
-  private implicit final val library: Read[Record, Library] = Read.record("function library") { f =>
+  private implicit final val library: RecordRead[Library] = Read.record("function library") { f =>
     for {
       name      <- f.bulk[Key]("library_name")
       engine    <- f.bulk[String]("engine")
@@ -94,7 +94,7 @@ object ScriptingP {
   }
   private[protocol] final val libraries: Read[Records, Seq[Library]] = Read[Records, Seq[Library]]
 
-  private implicit final val running: Read[Record, Running] = Read.record("running function") { f =>
+  private implicit final val running: RecordRead[Running] = Read.record("running function") { f =>
     for {
       name     <- f.bulk[Key]("name")
       command  <- f[Texts, Seq[String]]("command")
@@ -103,14 +103,14 @@ object ScriptingP {
   }
 
   // how many libraries and functions an engine has loaded, under its name
-  private implicit final val counts: Read[Record, (NonNegLong, NonNegLong)] = Read.record("engine") { f =>
+  private implicit final val counts: RecordRead[(NonNegLong, NonNegLong)] = Read.record("engine") { f =>
     for {
       libraries <- f.num[NonNegLong]("libraries_count")
       functions <- f.num[NonNegLong]("functions_count")
     } yield libraries -> functions
   }
 
-  private[protocol] final val stats: Read[Record, Stats] = Read.record("function stats") { f =>
+  private[protocol] final val stats: RecordRead[Stats] = Read.record("function stats") { f =>
     for {
       running <- f[OrNullBulk[Record], Option[Running]]("running_script")
       engines <- f[Arr.OfPairs[Bulk, Record], Seq[(String, (NonNegLong, NonNegLong))]]("engines")

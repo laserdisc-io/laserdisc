@@ -70,7 +70,7 @@ object ClusterManagement {
   private[laserdisc] final case class ShardOf7_0(slots: Seq[(Slot, Slot)], nodes: Seq[ShardNode])                   extends Shard7_0
   private[laserdisc] final case class ShardOfValkey9_1(slots: Seq[(Slot, Slot)], nodes: Seq[ShardNode], id: String) extends ShardValkey9_1
 
-  private implicit final val shardNode: Read[Record, ShardNode] = Read.record("shard node") { f =>
+  private implicit final val shardNode: RecordRead[ShardNode] = Read.record("shard node") { f =>
     for {
       id       <- f.bulk[String]("id")
       ip       <- f.bulk[String]("ip")
@@ -88,8 +88,8 @@ object ClusterManagement {
       slots <- f[Arr.OfPairs[Num, Num], Seq[(Slot, Slot)]]("slots")
       nodes <- f[Records, Seq[ShardNode]]("nodes")
     } yield ShardOf7_0(slots, nodes)
-  private implicit final val shard7_0: Read[Record, Shard7_0]             = Read.record("shard")(shard)
-  private implicit final val shardValkey9_1: Read[Record, ShardValkey9_1] = Read.record("shard") { f =>
+  private implicit final val shard7_0: RecordRead[Shard7_0]             = Read.record("shard")(shard)
+  private implicit final val shardValkey9_1: RecordRead[ShardValkey9_1] = Read.record("shard") { f =>
     for {
       s  <- shard(f)
       id <- f.bulk[String]("id")
@@ -107,7 +107,7 @@ object ClusterManagement {
       sendBufferAllocated: Long,
       sendBufferUsed: Long
   )
-  private implicit final val link: Read[Record, ClusterLink] = Read.record("cluster link") { f =>
+  private implicit final val link: RecordRead[ClusterLink] = Read.record("cluster link") { f =>
     for {
       direction <- f.bulk[String]("direction")
       node      <- f.bulk[String]("node")
@@ -179,7 +179,7 @@ object ClusterManagement {
 
   /** BACKUP STATUS: the state (like `idle` or `snapshotting`), the last error, and when the backup started and ended */
   final case class BackupStatus(state: String, error: String, startTime: Long, endTime: Long)
-  private[protocol] final val backupStatus: Read[Record, BackupStatus] = Read.record("backup status") { f =>
+  private[protocol] final val backupStatus: RecordRead[BackupStatus] = Read.record("backup status") { f =>
     for {
       state <- f.bulk[String]("state")
       error <- f.bulk[String]("error")

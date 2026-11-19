@@ -127,8 +127,8 @@ object ArrayP {
       slice    <- f.num[NonNegLong]("slice-size")
     } yield Info(count, length, next, slices, dirSize, superDir, slice)
 
-  private[protocol] final val infoRead: Read[Record, Info]         = Read.record("array info")(info)
-  private[protocol] final val fullInfoRead: Read[Record, FullInfo] = Read.record("array info") { f =>
+  private[protocol] final val infoRead: RecordRead[Info]         = Read.record("array info")(info)
+  private[protocol] final val fullInfoRead: RecordRead[FullInfo] = Read.record("array info") { f =>
     for {
       info       <- info(f)
       dense      <- f.num[NonNegLong]("dense-slices")

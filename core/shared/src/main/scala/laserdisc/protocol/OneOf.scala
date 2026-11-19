@@ -29,7 +29,7 @@ import scala.annotation.nowarn
   *
   * It's read as `B` when each of its alternatives can be: the first alternative that matches the value and reads it wins, so alternatives
   * of the same RESP type, like several shapes of array, are told apart by what they hold. When `B` is an `Option`, the null alternatives
-  * ([[NullBulk]], [[NilArr]]) read as `None`, and the others as `Some`.
+  * ([[NullBulk]], [[NilArr]], and RESP3's [[NullReply]]) read as `None`, and the others as `Some`.
   *
   * As in a union, each alternative is listed once: `OneOf[Bulk *: Bulk *: EmptyTuple]` doesn't compile. Alternatives may still overlap,
   * like two shapes of array: when both could read a value, the first one does.
@@ -86,8 +86,9 @@ sealed trait AlternativeRead[H, B] {
 }
 
 object AlternativeRead extends AlternativeReadPlain {
-  implicit final def nullBulkNoneRead[A]: AlternativeRead[NullBulk, Option[A]] = AlternativeRead.nil(NullBulk)(Right(None))
-  implicit final def nilArrNoneRead[A]: AlternativeRead[NilArr, Option[A]]     = AlternativeRead.nil(NilArr)(Right(None))
+  implicit final def nullBulkNoneRead[A]: AlternativeRead[NullBulk, Option[A]]   = AlternativeRead.nil(NullBulk)(Right(None))
+  implicit final def nilArrNoneRead[A]: AlternativeRead[NilArr, Option[A]]       = AlternativeRead.nil(NilArr)(Right(None))
+  implicit final def nullReplyNoneRead[A]: AlternativeRead[NullReply, Option[A]] = AlternativeRead.nil(NullReply)(Right(None))
 
   private[protocol] final def nil[H, B](nil: RESP)(result: Either[String, B]): AlternativeRead[H, B] = new AlternativeRead[H, B] {
     // protocol 3 has one null for both
@@ -112,8 +113,9 @@ sealed trait AlternativeReadSome extends AlternativeReadMissing {
 
 // a null read as anything but an Option is a value that's missing
 sealed trait AlternativeReadMissing {
-  implicit final def nullBulkMissingRead[B]: AlternativeRead[NullBulk, B] = AlternativeRead.nil(NullBulk)(Left("missing value"))
-  implicit final def nilArrMissingRead[B]: AlternativeRead[NilArr, B]     = AlternativeRead.nil(NilArr)(Left("missing value"))
+  implicit final def nullBulkMissingRead[B]: AlternativeRead[NullBulk, B]   = AlternativeRead.nil(NullBulk)(Left("missing value"))
+  implicit final def nilArrMissingRead[B]: AlternativeRead[NilArr, B]       = AlternativeRead.nil(NilArr)(Left("missing value"))
+  implicit final def nullReplyMissingRead[B]: AlternativeRead[NullReply, B] = AlternativeRead.nil(NullReply)(Left("missing value"))
 }
 
 /** How the alternatives of a [[OneOf]] are read as `B`, trying each in turn */

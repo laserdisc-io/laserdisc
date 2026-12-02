@@ -75,6 +75,38 @@ final class RESPVersionSpec extends BaseSpec {
     assert(compileErrors("resp3.send(multi(only3))").isEmpty)
   }
 
+  test("a transaction needs RESP3 when any of its commands does, whichever it is") {
+    val first = multi(only3, set("a", 1))
+    val later = multi(set("a", 1), only3)
+    implicitly[first.Needs =:= RESPVersion.RESP3]
+    implicitly[later.Needs =:= RESPVersion.RESP3]
+    assertEquals(first.protocols.map(_.command), List("CLIENT", "SET"))
+    assertEquals(later.map(_ => 1).protocols.map(_.command), List("SET", "CLIENT"))
+  }
+
+  test("the error of a command that needs RESP3 says where it is in the send, from the 1st to the 111th and after") {
+    val ordinals = List(0, 1, 2, 3, 10, 11, 12, 20, 21, 110, 111, 112).map(protocol.NeedsRESP3.message(Some("x"), _, 200))
+    assertEquals(
+      ordinals.map(_.split(", ")(1)),
+      List(
+        "the 1st",
+        "the 2nd",
+        "the 3rd",
+        "the 4th",
+        "the 11th",
+        "the 12th",
+        "the 13th",
+        "the 21st",
+        "the 22nd",
+        "the 111th",
+        "the 112th",
+        "the 113th"
+      )
+        .map(_ + " command of this send")
+    )
+    assertEquals(protocol.NeedsRESP3.message(None, 0, 1).take(10), "A command ")
+  }
+
   test("a client that speaks RESP2, or one whose protocol isn't known, sends every command that doesn't need RESP3") {
     def anyClient(client: Client[Id, Unit]): Maybe[OK] = client.send(set("a", 1))
     assertEquals(resp2.send(set("a", 1)), OK)

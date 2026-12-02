@@ -115,6 +115,54 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
     assert(feed.message(Arr(Bulk("message"), Bulk("__redis__:invalidate"), Arr(Num(1L)))).isLeft)
   }
 
+  test("Each feed skips its own confirmations, and the invalidations feed what's on another channel") {
+    assertEquals(
+      psubscribe[String](OneOrMore.unsafeFrom(List(GlobPattern("a*")))).message(Arr(Bulk("psubscribe"), Bulk("a*"), Num(1L))),
+      None
+    )
+    val shard = ssubscribe[String](keys)
+    assertEquals(shard.message(Arr(Bulk("ssubscribe"), Bulk("a"), Num(1L))), None)
+    assert(shard.message(bulks("message", "a", "m")).isLeft)
+    val invalidations = redis_6_2.client.invalidations
+    assertEquals(invalidations.message(Arr(Bulk("subscribe"), Bulk("__redis__:invalidate"), Num(1L))), None)
+    assertEquals(monitor.confirmed(Str("QUEUED")), None)
+    assertEquals(monitor.message(Str("OK")), None)
+  }
+
+  test("A reader that throws makes the message unreadable, not the stream fail") {
+    val boom                               = new IllegalStateException("boom")
+    implicit val throwing: Read[Bulk, Int] = Read.infallible(_ => throw boom)
+    val message                            = bulks("message", "a", "1")
+    assertEquals(subscribe[Int](keys).received(message), Some(Left(Feed.Unreadable(boom, message))))
+  }
+
+  test("A PONG on a subscribed connection is told apart from a message") {
+    assert(Feed.isPong(bulks("pong", "")))
+    assert(!Feed.isPong(bulks("pong", "x")))
+    assert(!Feed.isPong(Str("PONG")))
+  }
+
+  test("A tracking notice under RESP3 reads its keys, or that all of them changed, and leaves other pushes alone") {
+    val everything: Option[Either[Feed.Unreadable, Feed.Invalidation]] = Some(Right(Feed.Invalidation.Everything))
+    assertEquals(Feed.invalidation(Push(List(Bulk("invalidate"), NullReply))), everything)
+    assertEquals(Feed.invalidation(Push(List(Bulk("invalidate"), NullBulk))), everything)
+    assertEquals(Feed.invalidation(Push(List(Bulk("invalidate"), NilArr))), everything)
+    assertEquals(
+      Feed.invalidation(Push(List(Bulk("invalidate"), bulks("a", "b")))),
+      Some(Right(Feed.Invalidation.Keys(Seq(Key("a"), Key("b")))))
+    )
+    val numberKey = Push(List(Bulk("invalidate"), Arr(Num(1L))))
+    assertEquals(Feed.invalidation(numberKey).flatMap(_.left.toOption).map(_.message), Some(numberKey))
+    val noKeys = Push(List(Bulk("invalidate"), Num(1L)))
+    assertEquals(Feed.invalidation(noKeys).flatMap(_.left.toOption).map(_.message), Some(noKeys))
+    assertEquals(Feed.invalidation(Push(List(Bulk("message"), Bulk("c"), Bulk("m")))), None)
+  }
+
+  test("The monitor feed reads a bell and a backspace in an argument, and refuses a line whose arguments aren't quoted") {
+    assertEquals(Feed.monitorArguments("\"\\a\\b\""), Some(List("\u0007\b")))
+    assert(monitor.message(Str("""1793945914.511813 [0 172.17.0.1:52012] SET k 1""")).isLeft)
+  }
+
   test("CLIENT TRACKING sends its options, and CLIENT TRACKINGINFO and GETREDIR read where the notices go") {
     val c  = redis_6_2.client
     val o  = redis_6_2.servertypes.trackingOptions

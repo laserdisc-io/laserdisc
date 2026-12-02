@@ -77,6 +77,15 @@ final class BlockingSpec extends BaseSpec {
     assertEquals(Blocking.waitOf(typed("waitaof", "0", "1", "40")), 40.millis)
   }
 
+  test("A command made to wait forever reads its reply as the command it's made from, under either protocol") {
+    val timed   = b.blpop[String](Key("k"), BlockingSeconds.unsafeFrom(1.5d))
+    val waiting = Blocking.forever(timed)
+    val popped  = Arr(Bulk("k"), Bulk("v"))
+    assertEquals(waiting.decodeRESP2(popped), timed.decodeRESP2(popped).toOption.get)
+    assertEquals(waiting.decode(popped, RESPVersion.RESP3), timed.decode(popped, RESPVersion.RESP3).toOption.get)
+    assertEquals(waiting.decode(NullReply, RESPVersion.RESP3), timed.decode(NullReply, RESPVersion.RESP3).toOption.get)
+  }
+
   test("A wait of 0, a command that doesn't block and a transaction add nothing") {
     assertEquals(Blocking.waitOf(typed("BLPOP", "k", "0")), Duration.Zero)
     assertEquals(Blocking.waitOf(typed("WAIT", "1", "0")), Duration.Zero)

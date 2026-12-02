@@ -119,4 +119,15 @@ final class RedisClientInvalidationsSpec extends CatsEffectSuite {
     assert(compileErrors("(c: RedisClient[IO]) => c.invalidations").nonEmpty)
     assert(compileErrors("(c: RedisClient3[IO]) => c.invalidations").isEmpty)
   }
+
+  test("a client speaking RESP3 that doesn't read pushes, as one written for a test, has no invalidations") {
+    val written: RedisClient3[IO] = new Client[IO, Env[IO]] {
+      type Speaks = RESPVersion.RESP3
+      override def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
+          implicit ev0: Supported[Speaks, In],
+          ev1: Handler.Aux[IO, Env[IO], In, Out]
+      ): IO[Out] = IO.raiseError(new UnsupportedOperationException)
+    }
+    written.invalidations.compile.toList.assertEquals(Nil)
+  }
 }

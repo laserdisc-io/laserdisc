@@ -270,6 +270,16 @@ final class RESPCodecsSpec extends BaseSpec {
     assertEquals(s"(3492890328409238509324850943850943825024385$CRLF".RESP, BigNum(BigInt("3492890328409238509324850943850943825024385")))
     assertEquals(s"(-1$CRLF".RESP, BigNum(BigInt(-1)))
     assertEquals(s"_$CRLF".RESP, NullReply)
+    assertLeftEquals(s"(12a$CRLF".RESP.leftMap(_.messageWithContext), "Expected big number but found 12a")
+    assertLeftEquals(s"_x$CRLF".RESP.leftMap(_.messageWithContext), "Expected nothing after _ but found x")
+  }
+
+  test("A RESP codec writes a double that isn't a number as nan") {
+    assertEquals(Dbl(Double.NaN).wireFormat, s",nan$CRLF")
+  }
+
+  test("A RESP codec fails on a map with fewer entries than its size") {
+    assertLeftEquals(s"%2$CRLF+a$CRLF:1$CRLF".RESP.leftMap(_.messageWithContext), "Insufficient number of elements: decoded 2 instead of 4")
   }
 
   test("A RESP codec reads a blob error as an error, and a verbatim string with its format") {

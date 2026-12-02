@@ -118,8 +118,14 @@ final class RESPFrameChunksSpec extends BaseSpec {
     }
   }
 
-  test("an unknown type is an error, in an array as well") {
-    List("?\r\n", "*1\r\n?\r\n").foreach(reply => assert(EmptyFrame.append(bytes(reply).bits).isLeft, reply))
+  test("an unknown type is an error, in an array as well, and before its line has ended") {
+    List("?\r\n", "*1\r\n?\r\n", "?", "*1\r\n?").foreach(reply => assert(EmptyFrame.append(bytes(reply).bits).isLeft, reply))
+  }
+
+  test("a map, a set or a push that would be more than 2 GiB is an error as soon as its size says so") {
+    List("%2147483648\r\n", "~2147483648\r\n", ">2147483648\r\n").foreach { reply =>
+      assertEquals(EmptyFrame.append(bytes(reply).bits).left.map(_.getMessage.contains("at most")), Left(true), reply)
+    }
   }
 
   test("what isn't valid after complete frames stays in the remainder, so that the complete ones are still read") {

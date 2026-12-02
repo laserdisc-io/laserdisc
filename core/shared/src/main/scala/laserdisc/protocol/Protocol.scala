@@ -241,7 +241,8 @@ object Protocol {
 
       private def decodeExec(resp: RESP, version: RESPVersion): Maybe[Option[Out]] = resp match {
         case Arr(results) if results.size == protocols.size => Right(Some(M.read(in, results, version)))
-        case NilArr | NullReply                             => Right(None)
+        case NilArr if version == RESPVersion.RESP2         => Right(None)
+        case NullReply if version == RESPVersion.RESP3      => Right(None)
         case err: Err                                       => Left(err)
         case other => Left(RESPDecErr(s"Expected the results of ${protocols.size} commands but got: ${RESPDecErr.shown(other)}"))
       }

@@ -92,9 +92,12 @@ final class RESP3ReadSpec extends BaseSpec {
     same(Protocol("EVAL", "return false" *: 0 *: EmptyTuple).as[Num, Boolean])(Num(0L), Bool(false))
   }
 
-  test("EXEC's null, when a watched key changed, is read as nothing having run") {
+  test("EXEC's nil, when a watched key changed, is read as nothing having run, only as each protocol sends it") {
     val transaction = Protocol.multi(get[String]("k") *: EmptyTuple)
-    assertEquals(transaction.decodeReplies(List(Str("OK"), Str("QUEUED"), NullReply)), None)
-    assertEquals(transaction.decodeReplies(List(Str("OK"), Str("QUEUED"), NilArr)), None)
+    val queued      = List(Str("OK"), Str("QUEUED"))
+    assertEquals(transaction.decodeReplies(queued :+ NilArr, RESPVersion.RESP2), None)
+    assertEquals(transaction.decodeReplies(queued :+ NullReply, RESPVersion.RESP3), None)
+    assert(transaction.decodeReplies(queued :+ NullReply, RESPVersion.RESP2).isLeft)
+    assert(transaction.decodeReplies(queued :+ NilArr, RESPVersion.RESP3).isLeft)
   }
 }

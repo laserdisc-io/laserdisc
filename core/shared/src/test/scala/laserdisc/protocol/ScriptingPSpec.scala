@@ -160,4 +160,51 @@ final class ScriptingPSpec extends BaseSpec with ScriptingP {
       )
     )
   }
+
+  test("The Scripting protocol reads FUNCTION LIST and FUNCTION STATS as RESP3 sends them, as maps with sets and nils") {
+    val v                                                         = RESPVersion.RESP3
+    def fn(name: String, description: RESP, flags: String*): RESP =
+      Dict(List(Bulk("name") -> Bulk(name), Bulk("description") -> description, Bulk("flags") -> Uniq(flags.map(Str(_)).toList)))
+    def library(functions: RESP*): RESP = Dict(
+      List(
+        Bulk("library_name") -> Bulk("rlib"),
+        Bulk("engine")       -> Bulk("LUA"),
+        Bulk("functions")    -> Arr(functions.toList),
+        Bulk("library_code") -> Bulk("#!lua name=rlib")
+      )
+    )
+    assertEquals(
+      function.list(ScriptingWithCode).decode(Arr(library(fn("f2", NullReply), fn("f1", Bulk("d"), "no-writes"))), v),
+      Seq(
+        ScriptingLibrary(
+          Key("rlib"),
+          "LUA",
+          Seq(ScriptingFunction(Key("f2"), None, Nil), ScriptingFunction(Key("f1"), Some("d"), Seq("no-writes"))),
+          Some("#!lua name=rlib")
+        )
+      )
+    )
+    assert(function.list.decode(Arr(library(fn("f2", NullBulk))), v).isLeft)
+    val engines =
+      Bulk("engines") -> Dict(List(Bulk("LUA") -> Dict(List(Bulk("libraries_count") -> Num(1L), Bulk("functions_count") -> Num(2L)))))
+    assertEquals(
+      function.stats.decode(Dict(List(Bulk("running_script") -> NullReply, engines)), v),
+      ScriptingStats(None, Seq(ScriptingEngine("LUA", NonNegLong(1L), NonNegLong(2L))))
+    )
+    val running = Dict(List(Bulk("name") -> Bulk("spin"), Bulk("command") -> bulks("FCALL", "spin", "0"), Bulk("duration_ms") -> Num(5L)))
+    assertEquals(
+      function.stats.decode(Dict(List(Bulk("running_script") -> running, engines)), v).map(_.running),
+      Some(ScriptingRunning(Key("spin"), Seq("FCALL", "spin", "0"), NonNegLong(5L)))
+    )
+  }
+
+  test("The Scripting protocol reads a script's reply with the reader given for RESP3, when there's one") {
+    val script = eval[Num, Boolean]("return true").whenRESP3[Bool]
+    assertEquals(script.decodeRESP2(Num(1L)), true)
+    assertEquals(script.decode(Bool(true), RESPVersion.RESP3), true)
+    assert(script.decode(Num(1L), RESPVersion.RESP3).isLeft)
+    // without one, the same reader under either protocol
+    assertEquals(eval[Num, Long]("return 1").decode(Num(1L), RESPVersion.RESP3), 1L)
+    assertEquals(fcall[Num, Long](Key("f")).whenRESP3[Num].decode(Num(1L), RESPVersion.RESP3), 1L)
+  }
 }

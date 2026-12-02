@@ -217,25 +217,47 @@ object Acl {
       databases: String
   ) extends AclUserValkey9_1
 
-  // Dragonfly replies in simple strings, with a string of rules or an empty array for none
-  private[protocol] final val maybeUserDragonfly: RESPRead.Aux[OrNullBulk[Arr], Option[AclUser6_2]] = {
-    def text(resp: RESP): String = resp match {
-      case Str(s)  => s
-      case Bulk(s) => s
-      case _       => ""
+  // Dragonfly sends the names and text as simple strings, under either protocol
+  private final def dragonflyFields(what: String, reply: Arr): Either[RESPDecErr, Map[String, RESP]] =
+    reply.elements.grouped(2).foldLeft[Either[RESPDecErr, Map[String, RESP]]](Right(Map.empty)) {
+      case (Right(fields), Seq(Str(name), value)) => Right(fields + (name -> value))
+      case (Right(_), other)                      =>
+        Left(RESPDecErr(s"$what: expected a name as a simple string and its value, but was ${RESPDecErr.shown(other)}"))
+      case (left, _) => left
     }
-    implicit val user: Read[Arr, AclUser6_2] = Read.instance { reply =>
-      val fields             = reply.elements.grouped(2).collect { case Seq(name, value) => text(name) -> value }.toMap
-      def many(name: String) = fields.get(name) match {
-        case Some(Arr(elements)) => elements.map(text)
-        case Some(other)         => text(other).split(' ').toList.filter(_.nonEmpty)
-        case None                => Nil
+  private final def dragonflyField(what: String, fields: Map[String, RESP], name: String): Either[RESPDecErr, RESP] =
+    fields.get(name).toRight(RESPDecErr(s"$what: missing field $name"))
+  private final def dragonflyText(what: String, fields: Map[String, RESP], name: String): Either[RESPDecErr, String] =
+    dragonflyField(what, fields, name).flatMap {
+      case Str(s) => Right(s)
+      case other  => Left(RESPDecErr(s"$what: field $name: expected a simple string, but was ${RESPDecErr.shown(other)}"))
+    }
+
+  // Dragonfly sends the flags as an array, the passwords and keys as a string of rules or an empty array for none, and the commands and
+  // channels as a string of rules
+  private implicit final val dragonflyUser: Read[Arr, AclUser6_2] = Read.instance { reply =>
+    val what                                                 = "ACL user"
+    def rulesOrNone(fields: Map[String, RESP], name: String) = dragonflyField(what, fields, name).flatMap {
+      case Str(s)   => Right(s.split(' ').toList.filter(_.nonEmpty))
+      case Arr(Nil) => Right(Nil)
+      case other => Left(RESPDecErr(s"$what: field $name: expected a simple string or an empty array, but was ${RESPDecErr.shown(other)}"))
+    }
+    for {
+      fields <- dragonflyFields(what, reply)
+      flags  <- dragonflyField(what, fields, "flags").flatMap {
+        case Arr(elements) if elements.forall(_.isInstanceOf[Str]) => Right(elements.collect { case Str(flag) => flag })
+        case other => Left(RESPDecErr(s"$what: field flags: expected an array of simple strings, but was ${RESPDecErr.shown(other)}"))
       }
-      def rules(name: String) = many(name).mkString(" ")
-      Right(AclUserOf6_2(many("flags"), many("passwords"), rules("commands"), rules("keys"), rules("channels")))
-    }
-    RESPRead[OrNullBulk[Arr], Option[AclUser6_2]]
+      passwords <- rulesOrNone(fields, "passwords")
+      commands  <- dragonflyText(what, fields, "commands")
+      keys      <- rulesOrNone(fields, "keys")
+      channels  <- dragonflyText(what, fields, "channels")
+    } yield AclUserOf6_2(flags, passwords, commands, keys.mkString(" "), channels)
   }
+  private[protocol] final val maybeUserDragonfly: RESPRead.Aux[OrNullBulk[Arr], Option[AclUser6_2]] =
+    RESPRead[OrNullBulk[Arr], Option[AclUser6_2]]
+  private[protocol] final val maybeUserDragonflyRESP3: RESPRead.Aux[OrNull[Arr], Option[AclUser6_2]] =
+    RESPRead[OrNull[Arr], Option[AclUser6_2]]
 
   // what keys and channels hold: Redis 6.2 lists bare patterns, Redis 7.0 replies with the rules themselves
   private final case class Patterns(withPrefix: String => String)
@@ -257,49 +279,58 @@ object Acl {
       databases <- f.bulk[String]("databases")
     } yield AclSelectorOfValkey9_1(sel.commands, sel.keys, sel.channels, databases)
   }
-  // no such user is a null bulk string
+  // no such user is a null bulk string, or RESP3's nil
   private final def maybeUser[U](read: Read[Record, U]): RESPRead.Aux[OrNullBulk[Record], Option[U]] = {
     implicit val user: Read[Record, U] = read
     RESPRead[OrNullBulk[Record], Option[U]]
   }
+  private final def maybeUserRESP3[U](read: RecordRead[U]): RESPRead.Aux[OrNull[Record3], Option[U]] = {
+    implicit val user: Read[Record3, U] = read.resp3
+    RESPRead[OrNull[Record3], Option[U]]
+  }
 
   // what Redis 6.2 replies, which also takes what later versions reply, so that a server can be upgraded before the import moves on
-  private[protocol] final val maybeUser6_2: RESPRead.Aux[OrNullBulk[Record], Option[AclUser6_2]] = maybeUser(Read.record("ACL user") { f =>
+  private final val user6_2: RecordRead[AclUser6_2] = Read.record("ACL user") { f =>
     for {
-      flags     <- f[Arr.Of[Bulk], Seq[String]]("flags")
+      flags     <- f[Arr.Of[Bulk], Uniq.Of[Bulk], Seq[String]]("flags")
       passwords <- f[Arr.Of[Bulk], Seq[String]]("passwords")
       commands  <- f.bulk[String]("commands")
       keys      <- f[OneOf[Bulk *: Arr.Of[Bulk] *: EmptyTuple], Patterns]("keys")
       channels  <- f[OneOf[Bulk *: Arr.Of[Bulk] *: EmptyTuple], Patterns]("channels")
     } yield AclUserOf6_2(flags, passwords, commands, keys.withPrefix("~"), channels.withPrefix("&"))
-  })
+  }
+  private[protocol] final val maybeUser6_2: RESPRead.Aux[OrNullBulk[Record], Option[AclUser6_2]]   = maybeUser(user6_2)
+  private[protocol] final val maybeUser6_2RESP3: RESPRead.Aux[OrNull[Record3], Option[AclUser6_2]] = maybeUserRESP3(user6_2)
 
   // Redis 7.0 replies with the rules, and with the selectors
   private final def user7_0(f: Fields): Either[RESPDecErr, AclUserOf6_2] =
     for {
-      flags     <- f[Arr.Of[Bulk], Seq[String]]("flags")
+      flags     <- f[Arr.Of[Bulk], Uniq.Of[Bulk], Seq[String]]("flags")
       passwords <- f[Arr.Of[Bulk], Seq[String]]("passwords")
       commands  <- f.bulk[String]("commands")
       keys      <- f.bulk[String]("keys")
       channels  <- f.bulk[String]("channels")
     } yield AclUserOf6_2(flags, passwords, commands, keys, channels)
-  private[protocol] final val maybeUser7_0: RESPRead.Aux[OrNullBulk[Record], Option[AclUser7_0]] = maybeUser(Read.record("ACL user") { f =>
+  private final val userOf7_0: RecordRead[AclUser7_0] = Read.record("ACL user") { f =>
     for {
       u         <- user7_0(f)
-      selectors <- f[Records, Seq[AclSelector7_0]]("selectors")
+      selectors <- f[Records, Records3, Seq[AclSelector7_0]]("selectors")
     } yield AclUserOf7_0(u.flags, u.passwords, u.commands, u.keys, u.channels, selectors)
-  })
+  }
+  private[protocol] final val maybeUser7_0: RESPRead.Aux[OrNullBulk[Record], Option[AclUser7_0]]   = maybeUser(userOf7_0)
+  private[protocol] final val maybeUser7_0RESP3: RESPRead.Aux[OrNull[Record3], Option[AclUser7_0]] = maybeUserRESP3(userOf7_0)
 
   // Valkey 9.1 adds the databases, to the user and to each selector
-  private[protocol] final val maybeUserValkey9_1: RESPRead.Aux[OrNullBulk[Record], Option[AclUserValkey9_1]] = maybeUser(
-    Read.record("ACL user") { f =>
-      for {
-        u         <- user7_0(f)
-        selectors <- f[Records, Seq[AclSelectorValkey9_1]]("selectors")
-        databases <- f.bulk[String]("databases")
-      } yield AclUserOfValkey9_1(u.flags, u.passwords, u.commands, u.keys, u.channels, selectors, databases)
-    }
-  )
+  private final val userValkey9_1: RecordRead[AclUserValkey9_1] = Read.record("ACL user") { f =>
+    for {
+      u         <- user7_0(f)
+      selectors <- f[Records, Records3, Seq[AclSelectorValkey9_1]]("selectors")
+      databases <- f.bulk[String]("databases")
+    } yield AclUserOfValkey9_1(u.flags, u.passwords, u.commands, u.keys, u.channels, selectors, databases)
+  }
+  private[protocol] final val maybeUserValkey9_1: RESPRead.Aux[OrNullBulk[Record], Option[AclUserValkey9_1]]   = maybeUser(userValkey9_1)
+  private[protocol] final val maybeUserValkey9_1RESP3: RESPRead.Aux[OrNull[Record3], Option[AclUserValkey9_1]] =
+    maybeUserRESP3(userValkey9_1)
 
   /** An entry of ACL LOG: what was denied (`reason` like `auth` or `command`, `object` the command, key or channel), to whom, how many
     * times and how long ago
@@ -362,7 +393,7 @@ object Acl {
       context  <- f.bulk[String]("context")
       denied   <- f.bulk[String]("object")
       username <- f.bulk[String]("username")
-      age      <- f.bulk[Double]("age-seconds")
+      age      <- f[Bulk, Dbl, Double]("age-seconds")
       info     <- f.bulk[String]("client-info")
     } yield AclLogEntryOf6_2(count, reason, context, denied, username, age, info)
   private implicit final val logEntry6_2: RecordRead[AclLogEntry6_2] = Read.record("ACL log entry")(logEntry)
@@ -374,7 +405,8 @@ object Acl {
       updatedAt <- f.num[Long]("timestamp-last-updated")
     } yield AclLogEntryOf7_2(e.count, e.reason, e.context, e.denied, e.username, e.ageSeconds, e.clientInfo, entryId, createdAt, updatedAt)
   }
-  private[protocol] final val logEntries6_2: Read[Records, Seq[AclLogEntry6_2]] = Read[Records, Seq[AclLogEntry6_2]]
+  private[protocol] final val logEntries6_2: Read[Records, Seq[AclLogEntry6_2]]       = Read[Records, Seq[AclLogEntry6_2]]
+  private[protocol] final val logEntries6_2RESP3: Read[Records3, Seq[AclLogEntry6_2]] = Read[Records3, Seq[AclLogEntry6_2]]
 
   private[laserdisc] final case class AclLogEntryOfDragonfly(
       reason: String,
@@ -385,34 +417,28 @@ object Acl {
       createdAt: Long
   ) extends AclLogEntryDragonfly
 
-  // Dragonfly replies in simple strings, without a count or a context, and with only when the entry was created
-  private[protocol] final val logEntriesDragonfly: RESPRead.Aux[Arr, Seq[AclLogEntryDragonfly]] = {
-    def entry(resp: RESP): Either[RESPDecErr, AclLogEntryDragonfly] = resp match {
-      case Arr(elements) =>
-        val fields =
-          elements.grouped(2).collect { case Seq(Str(name), value) => name -> value; case Seq(Bulk(name), value) => name -> value }.toMap
-        def missing(name: String) = RESPDecErr(s"ACL log entry: no $name, or not of its type, in ${RESPDecErr.shown(resp)}")
-        def text(name: String)    = fields.get(name).collect { case Str(s) => s; case Bulk(s) => s }.toRight(missing(name))
-        def number(name: String)  = text(name).flatMap(ToDouble.unapply(_).toRight(missing(name)))
-        def integer(name: String) = fields.get(name).collect { case Num(n) => n }.toRight(missing(name))
-        for {
-          reason   <- text("reason")
-          denied   <- text("object")
-          username <- text("username")
-          age      <- number("age-seconds")
-          info     <- text("client-info")
-          created  <- integer("timestamp-created")
-        } yield AclLogEntryOfDragonfly(reason, denied, username, age, info, created)
-      case other => Left(RESPDecErr(s"Unexpected ACL log entry: ${RESPDecErr.shown(other)}"))
-    }
-    implicit val entries: Read[Arr, Seq[AclLogEntryDragonfly]] = Read.instance { reply =>
-      reply.elements.foldRight[Either[RESPDecErr, List[AclLogEntryDragonfly]]](Right(Nil)) { (resp, rest) =>
-        rest.flatMap(found => entry(resp).map(_ :: found))
+  // Dragonfly replies in simple strings, under either protocol, without a count or a context, and with only when the entry was created
+  private implicit final val dragonflyLogEntry: Read[Arr, AclLogEntryDragonfly] = Read.instance { reply =>
+    val what = "ACL log entry"
+    for {
+      fields   <- dragonflyFields(what, reply)
+      reason   <- dragonflyText(what, fields, "reason")
+      denied   <- dragonflyText(what, fields, "object")
+      username <- dragonflyText(what, fields, "username")
+      age      <- dragonflyText(what, fields, "age-seconds").flatMap { text =>
+        ToDouble.unapply(text).toRight(RESPDecErr(s"$what: field age-seconds: expected a number, but was $text"))
       }
-    }
-    RESPRead[Arr, Seq[AclLogEntryDragonfly]]
+      info    <- dragonflyText(what, fields, "client-info")
+      created <- dragonflyField(what, fields, "timestamp-created").flatMap {
+        case Num(n) => Right(n)
+        case other  => Left(RESPDecErr(s"$what: field timestamp-created: expected an integer, but was ${RESPDecErr.shown(other)}"))
+      }
+    } yield AclLogEntryOfDragonfly(reason, denied, username, age, info, created)
   }
-  private[protocol] final val logEntries7_2: Read[Records, Seq[AclLogEntry7_2]] = Read[Records, Seq[AclLogEntry7_2]]
+  private[protocol] final val logEntriesDragonfly: RESPRead.Aux[Arr.Of[Arr], Seq[AclLogEntryDragonfly]] =
+    RESPRead[Arr.Of[Arr], Seq[AclLogEntryDragonfly]]
+  private[protocol] final val logEntries7_2: Read[Records, Seq[AclLogEntry7_2]]       = Read[Records, Seq[AclLogEntry7_2]]
+  private[protocol] final val logEntries7_2RESP3: Read[Records3, Seq[AclLogEntry7_2]] = Read[Records3, Seq[AclLogEntry7_2]]
 }
 
 /** ACL: Redis 6.2 */
@@ -439,22 +465,23 @@ trait AclCoreCommands extends Features {
   val help: Single[Seq[String]] = Protocol.help("ACL")
 
   /** The ACL categories, or the commands of one */
-  val cat: Single[Seq[String]]                = Protocol("ACL", "CAT").as[Texts, Seq[String]]
-  def cat(category: Key): Single[Seq[String]] = Protocol("ACL", "CAT" :: category.value :: Nil).as[Texts, Seq[String]]
+  val cat: Single[Seq[String]]                = Protocol("ACL", "CAT").as[Arr.Of[Bulk], Seq[String]]
+  def cat(category: Key): Single[Seq[String]] = Protocol("ACL", "CAT" :: category.value :: Nil).as[Arr.Of[Bulk], Seq[String]]
 
   /** Deletes the users, and replies how many it deleted */
   def deluser(users: OneOrMoreKeys): Single[NonNegLong] = Protocol("ACL", "DELUSER" :: users.value.map(_.value)).as[Num, NonNegLong]
 
   /** A random password, as hex: 256 bits, or `bits` */
-  val genpass: Single[String]               = Protocol("ACL", "GENPASS").as[OneOf[Bulk *: Str *: EmptyTuple], String]
+  val genpass: Single[String]               = Protocol("ACL", "GENPASS").as[Bulk, String]
   def genpass(bits: PosInt): Single[String] =
-    Protocol("ACL", "GENPASS" *: bits *: EmptyTuple).as[OneOf[Bulk *: Str *: EmptyTuple], String]
+    Protocol("ACL", "GENPASS" *: bits *: EmptyTuple).as[Bulk, String]
 
   /** The user's rules, or `None` when there's no such user */
-  def getuser(user: Key): Single[Option[AclUser6_2]] = Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUser6_2)
+  def getuser(user: Key): Single[Option[AclUser6_2]] =
+    Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUser6_2).whenRESP3(using Acl.maybeUser6_2RESP3)
 
   /** Every user's rules, as the lines of an ACL file */
-  val list: Single[Seq[String]] = Protocol("ACL", "LIST").as[Texts, Seq[String]]
+  val list: Single[Seq[String]] = Protocol("ACL", "LIST").as[Arr.Of[Bulk], Seq[String]]
 
   val load: Single[OK] = Protocol("ACL", "LOAD").as[Str, OK]
 
@@ -462,7 +489,7 @@ trait AclCoreCommands extends Features {
 
   val save: Single[OK] = Protocol("ACL", "SAVE").as[Str, OK]
 
-  val users: Single[Seq[String]] = Protocol("ACL", "USERS").as[Texts, Seq[String]]
+  val users: Single[Seq[String]] = Protocol("ACL", "USERS").as[Arr.Of[Bulk], Seq[String]]
 
   val whoami: Single[String] = Protocol("ACL", "WHOAMI").as[Bulk, String]
 }
@@ -472,9 +499,12 @@ trait AclCommands extends AclCoreCommands {
   import Acl.AclLogEntry6_2
 
   /** The 10 most recent denials, or `count` of them */
-  val log: Single[Seq[AclLogEntry6_2]]                = Protocol("ACL", "LOG").as(using RESPRead.instance(Acl.logEntries6_2))
+  val log: Single[Seq[AclLogEntry6_2]] =
+    Protocol("ACL", "LOG").as(using RESPRead.instance(Acl.logEntries6_2)).whenRESP3(using RESPRead.instance(Acl.logEntries6_2RESP3))
   def log(count: PosInt): Single[Seq[AclLogEntry6_2]] =
-    Protocol("ACL", "LOG" *: count *: EmptyTuple).as(using RESPRead.instance(Acl.logEntries6_2))
+    Protocol("ACL", "LOG" *: count *: EmptyTuple)
+      .as(using RESPRead.instance(Acl.logEntries6_2))
+      .whenRESP3(using RESPRead.instance(Acl.logEntries6_2RESP3))
 
   /** Creates the user, or changes it, applying the rules in order */
   def setuser(user: Key, rules: Acl.AclRules): Single[OK] = Protocol("ACL", "SETUSER" :: user.value :: rules.params).as[Str, OK]
@@ -492,6 +522,15 @@ trait AclDryRunCommands extends Features {
 /** ACL as Dragonfly has it: without selectors, and it refuses the rules `reset`, `hashedPassword` and `removeHashedPassword` */
 trait AclDragonflyCommands extends AclCoreCommands with AclDryRunCommands {
 
+  override val cat: Single[Seq[String]]                = Protocol("ACL", "CAT").as[Arr.Of[Str], Seq[String]]
+  override def cat(category: Key): Single[Seq[String]] = Protocol("ACL", "CAT" :: category.value :: Nil).as[Arr.Of[Str], Seq[String]]
+
+  override val genpass: Single[String]               = Protocol("ACL", "GENPASS").as[Str, String]
+  override def genpass(bits: PosInt): Single[String] = Protocol("ACL", "GENPASS" *: bits *: EmptyTuple).as[Str, String]
+
+  override val list: Single[Seq[String]]  = Protocol("ACL", "LIST").as[Arr.Of[Str], Seq[String]]
+  override val users: Single[Seq[String]] = Protocol("ACL", "USERS").as[Arr.Of[Str], Seq[String]]
+
   /** The user this connection is logged in as, without the "User is " Dragonfly says before it */
   override val whoami: Single[String] = {
     // in two steps, as Scala 2.12 doesn't map the command in the same expression here
@@ -500,7 +539,7 @@ trait AclDragonflyCommands extends AclCoreCommands with AclDryRunCommands {
   }
 
   override def getuser(user: Key): Single[Option[Acl.AclUser6_2]] =
-    Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUserDragonfly)
+    Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUserDragonfly).whenRESP3(using Acl.maybeUserDragonflyRESP3)
 
   /** Every denial Dragonfly keeps, oldest first. It takes `count` but doesn't apply it */
   val log: Single[Seq[Acl.AclLogEntryDragonfly]]                = Protocol("ACL", "LOG").as(using Acl.logEntriesDragonfly)
@@ -516,7 +555,8 @@ trait AclDragonflyCommands extends AclCoreCommands with AclDryRunCommands {
 trait AclSelectorCommands extends AclCommands with AclDryRunCommands {
   import Acl.{AclRulesWithSelectors, AclUser7_0}
 
-  override def getuser(user: Key): Single[Option[AclUser7_0]] = Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUser7_0)
+  override def getuser(user: Key): Single[Option[AclUser7_0]] =
+    Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUser7_0).whenRESP3(using Acl.maybeUser7_0RESP3)
 
   def setuser(user: Key, rules: AclRulesWithSelectors): Single[OK] =
     Protocol("ACL", "SETUSER" :: user.value :: rules.params).as[Str, OK]
@@ -526,15 +566,18 @@ trait AclSelectorCommands extends AclCommands with AclDryRunCommands {
 trait AclLog7_2Commands extends AclCommands {
   import Acl.AclLogEntry7_2
 
-  override val log: Single[Seq[AclLogEntry7_2]]                = Protocol("ACL", "LOG").as(using RESPRead.instance(Acl.logEntries7_2))
+  override val log: Single[Seq[AclLogEntry7_2]] =
+    Protocol("ACL", "LOG").as(using RESPRead.instance(Acl.logEntries7_2)).whenRESP3(using RESPRead.instance(Acl.logEntries7_2RESP3))
   override def log(count: PosInt): Single[Seq[AclLogEntry7_2]] =
-    Protocol("ACL", "LOG" *: count *: EmptyTuple).as(using RESPRead.instance(Acl.logEntries7_2))
+    Protocol("ACL", "LOG" *: count *: EmptyTuple)
+      .as(using RESPRead.instance(Acl.logEntries7_2))
+      .whenRESP3(using RESPRead.instance(Acl.logEntries7_2RESP3))
 }
 
 /** ACL SETUSER with the databases a user may use, and ACL GETUSER with them: Valkey 9.1 */
 trait AclDatabaseCommands extends AclSelectorCommands {
   override def getuser(user: Key): Single[Option[Acl.AclUserValkey9_1]] =
-    Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUserValkey9_1)
+    Protocol("ACL", "GETUSER" :: user.value :: Nil).as(using Acl.maybeUserValkey9_1).whenRESP3(using Acl.maybeUserValkey9_1RESP3)
 
   def setuser(user: Key, rules: Acl.AclRulesWithDatabases): Single[OK] =
     Protocol("ACL", "SETUSER" :: user.value :: rules.params).as[Str, OK]

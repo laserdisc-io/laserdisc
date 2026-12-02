@@ -99,10 +99,13 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
         Bulk("dataset.percentage") -> Dbl(98.5)
       )
     )
-    memory.stats.decodeRESP2(stats3).onRight { case MemoryStats(values, databases) =>
+    memory.stats.decode(stats3, RESPVersion.RESP3).onRight { case MemoryStats(values, databases) =>
       values == Map("peak.allocated" -> "5418656", "dataset.percentage" -> "98.5") &&
       databases == Map(0 -> Map("overhead.hashtable.main" -> "1896"))
     }
+    // each protocol's shapes only
+    assert(memory.stats.decodeRESP2(stats3).isLeft)
+    assert(memory.stats.decode(stats, RESPVersion.RESP3).isLeft)
   }
 
   test("The Server protocol using command reads the information of commands, as Redis 6.2 and Redis 7.0 send it") {
@@ -177,6 +180,103 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
     assertEquals(command.info(OneOrMore.unsafeFrom(List(Key("x")))).decodeRESP2(Arr(reply)), Seq(Some(expected)))
   }
 
+  test("The Server protocol using command reads COMMAND INFO as RESP3 sends it, as each server sends it") {
+    val v    = RESPVersion.RESP3
+    val get  = OneOrMore.unsafeFrom(List(Key("get"), Key("nosuch")))
+    val spec = Dict(
+      List(
+        Bulk("flags")        -> Uniq(List(Str("RO"), Str("access"))),
+        Bulk("begin_search") -> Dict(List(Bulk("type") -> Bulk("index"), Bulk("spec") -> Dict(List(Bulk("index") -> Num(1L))))),
+        Bulk("find_keys")    -> Dict(
+          List(
+            Bulk("type") -> Bulk("range"),
+            Bulk("spec") -> Dict(List(Bulk("lastkey") -> Num(0L), Bulk("keystep") -> Num(1L), Bulk("limit") -> Num(0L)))
+          )
+        )
+      )
+    )
+    def reply(subcommands: RESP) =
+      Arr(
+        Bulk("get"),
+        Num(2L),
+        Uniq(List(Str("readonly"))),
+        Num(1L),
+        Num(1L),
+        Num(1L),
+        Uniq(List(Str("@read"))),
+        Uniq(Nil),
+        Uniq(List(spec)),
+        subcommands
+      )
+    val expected = CommandInfoOf7_0(
+      "get",
+      2,
+      Seq("readonly"),
+      1,
+      1,
+      1,
+      Seq("@read"),
+      Nil,
+      Seq(KeySpecification(None, Seq("RO", "access"), BeginSearch.Index(1), FindKeys.Range(0, 1, 0))),
+      Nil
+    )
+    // Redis sends no subcommands as an empty set, and Valkey as an empty array
+    assertEquals(redis_8_10.command.info(get).decode(Arr(reply(Uniq(Nil)), NullReply), v), Seq(Some(expected), None))
+    assert(redis_8_10.command.info(get).decode(Arr(reply(Arr(Nil))), v).isRight)
+    assertEquals(valkey_9_1.command.info(get).decode(Arr(reply(Arr(Nil)), NullReply), v), Seq(Some(expected), None))
+    // RESP2's arrays and nil aren't RESP3's
+    assert(redis_8_10.command.info(get).decode(Arr(NullBulk), v).isLeft)
+    val keydb = Arr(Bulk("get"), Num(2L), Uniq(List(Str("readonly"))), Num(1L), Num(1L), Num(1L), Uniq(List(Str("@read"))))
+    assertEquals(
+      redis_6_2.command.info(get).decode(Arr(keydb, NullReply), v),
+      Seq(Some(CommandInfoOf6_2("get", 2, Seq("readonly"), 1, 1, 1, Seq("@read"))), None)
+    )
+    // Dragonfly sends the name as a simple string, and arrays under either protocol
+    val dragonfly     = Arr(Str("GET"), Num(2L), Arr(Str("readonly")), Num(1L), Num(1L), Num(1L), Arr(Str("@READ")))
+    val fromDragonfly = Seq(Some(CommandInfoOf6_2("GET", 2, Seq("readonly"), 1, 1, 1, Seq("@READ"))), None)
+    assertEquals(dragonfly_2_0.command.info(get).decodeRESP2(Arr(dragonfly, NullBulk)), fromDragonfly)
+    assertEquals(dragonfly_2_0.command.info(get).decode(Arr(dragonfly, NullReply), v), fromDragonfly)
+    assert(redis_6_2.command.info(get).decodeRESP2(Arr(dragonfly)).isLeft)
+    assert(dragonfly_2_0.command.info(get).decode(Arr(keydb), v).isLeft)
+  }
+
+  test("The Server protocol using command reads COMMAND DOCS and GETKEYSANDFLAGS as RESP3 sends them") {
+    val v      = RESPVersion.RESP3
+    val change = Arr(Bulk("2.6.12"), Bulk("Added the `EX` option."))
+    val docs   = Dict(
+      List(
+        Bulk("x") -> Dict(
+          List(
+            Bulk("summary")   -> Bulk("does x"),
+            Bulk("doc_flags") -> Uniq(List(Str("deprecated"))),
+            Bulk("history")   -> Uniq(List(change)),
+            Bulk("arguments") -> Arr(
+              Dict(List(Bulk("name") -> Bulk("key"), Bulk("type") -> Bulk("key"), Bulk("flags") -> Uniq(List(Str("optional")))))
+            ),
+            Bulk("subcommands") -> Dict(List(Bulk("x|help") -> Dict(List(Bulk("summary") -> Bulk("helps")))))
+          )
+        )
+      )
+    )
+    command.docs(OneOrMore.unsafeFrom(List(Key("x")))).decode(docs, v).onRight {
+      case Seq(doc) =>
+        doc.name == "x" && doc.flags == Seq("deprecated") && doc.history == Seq("2.6.12" -> "Added the `EX` option.") &&
+        doc.arguments.map(a => a.name -> a.flags) == Seq("key" -> Seq("optional")) && doc.subcommands.map(_.name) == Seq("x|help")
+      case _ => false
+    }
+    val lmove = redis_8_10.lists.lmove[String](
+      Key("a"),
+      Key("b"),
+      redis_8_10.lists.listtypes.ListSide.left,
+      redis_8_10.lists.listtypes.ListSide.right
+    )
+    assertEquals(
+      command.getkeysandflags(lmove).decode(Arr(Arr(Bulk("a"), Uniq(List(Str("RW"), Str("access"))))), v),
+      Seq(KeyAndFlags(Key("a"), Seq("RW", "access")))
+    )
+    assert(command.getkeysandflags(lmove).decode(Arr(Arr(Bulk("a"), Arr(List(Str("RW"))))), v).isLeft)
+  }
+
   test("The Server protocol using command.getkeys sends the command it is given") {
     import laserdisc.auto.*
     val lmove =
@@ -231,5 +331,21 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
       )
     }
     assertEquals(hotkeys.get.decodeRESP2(NullBulk), None)
+  }
+
+  test("The Server protocol reads the replies RESP3 sends, which only it sends") {
+    val v = RESPVersion.RESP3
+    assertEquals(memory.usage(Key("a")).decode(NullReply, v), None)
+    assertEquals(memory.doctor.decode(Verbatim("txt", "fine"), v), "fine")
+    assertEquals(latency.doctor.decode(Verbatim("txt", "fine"), v), "fine")
+    assert(memory.doctor.decode(Bulk("fine"), v).isLeft)
+    assertEquals(
+      latency.histogram.decode(
+        Dict(List(Bulk("get") -> Dict(List(Bulk("calls") -> Num(3L), Bulk("histogram_usec") -> Dict(List(Num(1L) -> Num(3L))))))),
+        v
+      ),
+      Map("get" -> LatencyHistogram(NonNegLong(3L), Seq(NonNegLong(1L) -> NonNegLong(3L))))
+    )
+    assertEquals(hotkeys.get.decode(NullReply, v), None)
   }
 }

@@ -229,8 +229,9 @@ trait ClientValkey9_0 extends ClientValkey8_1 with ClientValkeyFilterCommands
 trait Config7_0       extends ConfigCommands with ConfigManyCommands
 
 /** The LATENCY and COMMAND commands, under `latency` and `command` */
-trait Latency7_0 extends LatencyCommands with LatencyHistogramCommands
-trait Command7_0 extends CommandCommands with CommandListCommands with CommandInfo7_0Commands
+trait Latency7_0       extends LatencyCommands with LatencyHistogramCommands
+trait Command7_0       extends CommandCommands with CommandListCommands with CommandInfo7_0Commands
+trait CommandValkey8_0 extends Command7_0 with CommandInfoValkeyCommands
 
 /** The MODULE commands, under `module` */
 trait Module7_0 extends ModuleCommands with ModuleLoadExCommands with ModuleList7_0Commands
@@ -299,7 +300,8 @@ trait Server8_10 extends Server8_6 with ServerBackupP {
   override val slowlog: SlowLogCommands8_10 = new SlowLogCommands8_10 {}
 }
 trait ServerValkey8_0 extends Server7_2 {
-  override lazy val client: ClientValkey8_0 = new ClientValkey8_0 {}
+  override lazy val client: ClientValkey8_0   = new ClientValkey8_0 {}
+  override lazy val command: CommandValkey8_0 = new CommandValkey8_0 {}
 }
 trait ServerValkey8_1 extends ServerValkey8_0 with ServerBgSaveCancelP with ServerCommandLogP {
   override lazy val client: ClientValkey8_1 = new ClientValkey8_1 {}
@@ -530,22 +532,23 @@ trait ClientDragonfly2_0
     with ClientSetInfoCommands
     with ClientDragonflyKillCommands
     with ClientDragonflyTrackingCommands
+    with ClientInfoDragonflyCommands
 trait LatencyDragonfly2_0 extends LatencyLatestCommands with LatencyHistogramCommands
 
-trait ServerDragonfly2_0 extends ServerCoreP with ServerShutdownDragonflyP with ServerInfoManyP {
+trait ServerDragonfly2_0 extends ServerCoreP with ServerShutdownDragonflyP with ServerInfoManyP with ServerTimeDragonflyP {
   override val servertypes: ServerTypesDragonfly2_0 = new ServerTypesDragonfly2_0 {}
 
   override private[laserdisc] def supported: List[String] =
     super.supported ++ client.supported ++ config.supported ++ latency.supported ++ command.supported ++ acl.supported ++
       memory.supported ++ module.supported
 
-  lazy val client: ClientDragonfly2_0   = new ClientDragonfly2_0 {}
-  lazy val config: ConfigCommands       = new ConfigCommands {}
-  lazy val latency: LatencyDragonfly2_0 = new LatencyDragonfly2_0 {}
-  lazy val command: CommandCoreCommands = new CommandCoreCommands {}
-  lazy val acl: AclDragonflyCommands    = new AclDragonflyCommands {}
-  lazy val memory: MemoryCoreCommands   = new MemoryCoreCommands {}
-  lazy val module: ModuleListCommands   = new ModuleListCommands {}
+  lazy val client: ClientDragonfly2_0            = new ClientDragonfly2_0 {}
+  lazy val config: ConfigCommands                = new ConfigCommands {}
+  lazy val latency: LatencyDragonfly2_0          = new LatencyDragonfly2_0 {}
+  lazy val command: CommandInfoDragonflyCommands = new CommandInfoDragonflyCommands {}
+  lazy val acl: AclDragonflyCommands             = new AclDragonflyCommands {}
+  lazy val memory: MemoryCoreCommands            = new MemoryCoreCommands {}
+  lazy val module: ModuleListDragonflyCommands   = new ModuleListDragonflyCommands {}
 }
 
 trait ScriptingDragonfly2_0 extends ScriptingReadOnlyP {

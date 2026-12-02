@@ -22,10 +22,10 @@
 package laserdisc
 package protocol
 
-/** The fields of a reply made of names and values (a [[Record]]), read one at a time by name, each saying which RESP type it is: `resp3`
+/** The fields of a reply made of names and values (a [[Record]]), read one at a time by name, each saying which RESP type it is: `isRESP3`
   * when it came as RESP3 sends it, as a map, where a field may be of another kind
   */
-private[protocol] final class Fields(values: Map[String, RESP], resp3: Boolean = false) {
+private[protocol] final class Fields(values: Map[String, RESP], val isRESP3: Boolean = false) {
 
   /** A field that's always there, of the kind `A` under either protocol. One that may be nil says so with a [[OneOf]], like
     * `f[OrNullBulk[Bulk], Option[String]]("description")`
@@ -37,7 +37,7 @@ private[protocol] final class Fields(values: Map[String, RESP], resp3: Boolean =
 
   /** A field that's always there, of the kind `A2` under RESP2 and `A3` under RESP3, like `f[Records, Records3, Seq[Group]]("groups")` */
   def apply[A2, A3, B](name: String)(implicit S2: RESPSub[A2], R2: Read[A2, B], S3: RESPSub[A3], R3: Read[A3, B]): Either[RESPDecErr, B] =
-    if (resp3) apply[A3, B](name) else apply[A2, B](name)
+    if (isRESP3) apply[A3, B](name) else apply[A2, B](name)
 
   /** A field that may not be there at all, like one that only newer versions send */
   def optional[A, B](name: String)(implicit S: RESPSub[A], R: Read[A, B]): Either[RESPDecErr, Option[B]] = values.get(name) match {
@@ -49,7 +49,7 @@ private[protocol] final class Fields(values: Map[String, RESP], resp3: Boolean =
   def optional[A2, A3, B](
       name: String
   )(implicit S2: RESPSub[A2], R2: Read[A2, B], S3: RESPSub[A3], R3: Read[A3, B]): Either[RESPDecErr, Option[B]] =
-    if (resp3) optional[A3, B](name) else optional[A2, B](name)
+    if (isRESP3) optional[A3, B](name) else optional[A2, B](name)
 
   // a field that's text, or an integer, under either protocol: one that RESP3 sends as another kind, like a double, names both kinds
   def bulk[B](name: String)(implicit R: Read[Bulk, B]): Either[RESPDecErr, B]                 = apply[Bulk, B](name)

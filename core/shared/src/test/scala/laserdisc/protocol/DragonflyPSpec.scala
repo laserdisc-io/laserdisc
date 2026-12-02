@@ -103,9 +103,13 @@ final class DragonflyPSpec extends BaseSpec with DragonflyP {
     assert(role.decodeRESP2(Arr(Bulk("sentinel"), Arr(Nil))).isLeft)
   }
 
-  test("The replies Dragonfly sends differently are read on every version") {
-    assertEquals(redis_8_10.time.decodeRESP2(Arr(Num(5L), Num(6L))), Time(NonNegLong(5L), NonNegLong(6L)))
+  test("The replies Dragonfly sends differently are read only on its own import") {
+    // TIME's parts as numbers, only on Dragonfly's import, under either protocol
+    assertEquals(dragonfly_2_0.time.decodeRESP2(Arr(Num(5L), Num(6L))), Time(NonNegLong(5L), NonNegLong(6L)))
+    assertEquals(dragonfly_2_0.time.decode(Arr(Num(5L), Num(6L)), RESPVersion.RESP3), Time(NonNegLong(5L), NonNegLong(6L)))
+    assert(redis_8_10.time.decodeRESP2(Arr(Num(5L), Num(6L))).isLeft)
     assertEquals(redis_8_10.time.decodeRESP2(bulks("5", "6")), Time(NonNegLong(5L), NonNegLong(6L)))
+    assert(dragonfly_2_0.time.decodeRESP2(bulks("5", "6")).isLeft)
     // ZRANDMEMBER's member in an array of one, only on Dragonfly's import
     assertEquals(dragonfly_2_0.zrandmember[String](a).decodeRESP2(bulks("m")), Some("m"))
     assert(redis_8_10.zrandmember[String](a).decodeRESP2(bulks("m")).isLeft)
@@ -130,6 +134,17 @@ final class DragonflyPSpec extends BaseSpec with DragonflyP {
         .decodeRESP2(Arr(Arr(Bulk("name"), Bulk("m"), Bulk("ver"), Num(5L), Bulk("path"), Bulk("/p"), Bulk("args"), Arr(Nil)))),
       Seq(ServerInspection.ModuleInfoOf7_0("m", 5L, "/p", Nil))
     )
+    // MODULE LIST in simple strings, only on Dragonfly's import, as a map under RESP3
+    assert(redis_6_2.module.list.decodeRESP2(Arr(Arr(Str("name"), Str("search"), Str("ver"), Num(5L)))).isLeft)
+    assertEquals(
+      dragonfly_2_0.module.list.decode(Arr(Dict(List(Str("name") -> Str("search"), Str("ver") -> Num(5L)))), RESPVersion.RESP3),
+      Seq(ServerInspection.ModuleInfoOf6_2("search", 5L))
+    )
+    // CLIENT INFO as plain text under RESP3, only on Dragonfly's import
+    val line = "id=7 addr=127.0.0.1:1 name=n"
+    assertEquals(dragonfly_2_0.client.info.decode(Bulk(line), RESPVersion.RESP3).map(_.parameters.get[String]("id")), Right("7"))
+    assert(redis_8_10.client.info.decode(Bulk(line), RESPVersion.RESP3).isLeft)
+    assertEquals(redis_8_10.client.info.decode(Verbatim("txt", line), RESPVersion.RESP3).map(_.parameters.get[String]("id")), Right("7"))
   }
 
   test("The Dragonfly protocol reads ACL GETUSER as Dragonfly replies") {

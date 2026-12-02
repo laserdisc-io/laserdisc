@@ -376,4 +376,28 @@ final class ServerPSpec extends BaseSpec with ServerP {
       clientInfo.parameters.get[String]("name").left.map(_.getMessage) == Left("no field name")
     }
   }
+
+  test("The Server protocol reads the replies RESP3 sends to CLIENT, CONFIG, INFO and LOLWUT, which only it sends") {
+    val v = RESPVersion.RESP3
+    assertEquals(client.getname.decode(NullReply, v), None)
+    assertEquals(client.list.decode(Verbatim("txt", "id=7 name=n\nid=8 name=m\n"), v).map(_.clients.size), 2)
+    assertEquals(client.info.decode(Verbatim("txt", "id=7 name=n"), v).map(_.parameters.get[String]("id")), Right("7"))
+    assertEquals(
+      client.trackinginfo
+        .decode(Dict(List(Bulk("flags") -> Uniq(List(Bulk("off"))), Bulk("redirect") -> Num(-1L), Bulk("prefixes") -> Arr(Nil))), v),
+      ServerP.TrackingInfo(Seq("off"), None, Nil)
+    )
+    assertEquals(
+      config.get(GlobPattern("maxmemory")).decode(Dict(List(Bulk("maxmemory") -> Bulk("0"))), v).map(_.parameters.get[String]("maxmemory")),
+      Right("0")
+    )
+    assertEquals(
+      info
+        .decode(Verbatim("txt", "# Server\r\nredis_version:8.10.3\r\n"), v)
+        .map(_.sections.get(InfoSection.server).flatMap(_.get[String]("redis_version").toOption)),
+      Some("8.10.3")
+    )
+    assertEquals(lolwut.decode(Verbatim("txt", "art"), v), "art")
+    assert(lolwut.decode(Bulk("art"), v).isLeft)
+  }
 }

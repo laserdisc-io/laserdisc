@@ -231,21 +231,24 @@ object ServerP {
     // the key ends at the first =, so values may have one, as a client name can
     private val KVPair = "([^=]*)=(.*)".r
 
-    implicit val connectedClientsRead: Read[Bulk, ConnectedClients] = Read.instance { case Bulk(s) =>
-      Right(
-        ConnectedClients(
-          s.split(LF_CH).toIndexedSeq.filter(_.nonEmpty).map { clientData =>
-            new Parameters(clientData.split(SPACE_CH).collect { case KVPair(k, v) => k -> v }.toMap)
-          }
-        )
+    private def fromText(s: String): ConnectedClients =
+      ConnectedClients(
+        s.split(LF_CH).toIndexedSeq.filter(_.nonEmpty).map { clientData =>
+          new Parameters(clientData.split(SPACE_CH).collect { case KVPair(k, v) => k -> v }.toMap)
+        }
       )
-    }
+    implicit val connectedClientsRead: Read[Bulk, ConnectedClients] = Read.instance { case Bulk(s) => Right(fromText(s)) }
+    // as RESP3 sends it, as verbatim text
+    implicit val connectedClientsRead3: Read[Verbatim, ConnectedClients] = Read.instance(text => Right(fromText(text.value)))
   }
 
   final case class Configuration(parameters: Parameters)
   object Configuration {
     implicit val configRead: Read[Arr.OfPairs[Bulk, Bulk], Configuration] =
       Read[Arr.OfPairs[Bulk, Bulk], Map[String, String]].map(kvs => Configuration(new Parameters(kvs)))
+    // as RESP3 sends it, as a map
+    implicit val configRead3: Read[Dict.Of[Bulk, Bulk], Configuration] =
+      Read[Dict.Of[Bulk, Bulk], Map[String, String]].map(kvs => Configuration(new Parameters(kvs)))
   }
 
   /** INFO's reply, by section. A section a later version added is `Other` with versions before it */
@@ -268,7 +271,11 @@ object ServerP {
     }
 
     // sections start with a "# Name" line, followed by "key:value" lines, and are separated by empty lines
-    private[protocol] def read(later: List[LaterInfoSection]): Read[Bulk, Info] = Read.instance { case Bulk(s) =>
+    private[protocol] def read(later: List[LaterInfoSection]): Read[Bulk, Info] = Read.instance { case Bulk(s) => fromText(later)(s) }
+    // as RESP3 sends it, as verbatim text
+    private[protocol] def read3(later: List[LaterInfoSection]): Read[Verbatim, Info] = Read.instance(text => fromText(later)(text.value))
+
+    private def fromText(later: List[LaterInfoSection])(s: String): Either[RESPDecErr, Info] = {
       val section: String => InfoSectionKey = this.section(later)
       s.split("\r?\n")
         .toList
@@ -428,7 +435,7 @@ object ServerP {
     }
     Read.record("tracking info") { f =>
       for {
-        flags    <- f[Arr.Of[Bulk], Seq[String]]("flags")
+        flags    <- f[Arr.Of[Bulk], Uniq.Of[Bulk], Seq[String]]("flags")
         target   <- f[Num, Option[NonNegLong]]("redirect")
         prefixes <- f[Arr.Of[Bulk], Seq[String]]("prefixes")
       } yield TrackingInfo(flags, target, prefixes)
@@ -552,10 +559,13 @@ object ServerP {
   /** What CLIENT INFO replies: the same fields as a line of CLIENT LIST, for the client sending it */
   final case class ClientInfo(parameters: Parameters)
   object ClientInfo {
-    implicit val clientInfoRead: Read[Bulk, ClientInfo] = ConnectedClients.connectedClientsRead.flatMap {
+    private def one[A](clients: Read[A, ConnectedClients]): Read[A, ClientInfo] = clients.flatMap {
       case ConnectedClients(Seq(parameters)) => Read.const(ClientInfo(parameters))
       case other => Read.instance(_ => Left(RESPDecErr(s"Expected the information of one client, but was ${RESPDecErr.shown(other)}")))
     }
+    implicit val clientInfoRead: Read[Bulk, ClientInfo] = one(ConnectedClients.connectedClientsRead)
+    // as RESP3 sends it, as verbatim text
+    implicit val clientInfoRead3: Read[Verbatim, ClientInfo] = one(ConnectedClients.connectedClientsRead3)
   }
 
   /** The builders every server takes */
@@ -644,17 +654,21 @@ trait ClientCoreCommands extends Features {
 
   val help: Single[Seq[String]] = Protocol.help("CLIENT")
 
-  val getname: Single[Option[ConnectionName]] = Protocol("CLIENT", "GETNAME").as[OrNullBulk[Bulk], Option[ConnectionName]]
+  val getname: Single[Option[ConnectionName]] =
+    Protocol("CLIENT", "GETNAME").as[OrNullBulk[Bulk], Option[ConnectionName]].whenRESP3[OrNull[Bulk]]
 
   val id: Single[NonNegLong] = Protocol("CLIENT", "ID").as[Num, NonNegLong]
 
-  val info: Single[ClientInfo] = Protocol("CLIENT", "INFO").as[Bulk, ClientInfo]
+  // CLIENT INFO under RESP3: verbatim text, except on Dragonfly, which sends plain text
+  protected def clientInfoRESP3: RESPRead.Aux[RESP, ClientInfo] = RESPRead.anyReply(RESPRead[Verbatim, ClientInfo])
 
-  val list: Single[ConnectedClients]                         = Protocol("CLIENT", "LIST").as[Bulk, ConnectedClients]
+  val info: Single[ClientInfo] = Protocol("CLIENT", "INFO").as[Bulk, ClientInfo].whenRESP3(using clientInfoRESP3)
+
+  val list: Single[ConnectedClients]                         = Protocol("CLIENT", "LIST").as[Bulk, ConnectedClients].whenRESP3[Verbatim]
   def list(clientType: ClientType): Single[ConnectedClients] =
-    Protocol("CLIENT", "LIST" *: "TYPE" *: clientType *: EmptyTuple).as[Bulk, ConnectedClients]
+    Protocol("CLIENT", "LIST" *: "TYPE" *: clientType *: EmptyTuple).as[Bulk, ConnectedClients].whenRESP3[Verbatim]
   def list(ids: OneOrMore[NonNegLong]): Single[ConnectedClients] =
-    Protocol("CLIENT", "LIST" *: "ID" *: ids.value *: EmptyTuple).as[Bulk, ConnectedClients]
+    Protocol("CLIENT", "LIST" *: "ID" *: ids.value *: EmptyTuple).as[Bulk, ConnectedClients].whenRESP3[Verbatim]
   def list(id: NonNegLong, ids: NonNegLong*): Single[ConnectedClients] =
     list(OneOrMore.unsafeFrom(id :: ids.toList))
 
@@ -710,7 +724,9 @@ trait ClientTrackingCommands extends Features {
         case other              => Read[Num, NonNegLong].read(other).map(Some(_))
       }))
 
-  val trackinginfo: Single[TrackingInfo] = Protocol("CLIENT", "TRACKINGINFO").as(using RESPRead.instance(ServerP.trackingInfo))
+  val trackinginfo: Single[TrackingInfo] = Protocol("CLIENT", "TRACKINGINFO")
+    .as(using RESPRead.instance(ServerP.trackingInfo))
+    .whenRESP3(using RESPRead.instance(ServerP.trackingInfo.resp3))
 }
 
 /** CLIENT: Redis 6.2 */
@@ -737,6 +753,11 @@ trait ClientCommands extends ClientCoreCommands with ClientTrackingCommands {
 }
 
 /** CLIENT NO-EVICT: Redis 7.0 */
+/** CLIENT INFO as Dragonfly replies under RESP3, with plain text, where the others send verbatim text */
+trait ClientInfoDragonflyCommands extends ClientCoreCommands {
+  override protected def clientInfoRESP3: RESPRead.Aux[RESP, ServerP.ClientInfo] = RESPRead.anyReply(RESPRead[Bulk, ServerP.ClientInfo])
+}
+
 /** CLIENT TRACKING and CACHING as Dragonfly has them: only under RESP3, with the notices coming on the connection that turns tracking on,
   * read with the client's `invalidations`
   */
@@ -815,11 +836,12 @@ trait ClientListFilterCommands extends Features {
   def ids(ids: OneOrMore[NonNegLong]): ClientFilter = ClientFilter.ids(ids)
 
   /** The clients that match every filter */
-  def list(filter: ClientFilter): Single[ConnectedClients] = Protocol("CLIENT", "LIST" :: filter.params).as[Bulk, ConnectedClients]
+  def list(filter: ClientFilter): Single[ConnectedClients] =
+    Protocol("CLIENT", "LIST" :: filter.params).as[Bulk, ConnectedClients].whenRESP3[Verbatim]
 
   /** The clients that match every filter and have been connected for longer than `seconds` */
   def list(filter: ClientFilter, seconds: PosLong): Single[ConnectedClients] =
-    Protocol("CLIENT", "LIST" *: filter.params *: "MAXAGE" *: seconds *: EmptyTuple).as[Bulk, ConnectedClients]
+    Protocol("CLIENT", "LIST" *: filter.params *: "MAXAGE" *: seconds *: EmptyTuple).as[Bulk, ConnectedClients].whenRESP3[Verbatim]
 }
 
 /** CLIENT KILL and CLIENT LIST with Valkey's own filters: Valkey 9.0 */
@@ -837,7 +859,7 @@ trait ClientValkeyFilterCommands extends Features {
 
   /** The clients that match every filter */
   def list(filter: ValkeyClientFilter): Single[ConnectedClients] =
-    Protocol("CLIENT", "LIST" :: filter.params).as[Bulk, ConnectedClients]
+    Protocol("CLIENT", "LIST" :: filter.params).as[Bulk, ConnectedClients].whenRESP3[Verbatim]
 }
 
 /** CLIENT KILL with MAXAGE: Redis 7.4, Valkey 8.0 */
@@ -861,7 +883,7 @@ trait ConfigCommands extends Features {
   val help: Single[Seq[String]] = Protocol.help("CONFIG")
 
   def get(parameter: GlobPattern): Single[Configuration] =
-    Protocol("CONFIG", "GET" :: parameter.value :: Nil).as[Arr.OfPairs[Bulk, Bulk], Configuration]
+    Protocol("CONFIG", "GET" :: parameter.value :: Nil).as[Arr.OfPairs[Bulk, Bulk], Configuration].whenRESP3[Dict.Of[Bulk, Bulk]]
 
   val resetstat: Single[OK] = Protocol("CONFIG", "RESETSTAT").as[Str, OK]
 
@@ -875,7 +897,7 @@ trait ConfigManyCommands extends Features {
   import ServerP.Configuration
 
   def get(parameters: OneOrMore[GlobPattern]): Single[Configuration] =
-    Protocol("CONFIG", "GET" :: parameters.value.map(_.value)).as[Arr.OfPairs[Bulk, Bulk], Configuration]
+    Protocol("CONFIG", "GET" :: parameters.value.map(_.value)).as[Arr.OfPairs[Bulk, Bulk], Configuration].whenRESP3[Dict.Of[Bulk, Bulk]]
   def get(parameter1: GlobPattern, parameter2: GlobPattern, parameters: GlobPattern*): Single[Configuration] =
     get(OneOrMore.unsafeFrom(parameter1 :: parameter2 :: parameters.toList))
 
@@ -884,11 +906,18 @@ trait ConfigManyCommands extends Features {
     Protocol("CONFIG", "SET" *: parameters.value *: EmptyTuple).as[Str, OK]
 }
 
+/** TIME as Dragonfly replies, with its seconds and microseconds as numbers, where the others send text */
+trait ServerTimeDragonflyP extends ServerCoreP {
+  override protected def timeReply: RESPRead.Aux[RESP, Time] =
+    RESPRead.anyReply(RESPRead[Arr.AsTuple[Num *: Num *: EmptyTuple], Time])
+}
+
 /** INFO's reply names the sections of this version, and gives the later ones as `Other` */
 trait ServerInfoSectionsP extends Features {
   protected def laterInfoSections: List[ServerP.LaterInfoSection] = Nil
 
-  protected final def infoRead: RESPRead.Aux[Bulk, ServerP.Info] = RESPRead.instance(ServerP.Info.read(laterInfoSections))
+  protected final def infoRead: RESPRead.Aux[Bulk, ServerP.Info]          = RESPRead.instance(ServerP.Info.read(laterInfoSections))
+  protected final def infoReadRESP3: RESPRead.Aux[Verbatim, ServerP.Info] = RESPRead.instance(ServerP.Info.read3(laterInfoSections))
 }
 
 trait ServerCoreP extends ServerInspectionCoreP with MonitorP with ServerInfoSectionsP {
@@ -932,8 +961,8 @@ trait ServerCoreP extends ServerInspectionCoreP with MonitorP with ServerInfoSec
 
   final val flushdbsync: Single[OK] = Protocol("FLUSHDB", "SYNC").as[Str, OK]
 
-  final val info: Single[Info]                       = Protocol("INFO", EmptyTuple).as(using infoRead)
-  final def info(section: InfoSection): Single[Info] = Protocol("INFO", section).as(using infoRead)
+  final val info: Single[Info]                       = Protocol("INFO", EmptyTuple).as(using infoRead).whenRESP3(using infoReadRESP3)
+  final def info(section: InfoSection): Single[Info] = Protocol("INFO", section).as(using infoRead).whenRESP3(using infoReadRESP3)
 
   final val lastsave: Single[NonNegLong] = Protocol("LASTSAVE", EmptyTuple).as[Num, NonNegLong]
 
@@ -950,9 +979,10 @@ trait ServerCoreP extends ServerInspectionCoreP with MonitorP with ServerInfoSec
 
   final val slaveofnoone: Single[OK] = Protocol("SLAVEOF", "NO" :: "ONE" :: Nil).as[Str, OK]
 
-  final val time: Single[Time] =
-    Protocol("TIME", EmptyTuple)
-      .as[OneOf[Arr.AsTuple[Bulk *: Bulk *: EmptyTuple] *: Arr.AsTuple[Num *: Num *: EmptyTuple] *: EmptyTuple], Time]
+  // TIME's seconds and microseconds, as text, except on Dragonfly, which sends them as numbers, under either protocol
+  protected def timeReply: RESPRead.Aux[RESP, Time] = RESPRead.anyReply(RESPRead[Arr.AsTuple[Bulk *: Bulk *: EmptyTuple], Time])
+
+  final val time: Single[Time] = Protocol("TIME", EmptyTuple).as(using timeReply)
 }
 
 /** LOLWUT, BGREWRITEAOF, FAILOVER and ROLE, and CLIENT, CONFIG, LATENCY, COMMAND and ACL under their names. Redis 6.2 */
@@ -972,8 +1002,9 @@ trait ServerBaseP extends ServerCoreP with ServerInspectionBaseP {
   final val role: Single[Role] = Protocol("ROLE", EmptyTuple).as(using RESPRead.instance(Role.roleRead))
 
   /** A piece of art made by the server, and its version, as text. It's in every server below but KeyDB */
-  final val lolwut: Single[String]                  = Protocol("LOLWUT", EmptyTuple).as[Bulk, String]
-  final def lolwut(version: PosInt): Single[String] = Protocol("LOLWUT", "VERSION" *: version *: EmptyTuple).as[Bulk, String]
+  final val lolwut: Single[String]                  = Protocol("LOLWUT", EmptyTuple).as[Bulk, String].whenRESP3[Verbatim]
+  final def lolwut(version: PosInt): Single[String] =
+    Protocol("LOLWUT", "VERSION" *: version *: EmptyTuple).as[Bulk, String].whenRESP3[Verbatim]
 
   lazy val client: ClientCommands = new ClientCommands {}
 
@@ -1040,10 +1071,11 @@ trait ServerInfoManyP extends ServerInfoSectionsP {
   override protected def laterInfoSections: List[ServerP.LaterInfoSection] =
     ServerP.InfoSections.latencystats :: super.laterInfoSections
 
-  final def info(sections: OneOrMore[InfoSection]): Single[Info] = Protocol("INFO", sections.value).as(using infoRead)
+  final def info(sections: OneOrMore[InfoSection]): Single[Info] =
+    Protocol("INFO", sections.value).as(using infoRead).whenRESP3(using infoReadRESP3)
   final def info(section1: InfoSection, section2: InfoSection, sections: InfoSection*): Single[Info] =
     info(OneOrMore.unsafeFrom(section1 :: section2 :: sections.toList))
-  final def info(section: LatencyStatsSection): Single[Info] = Protocol("INFO", section).as(using infoRead)
+  final def info(section: LatencyStatsSection): Single[Info] = Protocol("INFO", section).as(using infoRead).whenRESP3(using infoReadRESP3)
 }
 
 /** SHUTDOWN with NOW, FORCE and ABORT, and INFO with several sections: Redis 7.0 */
@@ -1061,7 +1093,7 @@ trait ServerInfoRedis8P extends ServerInfoSectionsP {
   override protected def laterInfoSections: List[ServerP.LaterInfoSection] =
     ServerP.InfoSections.threads :: ServerP.InfoSections.keysizes :: super.laterInfoSections
 
-  final def info(section: Redis8Section): Single[Info] = Protocol("INFO", section).as(using infoRead)
+  final def info(section: Redis8Section): Single[Info] = Protocol("INFO", section).as(using infoRead).whenRESP3(using infoReadRESP3)
 }
 
 /** HOTKEYS and INFO HOTKEYS: Redis 8.6 */
@@ -1074,7 +1106,7 @@ trait ServerHotKeysP extends ServerInfoSectionsP {
 
   object hotkeys extends HotKeysCommands
 
-  final def info(section: HotKeysSection): Single[Info] = Protocol("INFO", section).as(using infoRead)
+  final def info(section: HotKeysSection): Single[Info] = Protocol("INFO", section).as(using infoRead).whenRESP3(using infoReadRESP3)
 }
 
 /** COMMANDLOG: Valkey 8.1 */
@@ -1090,7 +1122,7 @@ trait ServerInfoTlsP extends ServerInfoSectionsP {
 
   override protected def laterInfoSections: List[ServerP.LaterInfoSection] = ServerP.InfoSections.tls :: super.laterInfoSections
 
-  final def info(section: TlsSection): Single[Info] = Protocol("INFO", section).as(using infoRead)
+  final def info(section: TlsSection): Single[Info] = Protocol("INFO", section).as(using infoRead).whenRESP3(using infoReadRESP3)
 }
 
 /** BGSAVE CANCEL: Valkey 8.1 */

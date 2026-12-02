@@ -65,7 +65,7 @@ private[protocol] final class RecordRead[A](name: String, fieldsRead: Fields => 
     Read.fields.read(pairs).flatMap(m => fieldsRead(new Fields(m))).leftMap(e => RESPDecErr(s"$name: ${e.message}"))
 
   def resp3: Read[Record3, A] = Read.instance { dict =>
-    Read.fields3.read(dict).flatMap(m => fieldsRead(new Fields(m, resp3 = true))).leftMap(e => RESPDecErr(s"$name: ${e.message}"))
+    Read.fields3.read(dict).flatMap(m => fieldsRead(new Fields(m, isRESP3 = true))).leftMap(e => RESPDecErr(s"$name: ${e.message}"))
   }
 }
 

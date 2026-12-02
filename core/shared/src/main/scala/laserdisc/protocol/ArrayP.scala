@@ -133,9 +133,9 @@ object ArrayP {
       info       <- info(f)
       dense      <- f.num[NonNegLong]("dense-slices")
       sparse     <- f.num[NonNegLong]("sparse-slices")
-      size       <- f.bulk[Double]("avg-dense-size")
-      fill       <- f.bulk[Double]("avg-dense-fill")
-      sparseSize <- f.bulk[Double]("avg-sparse-size")
+      size       <- f[Bulk, Dbl, Double]("avg-dense-size")
+      fill       <- f[Bulk, Dbl, Double]("avg-dense-fill")
+      sparseSize <- f[Bulk, Dbl, Double]("avg-sparse-size")
     } yield FullInfo(info, dense, sparse, size, fill, sparseSize)
   }
 }
@@ -206,11 +206,11 @@ trait ArrayP extends Features {
       .as[Num, NonNegLong]
 
   final def arget[A: Read[Bulk, _]](key: Key, index: NonNegLong): Single[Option[A]] =
-    Protocol("ARGET", key *: index *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("ARGET", key *: index *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
   /** The elements from `start` to `end`, backwards if `end` is lower, with None for those not set */
   final def argetrange[A: Read[Bulk, _]](key: Key, start: NonNegLong, end: NonNegLong): Single[Seq[Option[A]]] =
-    Protocol("ARGETRANGE", key *: start *: end *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]]
+    Protocol("ARGETRANGE", key *: start *: end *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]].whenRESP3[Arr.Of[OrNull[Bulk]]]
 
   private final def grepParams(
       key: Key,
@@ -262,9 +262,12 @@ trait ArrayP extends Features {
       .as[Arr.Of[Arr.AsTuple[Num *: Bulk *: EmptyTuple]], Seq[(NonNegLong, A)]]
 
   /** Fails with an error when the key doesn't exist */
-  final def arinfo(key: Key): Single[Info]                 = Protocol("ARINFO", key).as(using RESPRead.instance(ArrayP.infoRead))
+  final def arinfo(key: Key): Single[Info] =
+    Protocol("ARINFO", key).as(using RESPRead.instance(ArrayP.infoRead)).whenRESP3(using RESPRead.instance(ArrayP.infoRead.resp3))
   final def arinfo(key: Key, full: Full): Single[FullInfo] =
-    Protocol("ARINFO", key *: full *: EmptyTuple).as(using RESPRead.instance(ArrayP.fullInfoRead))
+    Protocol("ARINFO", key *: full *: EmptyTuple)
+      .as(using RESPRead.instance(ArrayP.fullInfoRead))
+      .whenRESP3(using RESPRead.instance(ArrayP.fullInfoRead.resp3))
 
   /** Sets the values one after the other from the insert position of `arseek`, with the index of the last */
   final def arinsert[A: Show](key: Key, values: OneOrMore[A]): Single[NonNegLong] =
@@ -274,16 +277,18 @@ trait ArrayP extends Features {
 
   /** The latest elements inserted with `arinsert` or `arring`, oldest first */
   final def arlastitems[A: Read[Bulk, _]](key: Key, count: PosLong): Single[Seq[Option[A]]] =
-    Protocol("ARLASTITEMS", key *: count *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]]
+    Protocol("ARLASTITEMS", key *: count *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]].whenRESP3[Arr.Of[OrNull[Bulk]]]
   final def arlastitems[A: Read[Bulk, _]](key: Key, count: PosLong, rev: Rev): Single[Seq[Option[A]]] =
-    Protocol("ARLASTITEMS", key *: count *: rev *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]]
+    Protocol("ARLASTITEMS", key *: count *: rev *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]].whenRESP3[Arr.Of[OrNull[Bulk]]]
 
   /** The highest index set plus one */
   final def arlen(key: Key): Single[NonNegLong] = Protocol("ARLEN", key).as[Num, NonNegLong]
 
   /** The elements at these indexes, with None for those not set */
   final def armget[A: Read[Bulk, _]](key: Key, indexes: OneOrMore[NonNegLong]): Single[Seq[Option[A]]] =
-    Protocol("ARMGET", key.value :: indexes.value.map(Show[NonNegLong].show)).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]]
+    Protocol("ARMGET", key.value :: indexes.value.map(Show[NonNegLong].show))
+      .as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[A]]]
+      .whenRESP3[Arr.Of[OrNull[Bulk]]]
   final def armget[A: Read[Bulk, _]](key: Key, index: NonNegLong, indexes: NonNegLong*): Single[Seq[Option[A]]] =
     armget[A](key, OneOrMore.unsafeFrom(index :: indexes.toList))
 
@@ -296,11 +301,11 @@ trait ArrayP extends Features {
 
   /** The sum, lowest or highest of the numbers from `start` to `end`, or None if there are none */
   final def arop(key: Key, start: NonNegLong, end: NonNegLong, op: Op.Number): Single[Option[Double]] =
-    Protocol("AROP", key *: start *: end *: op.param *: EmptyTuple).as[OrNullBulk[Bulk], Option[Double]]
+    Protocol("AROP", key *: start *: end *: op.param *: EmptyTuple).as[OrNullBulk[Bulk], Option[Double]].whenRESP3[OrNull[Bulk]]
 
   /** The AND, OR or XOR of the whole numbers from `start` to `end`, or None if there are none */
   final def arop(key: Key, start: NonNegLong, end: NonNegLong, op: Op.Bits): Single[Option[Long]] =
-    Protocol("AROP", key *: start *: end *: op.param *: EmptyTuple).as[OrNullBulk[Num], Option[Long]]
+    Protocol("AROP", key *: start *: end *: op.param *: EmptyTuple).as[OrNullBulk[Num], Option[Long]].whenRESP3[OrNull[Num]]
 
   /** How many elements from `start` to `end` are set, or have a value */
   final def arop(key: Key, start: NonNegLong, end: NonNegLong, op: Op.Count): Single[NonNegLong] =

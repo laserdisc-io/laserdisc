@@ -166,4 +166,35 @@ final class ArrayPSpec extends BaseSpec with ArrayP {
       ArrayFullInfo(info, i(0L), i(1L), 0d, 0d, 8d)
     )
   }
+
+  test("The Array protocol reads RESP3's nils, and the array's information as a map with its averages as doubles") {
+    val v = RESPVersion.RESP3
+    assertEquals(arget[String](k, i(3L)).decode(NullReply, v), None)
+    assert(arget[String](k, i(3L)).decode(NullBulk, v).isLeft)
+    assertEquals(argetrange[String](k, i(0L), i(1L)).decode(Arr(Bulk("x"), NullReply), v), Seq(Some("x"), None))
+    assertEquals(armget[String](k, two).decode(Arr(NullReply, Bulk("y")), v), Seq(None, Some("y")))
+    assertEquals(arlastitems[String](k, PosLong(2L)).decode(Arr(NullReply, Bulk("7")), v), Seq(None, Some("7")))
+    assertEquals(arop(k, i(0L), i(5L), ArrayOp.sum).decode(Bulk("10.5"), v), Some(10.5))
+    assertEquals(arop(k, i(0L), i(5L), ArrayOp.sum).decode(NullReply, v), None)
+    assertEquals(arop(k, i(0L), i(5L), ArrayOp.and).decode(NullReply, v), None)
+    val info = List[(RESP, RESP)](
+      Bulk("count")             -> Num(4L),
+      Bulk("len")               -> Num(6L),
+      Bulk("next-insert-index") -> Num(1L),
+      Bulk("slices")            -> Num(1L),
+      Bulk("directory-size")    -> Num(1L),
+      Bulk("super-dir-entries") -> Num(0L),
+      Bulk("slice-size")        -> Num(4096L)
+    )
+    val expected = ArrayInfo(i(4L), i(6L), i(1L), i(1L), i(1L), i(0L), i(4096L))
+    assertEquals(arinfo(k).decode(Dict(info), v), expected)
+    val full = info ++ List[(RESP, RESP)](
+      Bulk("dense-slices")    -> Num(0L),
+      Bulk("sparse-slices")   -> Num(1L),
+      Bulk("avg-dense-size")  -> Dbl(0d),
+      Bulk("avg-dense-fill")  -> Dbl(0d),
+      Bulk("avg-sparse-size") -> Dbl(4d)
+    )
+    assertEquals(arinfo(k, ArrayFull).decode(Dict(full), v), ArrayFullInfo(expected, i(0L), i(1L), 0d, 0d, 4d))
+  }
 }

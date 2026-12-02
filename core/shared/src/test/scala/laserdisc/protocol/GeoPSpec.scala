@@ -1042,6 +1042,67 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
     assertEquals(ro.georadius(k, m, radius, km, any).encode, frame("GEORADIUSBYMEMBER_RO", "k", "m", "5.5", "km", "COUNT", "2", "ANY"))
   }
 
+  test(
+    "The Geo protocol sends a count before the sort, and both before a store or a mode, on every command, reading the reply as without"
+  ) {
+    def frame(ps: String*): RESP  = Arr(ps.map(Bulk(_)).toList)
+    val (k, m, at)                = (Key("k"), Key("m"), GeoCoordinates(Latitude(10.5), Longitude(20.5)))
+    val (radius, km)              = (NonNegDouble(5.5), GeoUnit.kilometers)
+    val (any, asc, store)         = (GeoCount.any(PosInt(2)), Direction.asc, GeoStoreHash(Key("s")))
+    val area                      = GeoArea.radius(GeoCenter.member(m), radius, km)
+    val polygon                   = GeoPolygon(at, at, at)
+    val all                       = GeoRadiusMode.all.params
+    val (byCoordinates, byMember) = (List("k", "20.5", "10.5", "5.5", "km"), List("k", "m", "5.5", "km"))
+    val (inArea, inPolygon)       = ("k" :: area.params, "k" :: polygon.params)
+    val (count, sorted, stored)   = (List("COUNT", "2", "ANY"), List("ASC"), List("STORE", "s"))
+    val keys                      = Arr(Bulk("a"), Bulk("b"))
+    val p                         = Key("pa")
+    val found   = Seq(GeoKeyCoordDistAndHash(p, GeoCoordinates(Latitude(38.11), Longitude(13.36)), NonNegDouble(0.5), NonNegLong(7L)))
+    val inRESP2 = Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), Arr(Bulk("13.36"), Bulk("38.11"))))
+    val inRESP3 = Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), Arr(Dbl(13.36), Dbl(38.11))))
+
+    def searches(protocol: Protocol.Single[Seq[Key]], command: String, words: List[String]*): Unit = {
+      assertEquals(protocol.encode, Arr((command :: words.toList.flatten).map(Bulk(_))))
+      assertEquals(protocol.decodeRESP2(keys), Seq(Key("a"), Key("b")))
+    }
+    def stores(protocol: Protocol.Single[NonNegInt], command: String, words: List[String]*): Unit = {
+      assertEquals(protocol.encode, Arr((command :: words.toList.flatten).map(Bulk(_))))
+      assertEquals(protocol.decodeRESP2(Num(3L)), NonNegInt(3))
+    }
+    def finds(protocol: Protocol.Single[Seq[GeoKeyCoordDistAndHash]], command: String, words: List[String]*): Unit = {
+      assertEquals(protocol.encode, Arr((command :: words.toList.flatten).map(Bulk(_))))
+      assertEquals(protocol.decodeRESP2(inRESP2), found)
+      assertEquals(protocol.decode(inRESP3, RESPVersion.RESP3), found)
+    }
+
+    finds(georadius(k, at, radius, km, any, GeoRadiusMode.all), "GEORADIUS", byCoordinates, count, all)
+    finds(georadius(k, at, radius, km, any, asc, GeoRadiusMode.all), "GEORADIUS", byCoordinates, count, sorted, all)
+    stores(georadius(k, at, radius, km, any, store), "GEORADIUS", byCoordinates, count, stored)
+    stores(georadius(k, at, radius, km, any, asc, store), "GEORADIUS", byCoordinates, count, sorted, stored)
+    searches(georadius(k, m, radius, km, any, asc), "GEORADIUSBYMEMBER", byMember, count, sorted)
+    finds(georadius(k, m, radius, km, any, GeoRadiusMode.all), "GEORADIUSBYMEMBER", byMember, count, all)
+    finds(georadius(k, m, radius, km, any, asc, GeoRadiusMode.all), "GEORADIUSBYMEMBER", byMember, count, sorted, all)
+    stores(georadius(k, m, radius, km, any, store), "GEORADIUSBYMEMBER", byMember, count, stored)
+    stores(georadius(k, m, radius, km, any, asc, store), "GEORADIUSBYMEMBER", byMember, count, sorted, stored)
+
+    searches(ro.georadius(k, at, radius, km, any, asc), "GEORADIUS_RO", byCoordinates, count, sorted)
+    finds(ro.georadius(k, at, radius, km, any, GeoRadiusMode.all), "GEORADIUS_RO", byCoordinates, count, all)
+    finds(ro.georadius(k, at, radius, km, any, asc, GeoRadiusMode.all), "GEORADIUS_RO", byCoordinates, count, sorted, all)
+    searches(ro.georadius(k, m, radius, km, any, asc), "GEORADIUSBYMEMBER_RO", byMember, count, sorted)
+    finds(ro.georadius(k, m, radius, km, any, GeoRadiusMode.all), "GEORADIUSBYMEMBER_RO", byMember, count, all)
+
+    searches(geosearch(k, area), "GEOSEARCH", inArea)
+    searches(geosearch(k, area, asc), "GEOSEARCH", inArea, sorted)
+    finds(geosearch(k, area, asc, GeoRadiusMode.all), "GEOSEARCH", inArea, sorted, all)
+    finds(geosearch(k, area, any, GeoRadiusMode.all), "GEOSEARCH", inArea, count, all)
+    finds(geosearch(k, area, asc, any, GeoRadiusMode.all), "GEOSEARCH", inArea, sorted, count, all)
+
+    finds(geosearch(k, polygon, GeoRadiusMode.all), "GEOSEARCH", inPolygon, all)
+    finds(geosearch(k, polygon, asc, GeoRadiusMode.all), "GEOSEARCH", inPolygon, sorted, all)
+    finds(geosearch(k, polygon, any, GeoRadiusMode.all), "GEOSEARCH", inPolygon, count, all)
+    finds(geosearch(k, polygon, asc, any, GeoRadiusMode.all), "GEOSEARCH", inPolygon, sorted, count, all)
+  }
+
   test("The Geo protocol reads the replies RESP3 sends, which only it sends") {
     val k      = Key("k")
     val p      = Key("pa")

@@ -70,9 +70,10 @@ final class ValkeySetClientSpec extends SetClientSpec(LiveServers.port(6381), "v
   }
 }
 
-final class DragonflySetClientSpec extends SetClientSpec(LiveServers.port(6382), "dragonfly")
+final class DragonflySetClientSpec extends SetClientSpec(LiveServers.port(6382), "dragonfly", laserdisc.dragonfly_2_0)
 
-abstract class SetClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p) {
+// setsOf: the import of the server's set commands, as Dragonfly replies differently to some
+abstract class SetClientSpec(p: Port, dest: String, setsOf: laserdisc.protocol.SetBaseP = laserdisc.redis_6_2) extends LaserdiscFs2Suite(p) {
   protected final def send[A](protocol: Protocol[A]): A =
     client.send(protocol).unsafeRunSync()(using runtime).fold(e => fail(s"$dest replied with an error: ${e.getMessage}", e), identity)
 
@@ -85,7 +86,7 @@ abstract class SetClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p)
     assertEquals(send(smismember("s:m", OneOrMore.unsafeFrom(List("a", "z", "b")))), Seq(true, false, true))
     assertEquals(send(smismember("s:none", OneOrMore.unsafeFrom(List("a")))), Seq(false))
     assertEquals(send(spop[String]("s:none", 2)), Seq.empty)
-    assertEquals(send(srandmembers[String]("s:none", 2)), Seq.empty)
+    assertEquals(send(setsOf.srandmembers[String]("s:none", 2)), Seq.empty)
   }
 
   test(s"a $dest client adds, moves, removes and combines members") {
@@ -102,7 +103,7 @@ abstract class SetClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p)
     assert(!send(sismember("s:x", "z")))
     assertEquals(send(smembers[String]("s:x")).toSet, Set("a", "b", "c"))
     assert(send(srandmember[String]("s:x")).exists(Set("a", "b", "c")))
-    assertEquals(send(srandmembers[String]("s:x", 2)).size, 2)
+    assertEquals(send(setsOf.srandmembers[String]("s:x", 2)).size, 2)
 
     val ks = TwoOrMoreKeys.unsafeFrom(List(Key("s:x"), Key("s:y")))
     assertEquals(send(sdiff[String](ks)), Seq("a"))

@@ -939,6 +939,7 @@ final class VersionImportsSpec extends BaseSpec {
       import laserdisc.redis_8_10.*
       val all = georadius(k, c, NonNegDouble(10d), protocol.GeoP.Unit.kilometers, protocol.GeoP.RadiusMode.all)
       assertEquals(all.decode(Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), coords)), v), found)
+      assert(geodist(k, Key("a"), Key("b")).decode(Dbl(0.5), v).isLeft)
     }
   }
 
@@ -953,6 +954,7 @@ final class VersionImportsSpec extends BaseSpec {
       assertEquals(zinterwithscores[String](ks).decode(flat, v), Seq("a" -> 4d))
       assertEquals(zunionwithscores[String](ks).decode(flat, v), Seq("a" -> 4d))
       assertEquals(zpopmax[String](Key("a")).decode(nested, v), Some("a" -> 4d))
+      assert(zinterwithscores[String](ks).decode(nested, v).isLeft)
       // ZRANDMEMBER's member in an array of one, or nil, under either protocol
       assertEquals(zrandmember[String](Key("a")).decodeRESP2(Arr(Bulk("a"))), Some("a"))
       assertEquals(zrandmember[String](Key("a")).decodeRESP2(NullBulk), None)

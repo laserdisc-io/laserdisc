@@ -455,23 +455,40 @@ object RESPDecErr {
     * the rest, however big the reply is
     */
   private[laserdisc] final def shown(a: Any): String = {
-    val out                                        = new java.lang.StringBuilder
-    def full: Boolean                              = out.length > MaxLength
-    def add(s: String): Unit                       = if (!full) { out.append(s, 0, math.min(s.length, MaxLength + 1 - out.length)); () }
-    def wrapped(name: String, inner: =>Unit): Unit = { add(s"$name("); inner; add(")") }
-    def all(elements: List[Any]): Unit             = {
+    val out                  = new java.lang.StringBuilder
+    def full: Boolean        = out.length > MaxLength
+    def add(s: String): Unit =
+      if (!full) {
+        out.append(s, 0, math.min(s.length, MaxLength + 1 - out.length))
+        ()
+      }
+    def wrapped(name: String, inner: =>Unit): Unit = {
+      add(s"$name(")
+      inner
+      add(")")
+    }
+    def all[A](elements: List[A])(one: A => Unit): Unit = {
       val each = elements.iterator
-      if (each.hasNext) go(each.next())
-      while (!full && each.hasNext) { add(COMMA); go(each.next()) }
+      if (each.hasNext) one(each.next())
+      while (!full && each.hasNext) {
+        add(COMMA)
+        one(each.next())
+      }
+    }
+    def entry(pair: (RESP, RESP)): Unit = {
+      val (key, value) = pair
+      go(key)
+      add(" -> ")
+      go(value)
     }
     def go(a: Any): Unit =
       if (!full) a match {
         case bulk: Bulk             => wrapped("Bulk", add(new String(bulk.bytes.take(MaxLength.toLong + 1L).toArray, UTF_8)))
-        case Arr(elements)          => wrapped("Arr", all(elements))
-        case Uniq(elements)         => wrapped("Uniq", all(elements))
-        case Push(elements)         => wrapped("Push", all(elements))
-        case Dict(entries)          => wrapped("Dict", all(entries.flatMap { case (key, value) => List(key, value) }))
-        case Verbatim(format, text) => wrapped("Verbatim", { add(format); add(COMMA); add(text) })
+        case Arr(elements)          => wrapped("Arr", all(elements)(go))
+        case Uniq(elements)         => wrapped("Uniq", all(elements)(go))
+        case Push(elements)         => wrapped("Push", all(elements)(go))
+        case Dict(pairs)            => wrapped("Dict", all(pairs)(entry))
+        case Verbatim(format, text) => wrapped("Verbatim", all(List(format, text))(add))
         case Str(value)             => wrapped("Str", add(value))
         case Err(message)           => wrapped("Err", add(message))
         case one: OneOf[?]          => go(one.value)
@@ -479,7 +496,11 @@ object RESPDecErr {
         case other                  => add(other.toString)
       }
     go(a)
-    if (full) { out.setLength(MaxLength); out.append('…'); () }
+    if (full) {
+      out.setLength(MaxLength)
+      out.append('…')
+      ()
+    }
     out.toString
   }
 }

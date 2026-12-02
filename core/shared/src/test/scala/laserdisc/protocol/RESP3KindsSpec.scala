@@ -47,7 +47,7 @@ final class RESP3KindsSpec extends BaseSpec {
     assertLeftEquals(
       RESPRead[Dict.Of[Bulk, Bulk], Map[String, Int]].read(Dict(List(Bulk("a") -> Bulk("x")))),
       RESPDecErr(
-        "RESP type(s) matched but failed to deserialize correctly with error Read[Dict.Of, Seq] error in the second element of pair 1: Read Error: expected Bulk(Int) but was Bulk(x), reading Dict(Bulk(a),Bulk(x))"
+        "RESP type(s) matched but failed to deserialize correctly with error Read[Dict.Of, Seq] error in the second element of pair 1: Read Error: expected Bulk(Int) but was Bulk(x), reading Dict(Bulk(a) -> Bulk(x))"
       )
     )
   }

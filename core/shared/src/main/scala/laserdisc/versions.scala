@@ -533,7 +533,7 @@ trait ClientDragonfly2_0
     with ClientDragonflyKillCommands
     with ClientDragonflyTrackingCommands
     with ClientInfoDragonflyCommands
-trait LatencyDragonfly2_0 extends LatencyLatestCommands with LatencyHistogramCommands
+trait LatencyDragonfly2_0 extends LatencyLatestCommands with LatencyHistogramDragonflyCommands
 
 trait ServerDragonfly2_0 extends ServerCoreP with ServerShutdownDragonflyP with ServerInfoManyP with ServerTimeDragonflyP {
   override val servertypes: ServerTypesDragonfly2_0 = new ServerTypesDragonfly2_0 {}

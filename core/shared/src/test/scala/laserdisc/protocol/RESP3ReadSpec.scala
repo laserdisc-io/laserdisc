@@ -24,7 +24,8 @@ package protocol
 
 import laserdisc.auto.*
 
-// each command reads what protocol 3 sends as it reads what protocol 2 sends for the same: the replies are as Redis 8.10 sends them
+// each command reads what RESP3 sends, under RESP3, as it reads what RESP2 sends for the same, under RESP2, and each only takes its own
+// protocol's reply: the replies are as Redis 8.10 sends them
 final class RESP3ReadSpec extends BaseSpec {
   private val v = laserdisc.redis_8_10
   import v.*
@@ -33,12 +34,14 @@ final class RESP3ReadSpec extends BaseSpec {
 
   private def same[A](protocol: Protocol.Single[A])(resp2: RESP, resp3: RESP): Unit = {
     val two   = protocol.decodeRESP2(resp2)
-    val three = protocol.decodeRESP2(resp3)
-    assert(two.isRight, s"protocol 2: $two")
-    assertEquals(three, two, s"protocol 3's $resp3 against protocol 2's $resp2")
+    val three = protocol.decode(resp3, RESPVersion.RESP3)
+    assert(two.isRight, s"RESP2: $two")
+    assertEquals(three, two, s"RESP3's $resp3 against RESP2's $resp2")
+    assert(protocol.decodeRESP2(resp3).isLeft, s"RESP3's $resp3 under RESP2")
+    assert(protocol.decode(resp2, RESPVersion.RESP3).isLeft, s"RESP2's $resp2 under RESP3")
   }
 
-  test("a double is read as protocol 2's text of it, infinite ones too") {
+  test("a double is read as RESP2's text of it, infinite ones too") {
     same(zscore("z", "a"))(Bulk("1.5"), Dbl(1.5))
     same(zscore("z", "a"))(Bulk("2"), Dbl(2d))
     same(zscore("z", "a"))(Bulk("inf"), Dbl(Double.PositiveInfinity))
@@ -46,7 +49,7 @@ final class RESP3ReadSpec extends BaseSpec {
     same(zrankwithscore("z", "a"))(Arr(Num(1L), Bulk("20")), Arr(Num(1L), Dbl(20d)))
   }
 
-  test("the null is read as protocol 2's null bulk string or null array, as each command expects") {
+  test("the nil is read as RESP2's null bulk string or null array, as each command expects") {
     same(get[String]("k"))(NullBulk, NullReply)
     same(zscore("z", "a"))(NullBulk, NullReply)
     same(zrankwithscore("z", "a"))(NilArr, NullReply)
@@ -56,17 +59,12 @@ final class RESP3ReadSpec extends BaseSpec {
     )
   }
 
-  test("a map is read as its keys and values one after the other") {
+  test("a map is read as RESP2's keys and values one after the other") {
     same(hgetall[Map[String, String]]("h"))(Arr(bulks("a", "1", "b", "2")), Dict(List(Bulk("a") -> Bulk("1"), Bulk("b") -> Bulk("2"))))
     same(hgetall[Seq[(String, String)]]("h"))(Arr(Nil), Dict(Nil))
   }
 
-  test("a map is read as an array of its entries where an array of pairs is expected, as XREAD's streams") {
-    val streams = Protocol("XREAD", "x").as[Arr.Of[Arr.AsTuple[Bulk *: Arr.Of[Bulk] *: EmptyTuple]], Seq[KV[Seq[String]]]]
-    same(streams)(Arr(Arr(Bulk("s"), Arr(bulks("1-1", "2-1")))), Dict(List(Bulk("s") -> Arr(bulks("1-1", "2-1")))))
-  }
-
-  test("pairs sent as arrays of two are read as pairs") {
+  test("pairs sent as arrays of two are read as RESP2's pairs") {
     same(zrangewithscores[String]("z", 0L, -1L))(
       Arr(bulks("x", "1.5", "y", "2")),
       Arr(Arr(Bulk("x"), Dbl(1.5)), Arr(Bulk("y"), Dbl(2d)))
@@ -75,21 +73,17 @@ final class RESP3ReadSpec extends BaseSpec {
     same(hrandfieldswithvalues[String]("h", 2))(Arr(bulks("a", "1", "b", "2")), Arr(Arr(bulks("a", "1")), Arr(bulks("b", "2"))))
   }
 
-  test("a set is read as an array") {
+  test("a set is read as RESP2's array") {
     same(smembers[String]("s"))(Arr(bulks("m", "n")), Uniq(bulks("m", "n")))
   }
 
-  test("a verbatim string and a big number are read as text, and a boolean as 1 or 0") {
-    same(Protocol("INFO", "server").as[Bulk, String])(
+  test("a verbatim string is read as text, and a boolean as 1 or 0, by a command that says RESP3 sends them") {
+    same(Protocol("INFO", "server").as[Bulk, String].whenRESP3[Verbatim])(
       Bulk("# Server\r\nredis_version:8.10.3"),
       Verbatim("txt", "# Server\r\nredis_version:8.10.3")
     )
-    same(Protocol("DEBUG", "PROTOCOL" *: "bignum" *: EmptyTuple).as[Bulk, String])(
-      Bulk("1234567999999999999999999999999999999"),
-      BigNum(BigInt("1234567999999999999999999999999999999"))
-    )
-    same(Protocol("EVAL", "return true" *: 0 *: EmptyTuple).as[Num, Boolean])(Num(1L), Bool(true))
-    same(Protocol("EVAL", "return false" *: 0 *: EmptyTuple).as[Num, Boolean])(Num(0L), Bool(false))
+    same(eval[Num, Boolean]("return true").whenRESP3[Bool])(Num(1L), Bool(true))
+    same(eval[Num, Boolean]("return false").whenRESP3[Bool])(Num(0L), Bool(false))
   }
 
   test("EXEC's nil, when a watched key changed, is read as nothing having run, only as each protocol sends it") {

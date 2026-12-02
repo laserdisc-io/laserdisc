@@ -1454,7 +1454,9 @@ trait StreamReadGroupClaimP extends Features {
       keys: OneOrMoreKeys,
       minIdleMilliseconds: NonNegLong
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
-    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, Nil, Nil)).as(using maybeClaimed[A])
+    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, Nil, Nil))
+      .as(using maybeClaimed[A])
+      .whenRESP3(using StreamP.maybeClaimedRESP3[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1462,7 +1464,9 @@ trait StreamReadGroupClaimP extends Features {
       minIdleMilliseconds: NonNegLong,
       count: PosLong
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
-    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, countParams(count), Nil)).as(using maybeClaimed[A])
+    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, countParams(count), Nil))
+      .as(using maybeClaimed[A])
+      .whenRESP3(using StreamP.maybeClaimedRESP3[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1472,6 +1476,7 @@ trait StreamReadGroupClaimP extends Features {
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
     Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, Nil, List(Show[NoAck].show(noAck))))
       .as(using maybeClaimed[A])
+      .whenRESP3(using StreamP.maybeClaimedRESP3[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1482,6 +1487,7 @@ trait StreamReadGroupClaimP extends Features {
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
     Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, countParams(count), List(Show[NoAck].show(noAck))))
       .as(using maybeClaimed[A])
+      .whenRESP3(using StreamP.maybeClaimedRESP3[A])
 }
 
 /** XREAD and XREADGROUP with MAXCOUNT and MAXSIZE: Redis 8.10 */
@@ -1493,13 +1499,17 @@ trait StreamReadLimitsP extends Features {
 
   /** The streams' entries after the given ids, by stream, up to the limits for the whole read, or `None` when none of them has any */
   final def xread[A: Read[Bulk, _]](streams: OneOrMore[(Key, From)], limits: ReadLimits): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
-    Protocol("XREAD", limits.params ++ streamsParams(streams)(_.param)).as(using maybeStreams[A])
+    Protocol("XREAD", limits.params ++ streamsParams(streams)(_.param))
+      .as(using maybeStreams[A])
+      .whenRESP3(using StreamP.maybeStreamsRESP3[A])
   final def xread[A: Read[Bulk, _]](
       streams: OneOrMore[(Key, From)],
       count: PosLong,
       limits: ReadLimits
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
-    Protocol("XREAD", limits.withCount(count) ++ streamsParams(streams)(_.param)).as(using maybeStreams[A])
+    Protocol("XREAD", limits.withCount(count) ++ streamsParams(streams)(_.param))
+      .as(using maybeStreams[A])
+      .whenRESP3(using StreamP.maybeStreamsRESP3[A])
 
   private final def group(group: Key, consumer: Key): List[String] = List("GROUP", group.value, consumer.value)
 
@@ -1512,7 +1522,9 @@ trait StreamReadLimitsP extends Features {
       streams: OneOrMore[(Key, GroupFrom)],
       limits: ReadLimits
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
-    Protocol("XREADGROUP", this.group(group, consumer) ++ limits.params ++ streamsParams(streams)(_.param)).as(using maybeStreams[A])
+    Protocol("XREADGROUP", this.group(group, consumer) ++ limits.params ++ streamsParams(streams)(_.param))
+      .as(using maybeStreams[A])
+      .whenRESP3(using StreamP.maybeStreamsRESP3[A])
   final def xreadgroup[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1522,6 +1534,7 @@ trait StreamReadLimitsP extends Features {
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREADGROUP", this.group(group, consumer) ++ limits.withCount(count) ++ streamsParams(streams)(_.param))
       .as(using maybeStreams[A])
+      .whenRESP3(using StreamP.maybeStreamsRESP3[A])
   final def xreadgroup[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1531,6 +1544,7 @@ trait StreamReadLimitsP extends Features {
   ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREADGROUP", this.group(group, consumer) ++ limits.params ++ (Show[NoAck].show(noAck) :: streamsParams(streams)(_.param)))
       .as(using maybeStreams[A])
+      .whenRESP3(using StreamP.maybeStreamsRESP3[A])
   final def xreadgroup[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1542,7 +1556,7 @@ trait StreamReadLimitsP extends Features {
     Protocol(
       "XREADGROUP",
       this.group(group, consumer) ++ limits.withCount(count) ++ (Show[NoAck].show(noAck) :: streamsParams(streams)(_.param))
-    ).as(using maybeStreams[A])
+    ).as(using maybeStreams[A]).whenRESP3(using StreamP.maybeStreamsRESP3[A])
 
   /** XREADGROUP with CLAIM, up to the limits for the whole read */
   final def xreadgroupclaim[A: Read[Bulk, _]](
@@ -1552,7 +1566,9 @@ trait StreamReadLimitsP extends Features {
       minIdleMilliseconds: NonNegLong,
       limits: ReadLimits
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
-    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, limits.params, Nil)).as(using maybeClaimed[A])
+    Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, limits.params, Nil))
+      .as(using maybeClaimed[A])
+      .whenRESP3(using StreamP.maybeClaimedRESP3[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1563,6 +1579,7 @@ trait StreamReadLimitsP extends Features {
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
     Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, limits.withCount(count), Nil))
       .as(using maybeClaimed[A])
+      .whenRESP3(using StreamP.maybeClaimedRESP3[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1573,6 +1590,7 @@ trait StreamReadLimitsP extends Features {
   ): Single[Option[Seq[KV[Seq[ClaimedEntry[A]]]]]] =
     Protocol("XREADGROUP", claimParams(group, consumer, minIdleMilliseconds, keys, limits.params, List(Show[NoAck].show(noAck))))
       .as(using maybeClaimed[A])
+      .whenRESP3(using StreamP.maybeClaimedRESP3[A])
   final def xreadgroupclaim[A: Read[Bulk, _]](
       group: Key,
       consumer: Key,
@@ -1585,7 +1603,7 @@ trait StreamReadLimitsP extends Features {
     Protocol(
       "XREADGROUP",
       claimParams(group, consumer, minIdleMilliseconds, keys, limits.withCount(count), List(Show[NoAck].show(noAck)))
-    ).as(using maybeClaimed[A])
+    ).as(using maybeClaimed[A]).whenRESP3(using StreamP.maybeClaimedRESP3[A])
 }
 
 /** XGROUP CREATE and XGROUP SETID with ENTRIESREAD: Redis 7.0 */

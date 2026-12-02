@@ -251,6 +251,7 @@ final class ClusterManagementPSpec extends BaseSpec with ClusterP with ServerBac
     }
     // the others send the id as a bulk string, and RESP3's verbatim text
     assert(redis_8_10.cluster.myid.decode(Str(nodeId.value), RESPVersion.RESP2).isLeft)
+    assert(dragonfly_2_0.cluster.clusterinfo.decode(Verbatim("txt", "cluster_state:ok"), RESPVersion.RESP3).isLeft)
     assert(redis_8_10.cluster.clusterinfo.decode(Bulk("cluster_state:ok"), RESPVersion.RESP3).isLeft)
   }
 }

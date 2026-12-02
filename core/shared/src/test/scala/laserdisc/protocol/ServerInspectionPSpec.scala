@@ -224,6 +224,7 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
     assertEquals(redis_8_10.command.info(get).decode(Arr(reply(Uniq(Nil)), NullReply), v), Seq(Some(expected), None))
     assert(redis_8_10.command.info(get).decode(Arr(reply(Arr(Nil))), v).isRight)
     assertEquals(valkey_9_1.command.info(get).decode(Arr(reply(Arr(Nil)), NullReply), v), Seq(Some(expected), None))
+    assert(valkey_9_1.command.info(get).decode(Arr(reply(Uniq(Nil))), v).isLeft)
     // RESP2's arrays and nil aren't RESP3's
     assert(redis_8_10.command.info(get).decode(Arr(NullBulk), v).isLeft)
     val keydb = Arr(Bulk("get"), Num(2L), Uniq(List(Str("readonly"))), Num(1L), Num(1L), Num(1L), Uniq(List(Str("@read"))))
@@ -264,6 +265,7 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
         doc.arguments.map(a => a.name -> a.flags) == Seq("key" -> Seq("optional")) && doc.subcommands.map(_.name) == Seq("x|help")
       case _ => false
     }
+    assert(command.docs(OneOrMore.unsafeFrom(List(Key("x")))).decodeRESP2(docs).isLeft)
     val lmove = redis_8_10.lists.lmove[String](
       Key("a"),
       Key("b"),

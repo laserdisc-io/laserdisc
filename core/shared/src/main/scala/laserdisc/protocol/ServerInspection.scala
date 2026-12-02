@@ -904,6 +904,16 @@ trait LatencyHistogramCommands extends Features {
       .whenRESP3(using RESPRead.instance(ServerInspection.latencyHistogramsRESP3))
 }
 
+/** LATENCY HISTOGRAM as Dragonfly replies: an array, under either protocol */
+trait LatencyHistogramDragonflyCommands extends LatencyHistogramCommands {
+  import ServerInspection.LatencyHistogram
+
+  override val histogram: Single[Map[String, LatencyHistogram]] =
+    Protocol("LATENCY", "HISTOGRAM").as(using RESPRead.instance(ServerInspection.latencyHistograms))
+  override def histogram(commands: OneOrMore[Key]): Single[Map[String, LatencyHistogram]] =
+    Protocol("LATENCY", "HISTOGRAM" :: commands.value.map(_.value)).as(using RESPRead.instance(ServerInspection.latencyHistograms))
+}
+
 /** COMMAND without GETKEYS: Redis 6.2 */
 trait CommandCoreCommands extends Features {
   import ServerInspection.CommandInfo6_2

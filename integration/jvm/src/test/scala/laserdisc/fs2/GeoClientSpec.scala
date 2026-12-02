@@ -86,7 +86,7 @@ abstract class GeoClientSpec(p: Port, dest: String, geoOf: laserdisc.protocol.Ge
     assertEquals(send(geosearch("g:s", nearCatania, Direction.asc, GeoCount.closest(1))), Seq(Key("Catania")))
     assertEquals(send(geosearch("g:s", nearCatania, GeoCount.any(1))).size, 1)
     assertEquals(
-      send(geosearch("g:s", nearCatania, Direction.asc, GeoCount.closest(1), GeoRadiusMode.distance)).map(_.key),
+      send(geoOf.geosearch("g:s", nearCatania, Direction.asc, GeoCount.closest(1), GeoRadiusMode.distance)).map(_.key),
       Seq(Key("Catania"))
     )
 

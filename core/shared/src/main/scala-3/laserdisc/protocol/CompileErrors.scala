@@ -74,8 +74,10 @@ object CompileErrors {
         for (j <- start + 1 until end.max(start + 1)) text(j) match {
           case '(' | '[' | '{' => d += 1
           case ')' | ']' | '}' => d -= 1
-          case ',' if d == 0   => args += text.substring(from, j).trim; from = j + 1
-          case _               => ()
+          case ',' if d == 0   =>
+            args += text.substring(from, j).trim
+            from = j + 1
+          case _ => ()
         }
         if (end > start) args += text.substring(from, end).trim
         args.result()

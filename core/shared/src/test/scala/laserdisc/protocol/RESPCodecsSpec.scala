@@ -256,7 +256,10 @@ final class RESPCodecsSpec extends BaseSpec {
     assertEquals(s",1.23e+300$CRLF".RESP, Dbl(1.23e300))
     assertEquals(s",inf$CRLF".RESP, Dbl(Double.PositiveInfinity))
     assertEquals(s",-inf$CRLF".RESP, Dbl(Double.NegativeInfinity))
-    assert(s",nan$CRLF".RESP.exists { case Dbl(d) => d.isNaN; case _ => false })
+    assert(s",nan$CRLF".RESP.exists {
+      case Dbl(d) => d.isNaN
+      case _      => false
+    })
     assertLeftEquals(s",one$CRLF".RESP.leftMap(_.messageWithContext), "Expected double but found one")
   }
 

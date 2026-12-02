@@ -171,7 +171,11 @@ final class DragonflyPSpec extends BaseSpec with DragonflyP {
     assertEquals(dragonfly_2_0.acl.getuser(a).decode(reply, RESPVersion.RESP3).map(_.map(_.keys)), Some(""))
     assertEquals(dragonfly_2_0.acl.getuser(a).decode(NullReply, RESPVersion.RESP3), None)
     assert(dragonfly_2_0.acl.getuser(a).decode(NullBulk, RESPVersion.RESP3).isLeft)
-    assert(dragonfly_2_0.acl.getuser(a).decodeRESP2(Arr(reply.elements.map { case Str(s) => Bulk(s); case other => other })).isLeft)
+    val inBulks = Arr(reply.elements.map {
+      case Str(s) => Bulk(s)
+      case other  => other
+    })
+    assert(dragonfly_2_0.acl.getuser(a).decodeRESP2(inBulks).isLeft)
     // a password and keys may be an empty array, the commands and channels are always rules
     val noCommands = Arr(reply.elements.updated(5, Arr(Nil)))
     assert(dragonfly_2_0.acl.getuser(a).decodeRESP2(noCommands).isLeft)

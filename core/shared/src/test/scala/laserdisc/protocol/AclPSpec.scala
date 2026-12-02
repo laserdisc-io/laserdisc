@@ -204,7 +204,10 @@ final class AclPSpec extends BaseSpec with ServerP {
     assert(dragonfly_2_0.acl.log.decodeRESP2(Arr(Arr(Str("reason"), Str("AUTH")))).isLeft)
     // the same under RESP3, and only in simple strings
     assertEquals(dragonfly_2_0.acl.log.decode(Arr(entry("AUTH", 17L)), RESPVersion.RESP3).map(_.map(_.createdAt)), Seq(17L))
-    val inBulks = Arr(entry("AUTH", 17L).elements.map { case Str(s) => Bulk(s); case other => other })
+    val inBulks = Arr(entry("AUTH", 17L).elements.map {
+      case Str(s) => Bulk(s)
+      case other  => other
+    })
     assert(dragonfly_2_0.acl.log.decodeRESP2(Arr(inBulks)).isLeft)
   }
 

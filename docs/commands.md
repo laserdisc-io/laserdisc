@@ -142,6 +142,8 @@ string, `Num` an integer, `Arr` an array, `Err` an error, and `NullBulk` and
 A [client speaking RESP3](client.md#resp2-and-resp3) also gets `Dict`, a map,
 `Uniq`, a set, `Dbl`, a decimal, `Bool`, `BigNum`, a big integer, `Verbatim`,
 text, and `NullReply`, nil. Commands read them into the same types as before.
+To read your own, `OrNull[Bulk]` is a string or RESP3's nil, as `OrNullBulk[Bulk]`
+is under RESP2.
 
 ## Your own types
 
@@ -196,8 +198,25 @@ val expireMember: Protocol[Long] = Protocol("EXPIREMEMBER", "tags" *: "old" *: 1
 
 Each argument is written with its `Show`.
 
+A [client speaking RESP3](client.md#resp2-and-resp3) reads the reply the same
+way, unless the command replies differently under RESP3. Then give the RESP3
+kind with `whenRESP3`:
+
+```scala mdoc:compile-only
+import laserdisc.*
+
+// pairs under RESP2, and a map under RESP3
+val config: Protocol[Map[String, String]] =
+  Protocol("CONFIG", "GET" *: "maxmemory*" *: EmptyTuple)
+    .as[Arr.OfPairs[Bulk, Bulk], Map[String, String]]
+    .whenRESP3[Dict.Of[Bulk, Bulk]]
+```
+
+To read the reply with a `RESPRead` of your own, pass it: `as(using reader)`,
+and `whenRESP3(using reader)`.
+
 For a command that only works with RESP3, use `asRESP3` instead of `as`: only a
-[client speaking RESP3](client.md#resp2-and-resp3) then sends it.
+client speaking RESP3 then sends it.
 
 ## Hashes
 
@@ -292,6 +311,20 @@ its nils, as `NullBulk`s.
 When the script may return nil, say so in the kind: `OrNullBulk[Bulk]` for a
 string, `OrNullBulk[Num]` for a number, and `OrNilArr[Arr.Of[Num]]` for a table.
 Then read it as an `Option`.
+
+Under RESP3, `false` and `nil` come as `NullReply`. On Dragonfly, a decimal
+comes as a `Dbl`, and a table's nils as `NullReply`s. Give the RESP3 kind with
+`whenRESP3`, as for [commands of your own](#commands-of-your-own):
+
+```scala mdoc:compile-only
+import laserdisc.*
+import laserdisc.redis_8_10.*
+
+val keys = OneOrMoreKeys.unsafeFrom(List(Key("a")))
+
+val value: Protocol[Option[String]] =
+  eval[OrNullBulk[Bulk], Option[String]]("return redis.call('GET', KEYS[1])", keys).whenRESP3[OrNull[Bulk]]
+```
 
 Without keys, use `evalargs`, `evalshaargs` or `fcallargs`.
 

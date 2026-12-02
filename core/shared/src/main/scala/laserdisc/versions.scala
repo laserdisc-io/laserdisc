@@ -490,7 +490,7 @@ trait Valkey9_1 extends Valkey9_0 with ClusterValkey9_1 with HashesValkey9_1 wit
 
 /** Dragonfly's commands by family */
 // made of the features Dragonfly accepts, checked one by one, as its COMMAND DOCS doesn't say
-trait ClusterDragonfly2_0 extends ClusterCoreP with ClusterShardsCoreP
+trait ClusterDragonfly2_0 extends ClusterDragonflyP
 trait GeoDragonfly2_0     extends Geo6_2 with GeoDragonflyP
 trait HashesDragonfly2_0
     extends HashBaseP

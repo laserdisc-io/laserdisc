@@ -178,4 +178,79 @@ final class ClusterManagementPSpec extends BaseSpec with ClusterP with ServerBac
     assertEquals(backup.status.decodeRESP2(reply), BackupStatus("snapshotting", "", 1793584993L, 0L))
     assertEquals(backup.list.decodeRESP2(Arr(Nil)), Seq.empty)
   }
+
+  test("The Cluster protocol reads shards, links, slot stats, migrations and the backup status as RESP3 sends them, as maps") {
+    val v                    = RESPVersion.RESP3
+    def node(endpoint: RESP) = Dict(
+      List(
+        Bulk("id")                 -> Bulk(nodeId.value),
+        Bulk("port")               -> Num(7100L),
+        Bulk("ip")                 -> Bulk("127.0.0.1"),
+        Bulk("endpoint")           -> endpoint,
+        Bulk("hostname")           -> Bulk("my.host.example"),
+        Bulk("role")               -> Bulk("master"),
+        Bulk("replication-offset") -> Num(1871761L),
+        Bulk("health")             -> Bulk("online")
+      )
+    )
+    val shard    = Dict(List(Bulk("slots") -> Arr(Num(0L), Num(16383L)), Bulk("nodes") -> Arr(node(Bulk("127.0.0.1")))))
+    val expected =
+      ShardNode(nodeId.value, "127.0.0.1", Some("127.0.0.1"), "master", "online", 1871761L, Some(7100), None, Some("my.host.example"))
+    assertEquals(redis_8_10.cluster.shards.decode(Arr(shard), v).map(_.map(_.nodes)), Seq(Seq(expected)))
+    val nilEndpoint = Dict(List(Bulk("slots") -> Arr(Num(0L), Num(16383L)), Bulk("nodes") -> Arr(node(NullReply))))
+    assertEquals(redis_8_10.cluster.shards.decode(Arr(nilEndpoint), v).map(_.flatMap(_.nodes.map(_.endpoint))), Seq(None))
+    val valkey = Dict(shard.entries :+ (Bulk("id") -> Bulk("c1b3")))
+    assertEquals(valkey_9_1.cluster.shards.decode(Arr(valkey), v).map(_.map(_.id)), Seq("c1b3"))
+    val link = Dict(
+      List(
+        Bulk("direction")             -> Bulk("to"),
+        Bulk("node")                  -> Bulk(nodeId.value),
+        Bulk("create-time")           -> Num(17L),
+        Bulk("events")                -> Bulk("r"),
+        Bulk("send-buffer-allocated") -> Num(48L),
+        Bulk("send-buffer-used")      -> Num(48L)
+      )
+    )
+    assertEquals(links.decode(Arr(link), v), Seq(ClusterLink("to", nodeId.value, 17L, "r", 48L, 48L)))
+    assertEquals(
+      slotstats(Slot(0), Slot(0)).decode(Arr(Arr(Num(0L), Dict(List(Bulk("key-count") -> Num(0L))))), v),
+      Seq(SlotStats(Slot(0), Map("key-count" -> 0L)))
+    )
+    assert(slotstats(Slot(0), Slot(0)).decode(Arr(Arr(Num(0L), Dict(List(Bulk("key-count") -> Str("0"))))), v).isLeft)
+    // as Redis and Valkey send their migrations: text and whole numbers
+    val inProgress = Dict(List(Bulk("id") -> Bulk("a23d"), Bulk("state") -> Bulk("completed"), Bulk("retries") -> Num(0L)))
+    val read       = Seq(SlotMigration(Map("id" -> "a23d", "state" -> "completed", "retries" -> "0")))
+    assertEquals(migration.status.decode(Arr(inProgress), v), read)
+    assertEquals(getslotmigrations.decode(Arr(inProgress), v), read)
+    assert(getslotmigrations.decodeRESP2(Arr(Arr(Bulk("state"), Str("completed")))).isLeft)
+    val status =
+      Dict(List(Bulk("state") -> Bulk("idle"), Bulk("error") -> Bulk(""), Bulk("start_time") -> Num(0L), Bulk("end_time") -> Num(0L)))
+    assertEquals(backup.status.decode(status, v), BackupStatus("idle", "", 0L, 0L))
+  }
+
+  test("The Cluster protocol reads CLUSTER INFO, NODES, MYID and SHARDS as Dragonfly sends them, under either protocol") {
+    val shard = Arr(
+      Bulk("slots"),
+      Arr(Num(0L), Num(16383L)),
+      Bulk("nodes"),
+      Arr(
+        Arr(
+          bulks("id", nodeId.value, "endpoint", "172.17.0.9", "ip", "172.17.0.9", "port").elements ::: Num(6379L) ::
+            bulks("role", "master", "replication-offset").elements ::: Num(0L) :: bulks("health", "online").elements
+        )
+      )
+    )
+    val line = s"${nodeId.value} 172.17.0.9:6379@16379 myself,master - 0 0 0 connected 0-16383\n"
+    for (version <- List(RESPVersion.RESP2, RESPVersion.RESP3)) {
+      val cluster = dragonfly_2_0.cluster
+      assertEquals(cluster.myid.decode(Str(nodeId.value), version), nodeId)
+      assert(cluster.myid.decode(Bulk(nodeId.value), version).isLeft)
+      assertEquals(cluster.clusterinfo.decode(Bulk("cluster_state:ok"), version).map(_.get[String]("cluster_state")), Right("ok"))
+      assertEquals(cluster.nodes.decode(Bulk(line), version).map(_.nodes.size), 1)
+      assertEquals(cluster.shards.decode(Arr(shard), version).map(_.flatMap(_.nodes.map(_.id))), Seq(nodeId.value))
+    }
+    // the others send the id as a bulk string, and RESP3's verbatim text
+    assert(redis_8_10.cluster.myid.decode(Str(nodeId.value), RESPVersion.RESP2).isLeft)
+    assert(redis_8_10.cluster.clusterinfo.decode(Bulk("cluster_state:ok"), RESPVersion.RESP3).isLeft)
+  }
 }

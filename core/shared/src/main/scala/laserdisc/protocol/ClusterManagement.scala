@@ -29,11 +29,7 @@ object ClusterManagement {
   private[protocol] final val nodeId: Read[Bulk, NodeId] = Read.instancePF("Bulk(NodeId)") { case Bulk(NodeId(id)) => id }
 
   // Dragonfly sends a simple string
-  private[protocol] final val nodeIdOfText: Read[OneOf[Bulk *: Str *: EmptyTuple], NodeId] = {
-    implicit val bulk: Read[Bulk, NodeId] = nodeId
-    implicit val str: Read[Str, NodeId]   = Read.instancePF("Str(NodeId)") { case Str(NodeId(id)) => id }
-    Read[OneOf[Bulk *: Str *: EmptyTuple], NodeId]
-  }
+  private[protocol] final val nodeIdOfStr: Read[Str, NodeId] = Read.instancePF("Str(NodeId)") { case Str(NodeId(id)) => id }
 
   private final val num = Read.num2NonNegLongRead
 
@@ -74,7 +70,7 @@ object ClusterManagement {
     for {
       id       <- f.bulk[String]("id")
       ip       <- f.bulk[String]("ip")
-      endpoint <- f[OrNullBulk[Bulk], Option[String]]("endpoint").map(_.filter(_.nonEmpty))
+      endpoint <- f[OrNullBulk[Bulk], OrNull[Bulk], Option[String]]("endpoint").map(_.filter(_.nonEmpty))
       role     <- f.bulk[String]("role")
       health   <- f.bulk[String]("health")
       offset   <- f.num[Long]("replication-offset")
@@ -86,7 +82,7 @@ object ClusterManagement {
   private final def shard(f: Fields): Either[RESPDecErr, ShardOf7_0] =
     for {
       slots <- f[Arr.OfPairs[Num, Num], Seq[(Slot, Slot)]]("slots")
-      nodes <- f[Records, Seq[ShardNode]]("nodes")
+      nodes <- f[Records, Records3, Seq[ShardNode]]("nodes")
     } yield ShardOf7_0(slots, nodes)
   private implicit final val shard7_0: RecordRead[Shard7_0]             = Read.record("shard")(shard)
   private implicit final val shardValkey9_1: RecordRead[ShardValkey9_1] = Read.record("shard") { f =>
@@ -97,6 +93,9 @@ object ClusterManagement {
   }
   private[protocol] final val shards7_0: Read[Records, Seq[Shard7_0]]             = Read[Records, Seq[Shard7_0]]
   private[protocol] final val shardsValkey9_1: Read[Records, Seq[ShardValkey9_1]] = Read[Records, Seq[ShardValkey9_1]]
+  // as RESP3 sends them, as maps
+  private[protocol] final val shards7_0RESP3: Read[Records3, Seq[Shard7_0]]             = Read[Records3, Seq[Shard7_0]]
+  private[protocol] final val shardsValkey9_1RESP3: Read[Records3, Seq[ShardValkey9_1]] = Read[Records3, Seq[ShardValkey9_1]]
 
   /** A link of CLUSTER LINKS: a connection to (`to`) or from (`from`) another node, with its buffer use in bytes */
   final case class ClusterLink(
@@ -117,7 +116,8 @@ object ClusterManagement {
       used      <- f.num[Long]("send-buffer-used")
     } yield ClusterLink(direction, node, created, events, allocated, used)
   }
-  private[protocol] final val links: Read[Records, Seq[ClusterLink]] = Read[Records, Seq[ClusterLink]]
+  private[protocol] final val links: Read[Records, Seq[ClusterLink]]       = Read[Records, Seq[ClusterLink]]
+  private[protocol] final val linksRESP3: Read[Records3, Seq[ClusterLink]] = Read[Records3, Seq[ClusterLink]]
 
   /** The figures of a slot of CLUSTER SLOT-STATS, by metric name, like `key-count` */
   final case class SlotStats(slot: Slot, metrics: Map[String, Long])
@@ -128,6 +128,13 @@ object ClusterManagement {
     }
   private[protocol] final val slotStats: Read[Arr.Of[Arr.AsTuple[Num *: Arr.OfPairs[Bulk, Num] *: EmptyTuple]], Seq[SlotStats]] =
     Read[Arr.Of[Arr.AsTuple[Num *: Arr.OfPairs[Bulk, Num] *: EmptyTuple]], Seq[SlotStats]]
+  // as RESP3 sends them, with each slot's figures as a map
+  private implicit final val slotStat3: Read[Arr.AsTuple[Num *: Dict.Of[Bulk, Num] *: EmptyTuple], SlotStats] =
+    Read[Arr.AsTuple[Num *: Dict.Of[Bulk, Num] *: EmptyTuple], Slot *: Map[String, Long] *: EmptyTuple].map { case slot *: metrics *: _ =>
+      SlotStats(slot, metrics)
+    }
+  private[protocol] final val slotStatsRESP3: Read[Arr.Of[Arr.AsTuple[Num *: Dict.Of[Bulk, Num] *: EmptyTuple]], Seq[SlotStats]] =
+    Read[Arr.Of[Arr.AsTuple[Num *: Dict.Of[Bulk, Num] *: EmptyTuple]], Seq[SlotStats]]
 
   /** What CLUSTER SLOT-STATS orders slots by. `cpuUsec`, `networkBytesIn` and `networkBytesOut` need the server's
     * `cluster-slot-stats-enabled` setting
@@ -155,14 +162,18 @@ object ClusterManagement {
 
   /** A slot migration of CLUSTER MIGRATION STATUS (Redis) or CLUSTER GETSLOTMIGRATIONS (Valkey), by field name */
   final case class SlotMigration(fields: Map[String, String])
+  // each field is text or a whole number, under RESP3 in a map
+  private implicit final val migrationField: Read[RESP, String] = Read.instancePF("text or a whole number") {
+    case Bulk(v) => v
+    case Num(v)  => Show[Long].show(v)
+  }
   private[protocol] final val slotMigrations: Read[Records, Seq[SlotMigration]] = {
-    implicit val text: Read[RESP, String] = Read.instancePF("text or a whole number") {
-      case Bulk(v) => v
-      case Num(v)  => v.toString
-      case Str(v)  => v
-    }
     implicit val migration: Read[Record, SlotMigration] = Read[Record, Map[String, String]].map(SlotMigration(_))
     Read[Records, Seq[SlotMigration]]
+  }
+  private[protocol] final val slotMigrationsRESP3: Read[Records3, Seq[SlotMigration]] = {
+    implicit val migration: Read[Record3, SlotMigration] = Read[Record3, Map[String, String]].map(SlotMigration(_))
+    Read[Records3, Seq[SlotMigration]]
   }
 
   /** ASYNC and SYNC, for CLUSTER FLUSHSLOT */
@@ -259,13 +270,18 @@ trait ClusterShardsCoreP extends Features {
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("CLUSTER SHARDS")
 
-  val shards: Single[Seq[Shard7_0]] = Protocol("CLUSTER", "SHARDS").as(using RESPRead.instance(ClusterManagement.shards7_0))
+  val shards: Single[Seq[Shard7_0]] =
+    Protocol("CLUSTER", "SHARDS")
+      .as(using RESPRead.instance(ClusterManagement.shards7_0))
+      .whenRESP3(using RESPRead.instance(ClusterManagement.shards7_0RESP3))
 }
 
 /** CLUSTER SHARDS with each shard's id: Valkey 9.1 */
 trait ClusterShardIdP extends ClusterShardsCoreP {
   override val shards: Single[Seq[ClusterManagement.ShardValkey9_1]] =
-    Protocol("CLUSTER", "SHARDS").as(using RESPRead.instance(ClusterManagement.shardsValkey9_1))
+    Protocol("CLUSTER", "SHARDS")
+      .as(using RESPRead.instance(ClusterManagement.shardsValkey9_1))
+      .whenRESP3(using RESPRead.instance(ClusterManagement.shardsValkey9_1RESP3))
 }
 
 trait ClusterShardsP extends ClusterShardsCoreP {
@@ -280,7 +296,10 @@ trait ClusterShardsP extends ClusterShardsCoreP {
   final def delslotsrange(ranges: OneOrMore[(Slot, Slot)]): Single[OK] =
     Protocol("CLUSTER", "DELSLOTSRANGE" :: slotRanges(ranges)).as[Str, OK]
 
-  final val links: Single[Seq[ClusterLink]] = Protocol("CLUSTER", "LINKS").as(using RESPRead.instance(ClusterManagement.links))
+  final val links: Single[Seq[ClusterLink]] =
+    Protocol("CLUSTER", "LINKS")
+      .as(using RESPRead.instance(ClusterManagement.links))
+      .whenRESP3(using RESPRead.instance(ClusterManagement.linksRESP3))
 }
 
 /** CLUSTER MYSHARDID: Redis 7.2 */
@@ -296,38 +315,46 @@ trait ClusterSlotStatsP extends Features {
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("CLUSTER SLOT-STATS: ASC DESC LIMIT ORDERBY SLOTSRANGE")
 
-  private final val stats = RESPRead.instance(ClusterManagement.slotStats)
+  private final val stats  = RESPRead.instance(ClusterManagement.slotStats)
+  private final val stats3 = RESPRead.instance(ClusterManagement.slotStatsRESP3)
 
   /** The figures of each slot from `from` to `to` that this node serves */
   final def slotstats(from: Slot, to: Slot): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "SLOTSRANGE" *: from *: to *: EmptyTuple).as(using stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "SLOTSRANGE" *: from *: to *: EmptyTuple).as(using stats).whenRESP3(using stats3)
 
   /** The figures of this node's slots, ordered by a metric */
   final def slotstats(metric: SlotStatsMetric): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: EmptyTuple).as(using stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: EmptyTuple).as(using stats).whenRESP3(using stats3)
   final def slotstats(metric: SlotStatsMetric, limit: PosInt): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: "LIMIT" *: limit *: EmptyTuple).as(using stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: "LIMIT" *: limit *: EmptyTuple).as(using stats).whenRESP3(using stats3)
   final def slotstats(metric: SlotStatsMetric, direction: Direction): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: direction *: EmptyTuple).as(using stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: direction *: EmptyTuple).as(using stats).whenRESP3(using stats3)
   final def slotstats(metric: SlotStatsMetric, limit: PosInt, direction: Direction): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: "LIMIT" *: limit *: direction *: EmptyTuple).as(using stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: metric *: "LIMIT" *: limit *: direction *: EmptyTuple)
+      .as(using stats)
+      .whenRESP3(using stats3)
 }
 
 /** CLUSTER SLOT-STATS ordered by memory: Redis 8.4 */
 trait ClusterSlotStatsMemoryP extends Features {
   import ClusterManagement.SlotStats
 
-  private final val stats = RESPRead.instance(ClusterManagement.slotStats)
+  private final val stats  = RESPRead.instance(ClusterManagement.slotStats)
+  private final val stats3 = RESPRead.instance(ClusterManagement.slotStatsRESP3)
 
   /** The figures of this node's slots, ordered by the memory they use. This needs the server's `cluster-slot-stats-enabled` setting */
   final val slotstatsbymemory: Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: EmptyTuple).as(using stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: EmptyTuple).as(using stats).whenRESP3(using stats3)
   final def slotstatsbymemory(limit: PosInt): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: "LIMIT" *: limit *: EmptyTuple).as(using stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: "LIMIT" *: limit *: EmptyTuple)
+      .as(using stats)
+      .whenRESP3(using stats3)
   final def slotstatsbymemory(direction: Direction): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: direction *: EmptyTuple).as(using stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: direction *: EmptyTuple).as(using stats).whenRESP3(using stats3)
   final def slotstatsbymemory(limit: PosInt, direction: Direction): Single[Seq[SlotStats]] =
-    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: "LIMIT" *: limit *: direction *: EmptyTuple).as(using stats)
+    Protocol("CLUSTER", "SLOT-STATS" *: "ORDERBY" *: "memory-bytes" *: "LIMIT" *: limit *: direction *: EmptyTuple)
+      .as(using stats)
+      .whenRESP3(using stats3)
 }
 
 /** CLUSTER MIGRATION and TRIMSLOTS: Redis 8.4 */
@@ -350,9 +377,13 @@ trait ClusterMigrationP extends Features {
 
     /** The migrations in progress, or the one with that id */
     val status: Single[Seq[SlotMigration]] =
-      Protocol("CLUSTER", "MIGRATION" :: "STATUS" :: "ALL" :: Nil).as(using RESPRead.instance(ClusterManagement.slotMigrations))
+      Protocol("CLUSTER", "MIGRATION" :: "STATUS" :: "ALL" :: Nil)
+        .as(using RESPRead.instance(ClusterManagement.slotMigrations))
+        .whenRESP3(using RESPRead.instance(ClusterManagement.slotMigrationsRESP3))
     def status(id: Key): Single[Seq[SlotMigration]] =
-      Protocol("CLUSTER", "MIGRATION" :: "STATUS" :: "ID" :: id.value :: Nil).as(using RESPRead.instance(ClusterManagement.slotMigrations))
+      Protocol("CLUSTER", "MIGRATION" :: "STATUS" :: "ID" :: id.value :: Nil)
+        .as(using RESPRead.instance(ClusterManagement.slotMigrations))
+        .whenRESP3(using RESPRead.instance(ClusterManagement.slotMigrationsRESP3))
   }
 
   /** Deletes the keys of the slots in each range from this node */
@@ -408,7 +439,9 @@ trait ClusterSlotMigrationsP extends Features {
 
   /** The migrations in progress and those finished recently */
   final val getslotmigrations: Single[Seq[SlotMigration]] =
-    Protocol("CLUSTER", "GETSLOTMIGRATIONS").as(using RESPRead.instance(ClusterManagement.slotMigrations))
+    Protocol("CLUSTER", "GETSLOTMIGRATIONS")
+      .as(using RESPRead.instance(ClusterManagement.slotMigrations))
+      .whenRESP3(using RESPRead.instance(ClusterManagement.slotMigrationsRESP3))
 
   final val cancelslotmigrations: Single[OK] = Protocol("CLUSTER", "CANCELSLOTMIGRATIONS").as[Str, OK]
 
@@ -431,10 +464,13 @@ trait ServerBackupP extends Features {
   object backup {
     val help: Single[Seq[String]]    = Protocol.help("BACKUP")
     val start: Single[OK]            = Protocol("BACKUP", "START").as[Str, OK]
-    val status: Single[BackupStatus] = Protocol("BACKUP", "STATUS").as(using RESPRead.instance(ClusterManagement.backupStatus))
-    val list: Single[Seq[String]]    = Protocol("BACKUP", "LIST").as[Arr.Of[Bulk], Seq[String]]
-    val seal: Single[OK]             = Protocol("BACKUP", "SEAL").as[Str, OK]
-    val abort: Single[OK]            = Protocol("BACKUP", "ABORT").as[Str, OK]
-    val cleanup: Single[OK]          = Protocol("BACKUP", "CLEANUP").as[Str, OK]
+    val status: Single[BackupStatus] =
+      Protocol("BACKUP", "STATUS")
+        .as(using RESPRead.instance(ClusterManagement.backupStatus))
+        .whenRESP3(using RESPRead.instance(ClusterManagement.backupStatus.resp3))
+    val list: Single[Seq[String]] = Protocol("BACKUP", "LIST").as[Arr.Of[Bulk], Seq[String]]
+    val seal: Single[OK]          = Protocol("BACKUP", "SEAL").as[Str, OK]
+    val abort: Single[OK]         = Protocol("BACKUP", "ABORT").as[Str, OK]
+    val cleanup: Single[OK]       = Protocol("BACKUP", "CLEANUP").as[Str, OK]
   }
 }

@@ -515,4 +515,44 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
       Map(range -> ClusterP.SlotInfoOf6_2(node, Nil))
     )
   }
+
+  test("The Cluster protocol reads CLUSTER INFO, NODES and SLOTS as RESP3 sends them, as verbatim text and with the metadata as a map") {
+    val v = RESPVersion.RESP3
+    assertEquals(
+      clusterinfo.decode(Verbatim("txt", "cluster_state:ok\r\ncluster_size:1"), v).map(_.get[String]("cluster_state")),
+      Right("ok")
+    )
+    assert(clusterinfo.decode(Bulk("cluster_state:ok"), v).isLeft)
+    val line = s"${nodeId.value} 127.0.0.1:7100@17100,my.host.example myself,master - 0 0 4 connected 0-16383\n"
+    assertEquals(nodes.decode(Verbatim("txt", line), v).map(_.nodes.map(_.id)), Seq(nodeId))
+    assert(nodes.decode(Bulk(line), v).isLeft)
+    val reply = Arr(
+      Arr(
+        Num(0L),
+        Num(100L),
+        Arr(Bulk("127.0.0.1"), Num(6379L), Bulk(nodeId.value), Dict(List(Bulk("hostname") -> Bulk("my.host.example")))),
+        Arr(Bulk("127.0.0.1"), Num(6379L), Bulk(nodeId.value), Dict(Nil))
+      )
+    )
+    assertEquals(
+      slots.decode(reply, v).map(_.slots),
+      Map(
+        range -> ClusterSlotInfo(
+          ClusterSlotNode(Some("127.0.0.1"), port, nodeId, Map("hostname" -> "my.host.example")),
+          Seq(ClusterSlotNode(Some("127.0.0.1"), port, nodeId, Map.empty))
+        )
+      )
+    )
+    assertEquals(
+      slots.decode(Arr(Arr(Num(0L), Num(100L), Arr(NullReply, Num(6379L), Bulk(nodeId.value), Dict(Nil)))), v).map(_.slots),
+      Map(range -> ClusterSlotInfo(ClusterSlotNode(None, port, nodeId, Map.empty), Nil))
+    )
+    // as KeyDB and Dragonfly send them, without metadata, on Redis 6.2's import
+    val older = new ClusterBaseP {}
+    assertEquals(
+      older.slots.decode(Arr(Arr(Num(0L), Num(100L), Arr(Bulk("127.0.0.1"), Num(6379L), Bulk(nodeId.value)))), v).map(_.slots),
+      Map(range -> ClusterP.SlotInfoOf6_2(ClusterP.SlotNodeOf6_2(Some("127.0.0.1"), port, nodeId), Nil))
+    )
+    assertEquals(older.slots.decode(reply, v).map(_.slots.keySet), Set(range))
+  }
 }

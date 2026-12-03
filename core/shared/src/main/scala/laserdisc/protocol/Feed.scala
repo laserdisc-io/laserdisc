@@ -34,7 +34,9 @@ final class Feed[A] private[protocol] (
     private[laserdisc] val confirmations: Set[String],
     private[laserdisc] val confirmed: RESP => Option[String],
     private[laserdisc] val message: RESP => Maybe[Option[A]],
-    private[laserdisc] val keptAlive: Boolean = true
+    private[laserdisc] val keptAlive: Boolean = true,
+    // the channel a shard channel's subscription ended for, as the server says when the channel's slot is no longer its own
+    private[laserdisc] val moved: RESP => Option[String] = (_: RESP) => None
 ) {
 
   // what a reply gives the stream: nothing, as for a confirmation, a message, or one that can't be read, also when a reader throws. Only
@@ -151,7 +153,8 @@ object Feed {
           } yield Some(ShardMessage(key, a))
         case resp if confirmation(resp).nonEmpty => Right(None)
         case resp                                => unexpected(resp)
-      }
+      },
+      moved = confirmedAs("sunsubscribe")
     )
   }
 

@@ -29,15 +29,17 @@ import laserdisc.auto.*
 import scala.annotation.tailrec
 import scala.concurrent.duration.*
 
-final class RedisShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7200), LiveServers.redis, saysEveryNode = true)
+final class RedisShardedClusterSpec
+    extends ShardedClusterSpec(LiveServers.port(7200), LiveServers.redis, saysEveryNode = true, shards = true)
 
-// KeyDB doesn't say which commands are meant for every node
-final class KeyDbShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7210), redis_6_2, saysEveryNode = false)
+// KeyDB doesn't say which commands are meant for every node, and has no shard channels
+final class KeyDbShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7210), redis_6_2, saysEveryNode = false, shards = false)
 
-final class ValkeyShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7220), LiveServers.valkey, saysEveryNode = true)
+final class ValkeyShardedClusterSpec
+    extends ShardedClusterSpec(LiveServers.port(7220), LiveServers.valkey, saysEveryNode = true, shards = true)
 
 // three masters sharing the slots, made a cluster as their container starts, which the tests may begin before it has done
-abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boolean) extends LaserdiscFs2Suite(p) {
+abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boolean, shards: Boolean) extends LaserdiscFs2Suite(p) {
   import server.*
 
   private val ports = List(p, Port.unsafeFrom(p.value + 1), Port.unsafeFrom(p.value + 2))
@@ -156,6 +158,50 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
       .timeout(10.seconds)
       .unsafeRunSync()(using runtime)
     assertEquals(popped, Right(Some(KV(Key("foo"), "x"))))
+  }
+
+  // the shard channel c is in slot 7365, which the second master serves
+  private val channel                = OneOrMoreKeys.unsafeFrom(List(Key("c")))
+  private def publish(value: String) = IO(send(laserdisc.redis_7_0.spublish("c", value)))
+
+  // every master is told that the third serves c's slot, which has no keys, or the second again
+  private def moveSlotOfC(toThird: Boolean): Unit = {
+    val ids  = ports.map(port => LiveServers.connector.to("127.0.0.1", port, cluster = ClusterMode.Standalone).use(_.send(cluster.myid)))
+    val all  = ids.sequence.unsafeRunSync()(using runtime).map(_.fold(e => fail(e.getMessage), identity))
+    val goes = if (toThird) all(2) else all(1)
+    ports.reverse.foreach { port =>
+      val set = cluster.setslot(Slot(7365), cluster.clustertypes.ClusterSetSlotMode.node, goes)
+      assertEquals(client.node(RedisAddress("127.0.0.1", port)).send(set).unsafeRunSync()(using runtime), Right(OK))
+    }
+  }
+
+  test("a shard channel's subscription opened on a master that doesn't serve its slot follows MOVED to the one that does") {
+    assume(shards, "no shard channels")
+    ready
+    val read = RedisSubscriber[IO].to("127.0.0.1", p, laserdisc.redis_7_0.ssubscribe[String](channel)).use { messages =>
+      messages.take(1).compile.toList.start.flatMap(reading => IO.sleep(300.millis) >> publish("x") >> reading.joinWithNever)
+    }
+    assertEquals(read.timeout(10.seconds).unsafeRunSync()(using runtime), List(Right(protocol.Feed.ShardMessage(Key("c"), "x"))))
+  }
+
+  test("a subscriber resubscribing follows a shard channel whose slot the cluster moved, saying so in its stream") {
+    assume(shards, "no shard channels")
+    ready
+    send(del("c"))
+    val subscribing = RedisSubscriber[IO].resubscribing.to("127.0.0.1", p, laserdisc.redis_7_0.ssubscribe[String](channel))
+    val read        = subscribing.use { messages =>
+      messages.take(2).compile.toList.start.flatMap { reading =>
+        IO.sleep(300.millis) >> IO(moveSlotOfC(toThird = true)) >> IO.sleep(1.second) >> publish("y") >> reading.joinWithNever
+      }
+    }
+    val result = read.timeout(15.seconds).attempt.unsafeRunSync()(using runtime)
+    moveSlotOfC(toThird = false)
+    result match {
+      case Right(List(Left(protocol.Feed.Unreadable(moved, _)), message)) =>
+        assertEquals(moved, ShardChannelMoved("c"))
+        assertEquals(message, Right(protocol.Feed.ShardMessage(Key("c"), "y")))
+      case other => fail(s"expected the move then y, got $other")
+    }
   }
 
   test("a client of one node sends to it as it is, so a master that doesn't serve a key's slot says where it's served") {

@@ -38,7 +38,7 @@ import scala.concurrent.duration.*
 // the master that serves its keys' slot, and again where the cluster says when the slot has moved. The first batch finds out which
 private[fs2] object ClusterRouter {
   // how many times a command is sent again where the cluster says, before its caller gets the last redirection as its reply
-  private final val MaxRedirections = 5
+  private[fs2] final val MaxRedirections = 5
 
   // how long a command waits to be sent again when the cluster can't run it while its slot moves
   private final val TryAgainAfter = 100.millis

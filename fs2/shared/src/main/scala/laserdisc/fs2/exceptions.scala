@@ -127,6 +127,13 @@ final case class EveryNodeCommandRefused(command: String)
       false
     )
 
+/** The subscription to the shard channel `channel` ended, as the cluster moved the channel's slot to another node: messages published since
+  * may be lost. Opening the subscription again follows the cluster to that node, and a subscriber opened with `resubscribing` does it on
+  * its own, giving this in its stream in place of what may have been lost
+  */
+final case class ShardChannelMoved(channel: String)
+    extends RuntimeException(s"The subscription to $channel ended, as the cluster moved its slot to another node", null, true, false)
+
 /** The client was opened with `ClusterMode.Cluster`, and the server refused CLUSTER SLOTS, as one that doesn't run as a cluster does, with
   * `reason`
   */

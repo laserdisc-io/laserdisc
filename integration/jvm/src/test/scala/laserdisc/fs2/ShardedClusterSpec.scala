@@ -29,8 +29,14 @@ import laserdisc.auto.*
 import scala.annotation.tailrec
 import scala.concurrent.duration.*
 
+// Redis 6.2 doesn't say which commands are meant for every node either, and has no shard channels
 final class RedisShardedClusterSpec
-    extends ShardedClusterSpec(LiveServers.port(7200), LiveServers.redis, saysEveryNode = true, shards = true)
+    extends ShardedClusterSpec(
+      LiveServers.port(7200),
+      LiveServers.redis,
+      saysEveryNode = LiveServers.redis ne redis_6_2,
+      shards = LiveServers.redis ne redis_6_2
+    )
 
 // KeyDB doesn't say which commands are meant for every node, and has no shard channels
 final class KeyDbShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7210), redis_6_2, saysEveryNode = false, shards = false)

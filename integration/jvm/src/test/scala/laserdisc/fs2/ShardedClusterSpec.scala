@@ -79,6 +79,25 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2) extends LaserdiscFs2
     assertEquals(send(mget[Int, Int]("{t}a", "{t}b")), Right(1 -> 2))
   }
 
+  test("a transaction runs on the master of the slot keys were watched in, and one with keys in another slot isn't sent") {
+    ready
+    assertEquals(send(watch("{t}a")), Right(OK))
+    assertEquals(send(multi(set("{t}a", 1), get[Int]("{t}a"))), Right(Some((Right(OK), Right(Some(1))))))
+    assertEquals(send(watch("foo")), Right(OK))
+    assertEquals(send(multi(get[String]("b"))), Left(CrossSlotRefused("MULTI", List(12182, 3300))))
+    assertEquals(send(unwatch), Right(OK))
+  }
+
+  test("a MULTI typed after a WATCH, as at the CLI, runs what's typed after it on the master of the watched slot") {
+    ready
+    def raw(words: String*) = send(Protocol(words.head, words.toList.tail).as(using protocol.RESPRead.raw))
+    assertEquals(raw("WATCH", "{t}a"), Right(Str("OK")))
+    assertEquals(raw("MULTI"), Right(Str("OK")))
+    assertEquals(raw("SET", "{t}b", "2"), Right(Str("QUEUED")))
+    assertEquals(raw("EXEC"), Right(Arr(List(Str("OK")))))
+    assertEquals(send(get[Int]("{t}b")), Right(Some(2)))
+  }
+
   test("a client opened as on a server on its own sends to the node it's connected to, which says where a key is served") {
     ready
     val moved = LiveServers.connector

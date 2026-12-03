@@ -92,6 +92,9 @@ private[fs2] object ClusterRouter {
     }
   }
 
+  // where a request goes, and whether it's sent on where the cluster says
+  private final case class Target(address: Option[RedisAddress], follows: Boolean)
+
   private sealed trait Mode
   private object Mode {
     case object Unknown                            extends Mode
@@ -118,12 +121,29 @@ private[fs2] object ClusterRouter {
               Ref.of[F, Mode](Mode.Unknown),
               Ref.of[F, Option[Deferred[F, Either[Throwable, Mode]]]](None),
               Ref.of[F, Map[String, Option[Routing.Finder]]](Map.empty),
-              Ref.of[F, Boolean](false)
+              Ref.of[F, Boolean](false),
+              Ref.of[F, Option[Int]](None),
+              Ref.of[F, Option[Option[RedisAddress]]](None)
             ).tupled
           )
         } yield {
-          val (nodes, known, detecting, finders, refreshing) = state
-          new Router(seed, open, mode, fallbackHost, speaking, supervisor, releases, nodes, known, detecting, finders, refreshing).offer
+          val (nodes, known, detecting, finders, refreshing, watched, typed) = state
+          new Router(
+            seed,
+            open,
+            mode,
+            fallbackHost,
+            speaking,
+            supervisor,
+            releases,
+            nodes,
+            known,
+            detecting,
+            finders,
+            refreshing,
+            watched,
+            typed
+          ).offer
         }
     }
 
@@ -139,7 +159,11 @@ private[fs2] object ClusterRouter {
       known: Ref[F, Mode],
       detecting: Ref[F, Option[Deferred[F, Either[Throwable, Mode]]]],
       finders: Ref[F, Map[String, Option[Routing.Finder]]],
-      refreshing: Ref[F, Boolean]
+      refreshing: Ref[F, Boolean],
+      // the slot of the keys watched until a transaction, UNWATCH, EXEC, DISCARD or RESET ends the watch
+      watched: Ref[F, Option[Int]],
+      // where a MULTI typed as a plain command went, until EXEC, DISCARD or RESET ends its transaction
+      typed: Ref[F, Option[Option[RedisAddress]]]
   )(implicit F: Async[F], logSelector: LogSelector[F]) {
     private val log = logSelector.log
 
@@ -280,32 +304,77 @@ private[fs2] object ClusterRouter {
         }
       }
 
-    // the master serving the slot of the request's keys, or any master for a request with no keys, or the node the client was opened with
-    // when none serves a slot yet, as a node that hasn't joined a cluster: a request whose keys are all known and in different slots isn't
-    // sent
-    private def target(
-        topology: Topology,
+    // the slots of the keys of a request's commands, and whether they're all known
+    private def slotsOf(
         found: Map[String, Option[Routing.Finder]],
-        request: Request[F],
+        commands: List[IndexedSeq[Bulk]],
         timeout: FiniteDuration
-    ): F[Either[Throwable, Option[RedisAddress]]] = {
-      val commands = commandsOf(request)
+    ): F[(List[Int], Boolean)] =
       commands.traverse(keysOf(found, _, timeout)).map { each =>
         val complete = each.forall {
           case Keys.All(_) | Keys.Empty => true
           case _                        => false
         }
-        val slots = each
-          .flatMap {
-            case Keys.All(keys)  => keys
-            case Keys.First(key) => List(key)
-            case _               => Nil
-          }
-          .map(key => Routing.slot(key.bytes))
-          .distinct
-        val name = commands.flatMap(_.headOption).headOption.fold("")(_.value)
-        if (complete && slots.size > 1) Left(CrossSlotRefused(name, slots))
-        else Right(slots.headOption.flatMap(topology.owners(_)).orElse(topology.any))
+        val keys = each.flatMap {
+          case Keys.All(all)   => all
+          case Keys.First(key) => List(key)
+          case _               => Nil
+        }
+        keys.map(key => Routing.slot(key.bytes)).distinct -> complete
+      }
+
+    // where a request goes: the master serving the slot of its keys, any master for one with no keys, or the node the client was opened
+    // with when no master serves a slot yet, as when it hasn't joined a cluster. A request whose keys are all known and in different slots
+    // isn't sent. A WATCH keeps its slot for the transaction after it, which goes there too and must have its keys in it, and a MULTI typed
+    // as a plain command takes what's typed after it to its node until EXEC or DISCARD, without the client checking it or sending it on
+    // elsewhere: the server says what's wrong, and the transaction is discarded
+    private def target(
+        topology: Topology,
+        found: Map[String, Option[Routing.Finder]],
+        request: Request[F],
+        timeout: FiniteDuration
+    ): F[Either[Throwable, Target]] = {
+      val commands                                   = commandsOf(request)
+      val name                                       = commands.flatMap(nameOf).headOption.getOrElse("")
+      def owner(slot: Option[Int])                   = slot.flatMap(topology.owners(_)).orElse(topology.any)
+      def inOne(slots: List[Int], complete: Boolean) = !complete || slots.size <= 1
+      slotsOf(found, commands, timeout).flatMap { case (slots, complete) =>
+        typed.get.flatMap {
+          case Some(at) =>
+            val ends = name == "EXEC" || name == "DISCARD" || name == "RESET"
+            (typed.set(None) >> watched.set(None)).whenA(ends).as(Right(Target(at, follows = false)))
+          case None =>
+            request.protocol match {
+              case _: Protocol.Multi[?] =>
+                // a transaction refused leaves the watch as it is, as the server still has it
+                watched.modify { slot =>
+                  val all = (slot.toList ++ slots).distinct
+                  if (inOne(all, complete)) None -> Right(Target(owner(all.headOption), follows = slot.isEmpty))
+                  else slot                      -> Left(CrossSlotRefused("MULTI", all))
+                }
+              case _ =>
+                name match {
+                  case "WATCH" =>
+                    watched.modify { slot =>
+                      val all = (slot.toList ++ slots).distinct
+                      if (inOne(all, complete)) all.headOption -> Right(Target(owner(all.headOption), follows = true))
+                      else slot                                -> Left(CrossSlotRefused(name, all))
+                    }
+                  case "MULTI" =>
+                    watched.get.flatMap { slot =>
+                      val at = owner(slot)
+                      typed.set(Some(at)).as(Right(Target(at, follows = false)))
+                    }
+                  case "UNWATCH" | "EXEC" | "DISCARD" | "RESET" =>
+                    watched.getAndSet(None).map(slot => Right(Target(owner(slot), follows = false)))
+                  case _ =>
+                    F.pure(
+                      if (inOne(slots, complete)) Right(Target(owner(slots.headOption), follows = true))
+                      else Left(CrossSlotRefused(name, slots))
+                    )
+                }
+            }
+        }
       }
     }
 
@@ -318,11 +387,12 @@ private[fs2] object ClusterRouter {
         }
         .flatMap { targeted =>
           val byNode = targeted.foldLeft(Vector.empty[(Option[RedisAddress], Vector[Request[F]])]) {
-            case (parts, (_, Left(_)))              => parts
-            case (parts, (request, Right(address))) =>
+            case (parts, (_, Left(_)))                               => parts
+            case (parts, (request, Right(Target(address, follows)))) =>
+              val sent = if (follows) redirecting(request, address, 0, batch) else request
               parts.indexWhere(_._1 == address) match {
-                case -1 => parts :+ (address -> Vector(redirecting(request, address, 0, batch)))
-                case at => parts.updated(at, address -> (parts(at)._2 :+ redirecting(request, address, 0, batch)))
+                case -1 => parts :+ (address -> Vector(sent))
+                case at => parts.updated(at, address -> (parts(at)._2 :+ sent))
               }
           }
           targeted.traverse_ {
@@ -341,7 +411,8 @@ private[fs2] object ClusterRouter {
 
     // a request whose reply says it goes elsewhere is sent there, as part of the same send, without its caller hearing of it: after a
     // MOVED, to the master that serves the slot now, which the client goes on using; after an ASK, to the node importing the slot, with
-    // ASKING before it; after a TRYAGAIN, to the same node a moment later
+    // ASKING before it; after a TRYAGAIN, to the same node a moment later. A transaction refused this way didn't run, so it's sent again too,
+    // unless keys were watched for it, as the watch stays where it was, or the reply is an ASK
     private def redirecting(request: Request[F], at: Option[RedisAddress], redirections: Int, batch: Batch[F]): Request[F] =
       Request[F, request.A](
         request.protocol,
@@ -356,9 +427,11 @@ private[fs2] object ClusterRouter {
             }
             Redirection.of(error, at.fold(fallbackHost)(_.host)) match {
               case Some(Redirection.Moved(slot, to)) => moved(slot, to) >> again(Some(to), asking = false, Duration.Zero)
-              case Some(Redirection.Ask(to))         => again(Some(to), asking = true, Duration.Zero)
-              case Some(Redirection.TryAgain)        => again(at, asking = false, TryAgainAfter)
-              case None                              => request.callback(Left(error))
+              // ASKING lets in only the command after it, and a transaction's commands come after its MULTI
+              case Some(Redirection.Ask(_)) if request.protocol.isInstanceOf[Protocol.Multi[?]] => request.callback(Left(error))
+              case Some(Redirection.Ask(to))  => again(Some(to), asking = true, Duration.Zero)
+              case Some(Redirection.TryAgain) => again(at, asking = false, TryAgainAfter)
+              case None                       => request.callback(Left(error))
             }
           case reply => request.callback(reply)
         }

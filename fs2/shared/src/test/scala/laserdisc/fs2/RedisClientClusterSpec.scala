@@ -33,7 +33,7 @@ import munit.CatsEffectSuite
 import scala.concurrent.duration.*
 
 // two fake masters, the first serving slots 0 to 8191 and the second the rest: b is in the first's slots (3300) and foo in the second's
-// (12182). Each says which slots each serves, where GET, MGET and SET keep their keys and that EVAL's keys move, as KeyDB does, and replies
+// (12182). Each says which slots each serves, where GET, MGET, SET and WATCH keep their keys and that EVAL's keys move, as KeyDB does, and replies
 // to the commands it gets as `answer` says, by default with its own name
 final class RedisClientClusterSpec extends CatsEffectSuite {
 
@@ -55,10 +55,11 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
   private def info(name: String, first: Int, last: Int, flags: String*): String =
     s"*7\r\n${bulk(name)}:-2\r\n*${flags.size}\r\n${flags.map(f => s"+$f\r\n").mkString}:$first\r\n:$last\r\n:1\r\n*0\r\n"
   private val infos = Map(
-    "GET"  -> info("get", 1, 1, "readonly"),
-    "MGET" -> info("mget", 1, -1, "readonly"),
-    "SET"  -> info("set", 1, 1, "write"),
-    "EVAL" -> info("eval", 0, 0, "noscript", "movablekeys")
+    "GET"   -> info("get", 1, 1, "readonly"),
+    "MGET"  -> info("mget", 1, -1, "readonly"),
+    "SET"   -> info("set", 1, 1, "write"),
+    "EVAL"  -> info("eval", 0, 0, "noscript", "movablekeys"),
+    "WATCH" -> info("watch", 1, -1, "fast")
   )
 
   private type Received = Ref[IO, Vector[List[String]]]
@@ -252,6 +253,99 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
           assertEquals(first, Left(Err("LOADING Redis is loading the dataset in memory")))
           assertEquals(second, Right(Some("alone")))
         }
+    }
+  }
+
+  // a master that queues the commands between MULTI and EXEC, answering EXEC with its name for each, or with EXECABORT once one was
+  // refused, which `inside` says of each, given the second master's port, and WATCH and UNWATCH with OK
+  private def transactional(
+      name: String,
+      inside: Port => List[String] => String = _ => _ => "+QUEUED\r\n"
+  ): IO[(Port, Port, Received) => List[String] => IO[String]] =
+    IO.ref(Option.empty[(Int, Boolean)]).map { queue => (_, second, _) =>
+      {
+        case List("MULTI")                  => queue.set(Some(0 -> false)).as("+OK\r\n")
+        case "WATCH" :: _ | List("UNWATCH") => IO.pure("+OK\r\n")
+        case List("EXEC")                   =>
+          queue.getAndSet(None).map {
+            case Some((_, true))  => "-EXECABORT Transaction discarded because of previous errors.\r\n"
+            case Some((n, false)) => s"*$n\r\n" + bulk(name) * n
+            case None             => "-ERR EXEC without MULTI\r\n"
+          }
+        case command =>
+          queue.get.flatMap {
+            case Some((n, aborted)) =>
+              val reply  = inside(second)(command)
+              val queued = reply == "+QUEUED\r\n"
+              queue.set(Some((if (queued) n + 1 else n) -> (aborted || !queued))).as(reply)
+            case None => IO.pure(bulk(name))
+          }
+      }
+    }
+
+  private def raw(words: String*): Protocol[RESP] = Protocol(words.head, words.toList.tail).as(using protocol.RESPRead.raw)
+
+  test(
+    "a transaction goes to the master of the slot keys were watched in, and one with keys in another slot isn't sent, keeping the watch"
+  ) {
+    (transactional("first"), transactional("second")).tupled.flatMap { case (first, second) =>
+      cluster(first, second).use { case (port, gotA, gotB) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          for {
+            _       <- client.send(watch("foo"))
+            ran     <- client.send(multi(get[String]("foo")))
+            _       <- client.send(watch("foo"))
+            refused <- client.send(multi(get[String]("b")))
+            _       <- client.send(unwatch)
+          } yield {
+            assertEquals(ran, Right(Some(Right(Some("second")))))
+            assertEquals(refused, Left(CrossSlotRefused("MULTI", List(12182, 3300))))
+          }
+        } >> (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+          assertEquals(a, Vector.empty[String])
+          assertEquals(b, Vector("WATCH foo", "MULTI", "GET foo", "EXEC", "WATCH foo", "UNWATCH"))
+        }
+      }
+    }
+  }
+
+  test("a MULTI typed as a plain command takes what's typed after it to its node until EXEC, which the client sends nowhere else") {
+    (transactional("first", second => _ => s"-MOVED 12182 127.0.0.1:${second.value}\r\n"), transactional("second")).tupled.flatMap {
+      case (first, second) =>
+        cluster(first, second).use { case (port, gotA, gotB) =>
+          RedisClient[IO].to("127.0.0.1", port).use { client =>
+            List(raw("MULTI"), raw("GET", "foo"), raw("EXEC"), raw("GET", "foo")).traverse(client.send(_)).map { replies =>
+              assertEquals(replies.map(_.isRight), List(true, false, false, true))
+            }
+          } >> (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+            assertEquals(a, Vector("MULTI", "GET foo", "EXEC"))
+            assertEquals(b, Vector("GET foo"))
+          }
+        }
+    }
+  }
+
+  test("a transaction a master says MOVED for is sent to the master it names, unless keys were watched for it") {
+    val movingB: Port => List[String] => String = second => {
+      case List("GET", "b") => s"-MOVED 3300 127.0.0.1:${second.value}\r\n"
+      case _                => "+QUEUED\r\n"
+    }
+    def run(watching: Boolean) =
+      (transactional("first", movingB), transactional("second")).tupled.flatMap { case (first, second) =>
+        cluster(first, second).use { case (port, _, gotB) =>
+          RedisClient[IO]
+            .to("127.0.0.1", port)
+            .use { client =>
+              client.send(watch("b")).whenA(watching) >> client.send(multi(get[String]("b")))
+            }
+            .product(commands(gotB))
+        }
+      }
+    (run(watching = false), run(watching = true)).tupled.map { case ((unwatched, sentOn), (watched, sentOnWatched)) =>
+      assertEquals(unwatched, Right(Some(Right(Some("second")))))
+      assertEquals(sentOn, Vector("MULTI", "GET b", "EXEC"))
+      assert(watched.left.exists(_.getMessage.startsWith("MOVED 3300 ")), watched.toString)
+      assertEquals(sentOnWatched, Vector.empty[String])
     }
   }
 }

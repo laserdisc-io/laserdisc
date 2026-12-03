@@ -59,7 +59,7 @@ final class RedisClientReleaseSpec extends CatsEffectSuite {
     val silent = FakeRedisServer((_, requests) => requests.drain ++ Stream.never[IO])
     silent.use { port =>
       (1 to 30).toList.traverse_ { round =>
-        RedisClient[IO].dedicated("127.0.0.1", port).allocated.flatMap { case (client, close) =>
+        RedisClient[IO].dedicated("127.0.0.1", port, cluster = ClusterMode.Standalone).allocated.flatMap { case (client, close) =>
           val keys = OneOrMoreKeys.unsafeFrom(List(Key("k")))
           client.send(blocking.forever.blpop[String](keys)).start.flatMap { waiting =>
             IO.sleep(50.millis) >> (waiting.cancel, IO.sleep((round % 5).millis) >> close).parTupled.void

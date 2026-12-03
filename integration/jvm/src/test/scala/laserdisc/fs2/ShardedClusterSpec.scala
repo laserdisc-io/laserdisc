@@ -140,6 +140,24 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(names.map(_.map(_.map(_.value))), List.fill(3)(Right(Some("tracked"))))
   }
 
+  test("a dedicated client waits for as long as it takes for an element on the master of its key") {
+    ready
+    send(del("foo"))
+    val popped = LiveServers.connector
+      .dedicated("127.0.0.1", p)
+      .use { dedicated =>
+        for {
+          waiting <- dedicated.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("foo"))))).start
+          _       <- IO.sleep(500.millis)
+          _       <- client.send(rpush("foo", OneOrMore.unsafeFrom(List("x"))))
+          popped  <- waiting.joinWithNever
+        } yield popped
+      }
+      .timeout(10.seconds)
+      .unsafeRunSync()(using runtime)
+    assertEquals(popped, Right(Some(KV(Key("foo"), "x"))))
+  }
+
   test("a client of one node sends to it as it is, so a master that doesn't serve a key's slot says where it's served") {
     ready
     val moved = client.node(RedisAddress("127.0.0.1", ports.head)).send(get[String]("foo")).unsafeRunSync()(using runtime)

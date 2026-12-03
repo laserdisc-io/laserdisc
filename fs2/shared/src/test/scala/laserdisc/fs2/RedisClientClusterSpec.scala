@@ -33,7 +33,7 @@ import munit.CatsEffectSuite
 import scala.concurrent.duration.*
 
 // two fake masters, the first serving slots 0 to 8191 and the second the rest: b is in the first's slots (3300) and foo in the second's
-// (12182). Each says which slots each serves, where GET, MGET, SET and WATCH keep their keys and that EVAL's keys move, as KeyDB does, and replies
+// (12182). Each says which slots each serves, where GET, MGET, SET, WATCH and BLPOP keep their keys and that EVAL's keys move, as KeyDB does, and replies
 // to the commands it gets as `answer` says, by default with its own name
 final class RedisClientClusterSpec extends CatsEffectSuite {
 
@@ -59,7 +59,8 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     "MGET"  -> info("mget", 1, -1, "readonly"),
     "SET"   -> info("set", 1, 1, "write"),
     "EVAL"  -> info("eval", 0, 0, "noscript", "movablekeys"),
-    "WATCH" -> info("watch", 1, -1, "fast")
+    "WATCH" -> info("watch", 1, -1, "fast"),
+    "BLPOP" -> info("blpop", 1, -2, "write", "blocking")
   )
 
   private type Received = Ref[IO, Vector[List[String]]]
@@ -413,6 +414,31 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
         assertEquals(a, Vector("GET b", "CLIENT SETNAME app", "CLIENT SETNAME app"))
         assertEquals(b, Vector("CLIENT SETNAME app", "GET foo"))
       }
+    }
+  }
+
+  test("a dedicated client sends a command that waits for as long as it takes to the master of its key, and again where MOVED says") {
+    val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {
+      case "BLPOP" :: _ => IO.pure(s"-MOVED 3300 127.0.0.1:${b.value}\r\n")
+      case _            => IO.pure(bulk("first"))
+    }
+    val second: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+      case "BLPOP" :: key :: _ => IO.pure(s"*2\r\n${bulk(key)}${bulk("x")}")
+      case _                   => IO.pure(bulk("second"))
+    }
+    cluster(first, second).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .dedicated("127.0.0.1", port)
+        .use { dedicated =>
+          (
+            dedicated.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("b"))))),
+            dedicated.send(get[String]("foo"))
+          ).tupled
+        }
+        .map { case (popped, got) =>
+          assertEquals(popped, Right(Some(KV(Key("b"), "x"))))
+          assertEquals(got, Right(Some("second")))
+        } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("BLPOP b 0"), Vector("BLPOP b 0", "GET foo"))))
     }
   }
 }

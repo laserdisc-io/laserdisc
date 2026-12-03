@@ -104,15 +104,7 @@ object RedisClient {
         cluster: ClusterMode = ClusterMode.Detect
     ): Resource[F, RedisClient[F] { type Speaks = V }] = {
       val listed = addresses.toSortedSet.toList
-      // the tracking notices of every connection, each node's for a cluster, come to the client together
-      Resource.eval(Invalidations[F]).flatMap { notices =>
-        def to(addresses: Seq[RedisAddress], kept: impl.Kept) =
-          connection(addresses, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, Some(notices), kept)
-        to(listed, impl.Kept.none).flatMap { seed =>
-          ClusterRouter(seed, (node: RedisAddress, kept: impl.Kept) => to(Seq(node), kept), cluster, listed.head.host, speaking)
-            .flatMap(nodes => impl.mkClientOf[F, V](nodes, notices.stream))
-        }
-      }
+      routed(listed, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, cluster)(impl.mkClientOf[F, V])
     }
 
     /** A client of its own, for one caller at a time: it sends one command at a time, each once the one before it has returned, so it can
@@ -127,10 +119,33 @@ object RedisClient {
         credentials: Option[Credentials] = None,
         database: Option[DbIndex] = None,
         tls: Option[Tls[F]] = None,
-        reconnect: Reconnect = Reconnect.default
+        reconnect: Reconnect = Reconnect.default,
+        cluster: ClusterMode = ClusterMode.Detect
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
-      connection(Seq(RedisAddress(host, port)), receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect)
-        .flatMap(impl.mkDedicated[F, V](_))
+      routed(List(RedisAddress(host, port)), receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, cluster)(
+        impl.mkDedicatedOf[F, V]
+      )
+
+    // a client of a connection to one of the addresses, or for a cluster of each node's, which the router sends each command to: the
+    // tracking notices of every connection come to the client together
+    private def routed[C](
+        listed: List[RedisAddress],
+        receiveBufferSizeBytes: Int,
+        connectTimeout: FiniteDuration,
+        credentials: Option[Credentials],
+        database: Option[DbIndex],
+        tls: Option[Tls[F]],
+        reconnect: Reconnect,
+        cluster: ClusterMode
+    )(client: (ClusterRouter.Nodes[F], Stream[F, Either[Unreadable, Invalidation]]) => Resource[F, C]): Resource[F, C] =
+      Resource.eval(Invalidations[F]).flatMap { notices =>
+        def to(addresses: Seq[RedisAddress], kept: impl.Kept) =
+          connection(addresses, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, Some(notices), kept)
+        to(listed, impl.Kept.none).flatMap { seed =>
+          ClusterRouter(seed, (node: RedisAddress, kept: impl.Kept) => to(Seq(node), kept), cluster, listed.head.host, speaking)
+            .flatMap(client(_, notices.stream))
+        }
+      }
 
     private def connection(
         addresses: Seq[RedisAddress],
@@ -140,8 +155,8 @@ object RedisClient {
         database: Option[DbIndex],
         tls: Option[Tls[F]],
         reconnect: Reconnect,
-        notices: Option[Invalidations[F]] = None,
-        kept: impl.Kept = impl.Kept.none
+        notices: Option[Invalidations[F]],
+        kept: impl.Kept
     ): Resource[F, impl.Connection[F]] = {
       def redisChannel(address: RedisAddress, onConnected: F[Unit]): Pipe[F, RESP, RESP] =
         stream =>
@@ -218,14 +233,16 @@ object RedisClient {
     }
 
     // once released, the client refuses new commands. One made of a connection alone, as for a test, has no nodes but that one
-    def mkClient[F[_]: Concurrent, V <: RESPVersion](establishedConn: Connection[F]): Resource[F, RedisClient[F] { type Speaks = V }] = {
-      val alone = new ClusterRouter.Nodes[F] {
+    def mkClient[F[_]: Concurrent, V <: RESPVersion](establishedConn: Connection[F]): Resource[F, RedisClient[F] { type Speaks = V }] =
+      mkClientOf[F, V](alone(establishedConn), establishedConn.invalidations)
+
+    private def alone[F[_]: Concurrent](establishedConn: Connection[F]): ClusterRouter.Nodes[F] =
+      new ClusterRouter.Nodes[F] {
         override def offer(batch: Batch[F]): F[Unit]                  = establishedConn.offer(batch)
         override def primaries: F[List[RedisAddress]]                 = establishedConn.current.map(_.toList)
         override def node(address: RedisAddress): Batch[F] => F[Unit] = establishedConn.offer
+        override def forever[A](protocol: Protocol[A]): F[Maybe[A]]   = establishedConn.sendForever(protocol)
       }
-      mkClientOf[F, V](alone, establishedConn.invalidations)
-    }
 
     // a client whose batches go through nodes: a connection's queue, or a cluster's router
     def mkClientOf[F[_]: Concurrent, V <: RESPVersion](
@@ -257,20 +274,28 @@ object RedisClient {
     def mkDedicated[F[_]: Concurrent, V <: RESPVersion](
         establishedConn: Connection[F]
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
+      mkDedicatedOf[F, V](alone(establishedConn), establishedConn.invalidations)
+
+    // a dedicated client whose commands go through nodes, one at a time
+    def mkDedicatedOf[F[_]: Concurrent, V <: RESPVersion](
+        routed: ClusterRouter.Nodes[F],
+        notices: Stream[F, Either[Unreadable, Invalidation]]
+    ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
       Resource.eval(Mutex[F]).flatMap { mutex =>
-        Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map { released =>
-          new DedicatedClient[F] with Pushes[F] {
+        Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map { releasedWith =>
+          new DedicatedClient[F] with Pushes[F] with Routed[F] {
             override type Speaks = V
-            override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = establishedConn.invalidations
+            override final def nodes: ClusterRouter.Nodes[F]                                  = routed
+            override final def released: Ref[F, Boolean]                                      = releasedWith
+            override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = notices
             override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
                 implicit @nowarn ev0: Supported[V, In],
                 ev1: Handler.Aux[F, Env[F], In, Out]
             ): F[Out] =
-              released.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(establishedConn.send(in, timeout)))
+              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(ev1((routed.offer(_)) -> timeout, in)))
 
             override final def send[A](forever: Forever[A]): F[Maybe[A]] =
-              released.get
-                .ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(establishedConn.sendForever(forever.protocol)))
+              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(routed.forever(forever.protocol)))
           }
         }
       }

@@ -107,6 +107,8 @@ private[fs2] object ClusterRouter {
     def offer(batch: Batch[F]): F[Unit]
     def primaries: F[List[RedisAddress]]
     def node(address: RedisAddress): Batch[F] => F[Unit]
+    // a command that waits for as long as it takes, on the connection to the node it goes to
+    def forever[A](protocol: Protocol[A]): F[Maybe[A]]
   }
 
   def apply[F[_]](
@@ -186,6 +188,43 @@ private[fs2] object ClusterRouter {
     // only to the node at address, as it is: not routed, nor sent on elsewhere
     override def node(address: RedisAddress): Batch[F] => F[Unit] =
       batch => send(Some(address), batch.requests, batch)
+
+    // a command that waits for as long as it takes goes where any other goes, and again where the cluster says, on that node's connection,
+    // which is closed when the command is cancelled once sent. ASKING goes before it in that connection's queue, which a dedicated client
+    // sends nothing else to meanwhile
+    override def forever[A](protocol: Protocol[A]): F[Maybe[A]] = {
+      val routing = Request[F, A](protocol, _ => F.unit)
+      modeFor(30.seconds).flatMap {
+        case Right(Mode.Clustered(topology)) =>
+          lookUp(commandsOf(routing), 30.seconds) >> described.get.flatMap(target(topology, _, routing, 30.seconds)).flatMap {
+            case Right(Target(address, _)) => foreverOn(address, protocol, 0, asking = false)
+            case Left(refused)             => F.pure(Left(refused))
+          }
+        case Right(_)    => seed.sendForever(protocol)
+        case Left(error) => F.pure(Left(error))
+      }
+    }
+
+    private def foreverOn[A](address: Option[RedisAddress], protocol: Protocol[A], redirections: Int, asking: Boolean): F[Maybe[A]] =
+      address.fold(F.pure(seed))(connectionTo).attempt.flatMap {
+        case Left(error)       => F.pure(Left(error))
+        case Right(connection) =>
+          val asked = Claim[F].flatMap { claim =>
+            val request = Request[F, RESP](Protocol("ASKING", EmptyTuple).as(using RESPRead.raw), _ => F.unit)
+            connection.offer(Batch(Vector(request), claim, 30.seconds))
+          }
+          (asked.whenA(asking) >> connection.sendForever(protocol)).flatMap {
+            case Left(error: Err) if redirections < MaxRedirections =>
+              Redirection.of(error, address.fold(fallbackHost)(_.host)) match {
+                case Some(Redirection.Moved(slot, to)) => moved(slot, to) >> foreverOn(Some(to), protocol, redirections + 1, asking = false)
+                case Some(Redirection.Ask(to))         => foreverOn(Some(to), protocol, redirections + 1, asking = true)
+                case Some(Redirection.TryAgain)        =>
+                  F.sleep(TryAgainAfter) >> foreverOn(address, protocol, redirections + 1, asking = false)
+                case None => F.pure(Left(error))
+              }
+            case reply => F.pure(reply)
+          }
+      }
 
     override def offer(batch: Batch[F]): F[Unit] =
       modeFor(batch.timeout).flatMap {

@@ -262,17 +262,32 @@ object CLI extends IOApp { self =>
         out: Pipe[IO, Byte, Nothing],
         timeout: FiniteDuration
     ): Stream[IO, ExitCode] = {
-      // only a client speaking RESP3 gets the tracking notices of its own connection
+      // as redis-cli, to the server given, even when it runs as a cluster, and only a client speaking RESP3 gets the tracking notices of
+      // its own connection
       val connecting: Resource[IO, (DedicatedClient[IO], Stream[IO, Either[Feed.Unreadable, Feed.Invalidation]])] =
         if (options.resp3)
           RedisClient
             .resp3[IO]
-            .dedicated(options.host, options.port, credentials = options.credentials, database = options.database, tls = tls)
+            .dedicated(
+              options.host,
+              options.port,
+              credentials = options.credentials,
+              database = options.database,
+              tls = tls,
+              cluster = ClusterMode.Standalone
+            )
             .map(redis => (redis, redis.invalidations))
         else
           RedisClient
             .resp2[IO]
-            .dedicated(options.host, options.port, credentials = options.credentials, database = options.database, tls = tls)
+            .dedicated(
+              options.host,
+              options.port,
+              credentials = options.credentials,
+              database = options.database,
+              tls = tls,
+              cluster = ClusterMode.Standalone
+            )
             .map(redis => (redis, Stream.empty))
 
       Stream

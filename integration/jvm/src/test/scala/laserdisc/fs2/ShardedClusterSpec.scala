@@ -22,18 +22,20 @@
 package laserdisc
 package fs2
 
+import cats.syntax.all.*
 import laserdisc.auto.*
 
 import scala.annotation.tailrec
 
-final class RedisShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7200), LiveServers.redis)
+final class RedisShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7200), LiveServers.redis, saysEveryNode = true)
 
-final class KeyDbShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7210), redis_6_2)
+// KeyDB doesn't say which commands are meant for every node
+final class KeyDbShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7210), redis_6_2, saysEveryNode = false)
 
-final class ValkeyShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7220), LiveServers.valkey)
+final class ValkeyShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7220), LiveServers.valkey, saysEveryNode = true)
 
 // three masters sharing the slots, made a cluster as their container starts, which the tests may begin before it has done
-abstract class ShardedClusterSpec(p: Port, server: Base6_2) extends LaserdiscFs2Suite(p) {
+abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boolean) extends LaserdiscFs2Suite(p) {
   import server.*
 
   private val ports = List(p, Port.unsafeFrom(p.value + 1), Port.unsafeFrom(p.value + 2))
@@ -98,6 +100,25 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2) extends LaserdiscFs2
     assertEquals(send(get[Int]("{t}b")), Right(Some(2)))
   }
 
+  test("a client's primaries are the cluster's masters, and a command meant for every node is sent to each with a client of one node") {
+    ready
+    val primaries = client.primaries.unsafeRunSync()(using runtime)
+    assertEquals(primaries, ports.map(RedisAddress("127.0.0.1", _)))
+    val each = primaries.traverse(address => client.node(address).send(dbsize)).unsafeRunSync()(using runtime)
+    assert(each.forall(_.isRight), each.toString)
+    if (saysEveryNode) {
+      assertEquals(send(dbsize), Left(EveryNodeCommandRefused("DBSIZE")))
+      assertEquals(send(script.load("return 1")).left.map(_.getMessage.take(11)), Left("SCRIPT LOAD"))
+    } else assert(send(dbsize).isRight)
+    assertEquals(send(ping), Right(PONG))
+  }
+
+  test("a client of one node sends to it as it is, so a master that doesn't serve a key's slot says where it's served") {
+    ready
+    val moved = client.node(RedisAddress("127.0.0.1", ports.head)).send(get[String]("foo")).unsafeRunSync()(using runtime)
+    assertEquals(moved.left.map(_.getMessage), Left(s"MOVED 12182 127.0.0.1:${ports(2).value}"))
+  }
+
   test("a client opened as on a server on its own sends to the node it's connected to, which says where a key is served") {
     ready
     val moved = LiveServers.connector
@@ -131,10 +152,10 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2) extends LaserdiscFs2
     def raw(words: List[String]) = send(Protocol(words.head, words.tail).as(using protocol.RESPRead.raw))
     samples.map(_.split(' ').toList).foreach { words =>
       val info = raw(List("COMMAND", "INFO", words.head)).fold(e => fail(e.getMessage), identity)
-      protocol.Routing.finders(info, if (LiveServers.resp3) RESPVersion.RESP3 else RESPVersion.RESP2) match {
-        case Right(Seq(Some(finder))) =>
+      protocol.Routing.commands(info, if (LiveServers.resp3) RESPVersion.RESP3 else RESPVersion.RESP2) match {
+        case Right(Seq(Some(command))) =>
           val keys = raw("COMMAND" :: "GETKEYS" :: words).toOption.collect { case Arr(ks) => ks.collect { case Bulk(k) => k } }
-          finder(words.map(Bulk(_)).toIndexedSeq) match {
+          command.keys(words.map(Bulk(_)).toIndexedSeq) match {
             case protocol.Routing.Keys.All(found) => assertEquals(Some(found.map(_.value)), keys, words)
             case protocol.Routing.Keys.First(key) => assertEquals(Some(key.value), keys.flatMap(_.headOption), words)
             case protocol.Routing.Keys.Empty      => assert(keys.forall(_.isEmpty), s"$words has keys $keys")

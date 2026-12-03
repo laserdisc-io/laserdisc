@@ -22,7 +22,7 @@
 package laserdisc
 
 import _root_.fs2.Stream
-import cats.effect.kernel.{Deferred, Temporal}
+import cats.effect.kernel.{Concurrent, Deferred, Temporal}
 import cats.effect.syntax.all.*
 import cats.syntax.all.*
 
@@ -61,9 +61,22 @@ package fs2 {
   object RedisHandler {
     type Aux[F[_], In <: Tuple, LOut0 <: Tuple] = RedisHandler[F, In] { type LOut = LOut0 }
   }
+
+  /** A client's primaries and a client of one node, as `NodesClientOps` gives them, for a client whose protocol isn't known from its type
+    */
+  final class NodesAnyClientOps[F[_]](private val client: Client[F, Env[F]]) extends AnyVal {
+    def primaries(implicit F: cats.ApplicativeThrow[F]): F[List[RedisAddress]] = NodesClientOps.primaries(client)
+
+    def node(address: RedisAddress)(implicit F: Concurrent[F]): RedisClient[F] = NodesClientOps.node[F, client.Speaks](client, address)
+  }
+
+  // below NodesClientOps, which keeps what a client speaks when its type says it
+  private[fs2] trait LowerPriorityClientOps {
+    implicit final def nodesAnyClientOps[F[_]](client: Client[F, Env[F]]): NodesAnyClientOps[F] = new NodesAnyClientOps(client)
+  }
 }
 
-package object fs2 {
+package object fs2 extends LowerPriorityClientOps {
   // how a send's batch is queued, and how long the send may take
   final type Env[F[_]] = (Batch[F] => F[Unit], FiniteDuration)
 
@@ -90,6 +103,41 @@ package object fs2 {
       client match {
         case pushes: RedisClient.impl.Pushes[F @unchecked] => pushes.invalidationsHere
         case _                                             => _root_.fs2.Stream.empty
+      }
+  }
+
+  /** What a client can do besides sending commands, for a cluster's nodes */
+  implicit final class NodesClientOps[F[_], V <: RESPVersion](private val client: Client[F, Env[F]] { type Speaks = V }) extends AnyVal {
+
+    /** The masters serving the cluster's slots, in the order of their slots, or for a server on its own, the one the client is connected
+      * to. The first call finds out which, as the first command does
+      */
+    def primaries(implicit F: cats.ApplicativeThrow[F]): F[List[RedisAddress]] = NodesClientOps.primaries(client)
+
+    /** A client of the node at `address` alone, as one of the cluster's primaries, or a replica: what's sent to it goes to that node, as it
+      * is, without being routed or sent on where the cluster says, as for a command meant for every node. It's connected to the node when
+      * first used, with the same credentials, database and TLS, and released with this client
+      */
+    def node(address: RedisAddress)(implicit F: Concurrent[F]): RedisClient[F] { type Speaks = V } =
+      NodesClientOps.node[F, V](client, address)
+  }
+
+  object NodesClientOps {
+    private[fs2] def primaries[F[_]](client: Client[F, Env[F]])(implicit F: cats.ApplicativeThrow[F]): F[List[RedisAddress]] =
+      client match {
+        case routed: RedisClient.impl.Routed[F @unchecked] => routed.nodes.primaries
+        case _ => F.raiseError(new UnsupportedOperationException("a client not opened by RedisClient has no primaries"))
+      }
+
+    // a client not opened by RedisClient, as one written for a test, is its own only node
+    private[fs2] def node[F[_]: Concurrent, V <: RESPVersion](
+        client: Client[F, Env[F]] { type Speaks = V },
+        address: RedisAddress
+    ): RedisClient[F] { type Speaks = V } =
+      client match {
+        case routed: RedisClient.impl.Routed[F @unchecked] =>
+          RedisClient.impl.client[F, V](routed.released, routed.nodes, routed.nodes.node(address), Stream.empty)
+        case _ => client
       }
   }
 

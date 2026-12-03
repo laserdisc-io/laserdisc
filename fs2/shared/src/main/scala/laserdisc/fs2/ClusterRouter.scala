@@ -102,49 +102,52 @@ private[fs2] object ClusterRouter {
     final case class Clustered(topology: Topology) extends Mode
   }
 
+  // what a client sends its batches through, and asks for the primaries and for a node
+  trait Nodes[F[_]] {
+    def offer(batch: Batch[F]): F[Unit]
+    def primaries: F[List[RedisAddress]]
+    def node(address: RedisAddress): Batch[F] => F[Unit]
+  }
+
   def apply[F[_]](
       seed: Connection[F],
       open: RedisAddress => Resource[F, Connection[F]],
       mode: ClusterMode,
       fallbackHost: Host,
       speaking: RESPVersion
-  )(implicit F: Async[F], logSelector: LogSelector[F]): Resource[F, Batch[F] => F[Unit]] =
-    mode match {
-      case ClusterMode.Standalone => Resource.pure(seed.offer)
-      case _                      =>
-        for {
-          supervisor <- Supervisor[F]
-          releases   <- Resource.make(Ref.of[F, List[F[Unit]]](Nil))(_.get.flatMap(_.sequence_))
-          state      <- Resource.eval(
-            (
-              Ref.of[F, Map[RedisAddress, Deferred[F, Either[Throwable, Connection[F]]]]](Map.empty),
-              Ref.of[F, Mode](Mode.Unknown),
-              Ref.of[F, Option[Deferred[F, Either[Throwable, Mode]]]](None),
-              Ref.of[F, Map[String, Option[Routing.Finder]]](Map.empty),
-              Ref.of[F, Boolean](false),
-              Ref.of[F, Option[Int]](None),
-              Ref.of[F, Option[Option[RedisAddress]]](None)
-            ).tupled
-          )
-        } yield {
-          val (nodes, known, detecting, finders, refreshing, watched, typed) = state
-          new Router(
-            seed,
-            open,
-            mode,
-            fallbackHost,
-            speaking,
-            supervisor,
-            releases,
-            nodes,
-            known,
-            detecting,
-            finders,
-            refreshing,
-            watched,
-            typed
-          ).offer
-        }
+  )(implicit F: Async[F], logSelector: LogSelector[F]): Resource[F, Nodes[F]] =
+    for {
+      supervisor <- Supervisor[F]
+      releases   <- Resource.make(Ref.of[F, List[F[Unit]]](Nil))(_.get.flatMap(_.sequence_))
+      state      <- Resource.eval(
+        (
+          Ref.of[F, Map[RedisAddress, Deferred[F, Either[Throwable, Connection[F]]]]](Map.empty),
+          Ref.of[F, Mode](if (mode == ClusterMode.Standalone) Mode.Standalone else Mode.Unknown),
+          Ref.of[F, Option[Deferred[F, Either[Throwable, Mode]]]](None),
+          Ref.of[F, Map[String, Option[Routing.Command]]](Map.empty),
+          Ref.of[F, Boolean](false),
+          Ref.of[F, Option[Int]](None),
+          Ref.of[F, Option[Option[RedisAddress]]](None)
+        ).tupled
+      )
+    } yield {
+      val (nodes, known, detecting, described, refreshing, watched, typed) = state
+      new Router(
+        seed,
+        open,
+        mode,
+        fallbackHost,
+        speaking,
+        supervisor,
+        releases,
+        nodes,
+        known,
+        detecting,
+        described,
+        refreshing,
+        watched,
+        typed
+      )
     }
 
   private final class Router[F[_]](
@@ -158,16 +161,29 @@ private[fs2] object ClusterRouter {
       nodes: Ref[F, Map[RedisAddress, Deferred[F, Either[Throwable, Connection[F]]]]],
       known: Ref[F, Mode],
       detecting: Ref[F, Option[Deferred[F, Either[Throwable, Mode]]]],
-      finders: Ref[F, Map[String, Option[Routing.Finder]]],
+      described: Ref[F, Map[String, Option[Routing.Command]]],
       refreshing: Ref[F, Boolean],
       // the slot of the keys watched until a transaction, UNWATCH, EXEC, DISCARD or RESET ends the watch
       watched: Ref[F, Option[Int]],
       // where a MULTI typed as a plain command went, until EXEC, DISCARD or RESET ends its transaction
       typed: Ref[F, Option[Option[RedisAddress]]]
-  )(implicit F: Async[F], logSelector: LogSelector[F]) {
+  )(implicit F: Async[F], logSelector: LogSelector[F])
+      extends Nodes[F] {
     private val log = logSelector.log
 
-    def offer(batch: Batch[F]): F[Unit] =
+    // the masters serving slots, in the order of the slots, or for a server on its own, the one the client is connected to
+    override def primaries: F[List[RedisAddress]] =
+      modeFor(30.seconds).flatMap {
+        case Right(Mode.Clustered(topology)) => F.pure(topology.owners.flatten.distinct.toList)
+        case Right(_)                        => seed.current.map(_.toList)
+        case Left(error)                     => F.raiseError(error)
+      }
+
+    // only to the node at address, as it is: not routed, nor sent on elsewhere
+    override def node(address: RedisAddress): Batch[F] => F[Unit] =
+      batch => send(Some(address), batch.requests, batch)
+
+    override def offer(batch: Batch[F]): F[Unit] =
       modeFor(batch.timeout).flatMap {
         case Right(Mode.Clustered(topology)) => route(topology, batch)
         case Right(_)                        => seed.offer(batch)
@@ -227,7 +243,7 @@ private[fs2] object ClusterRouter {
       } >> refresh
 
     // the connection to a node, opened by the first send to it
-    private def node(address: RedisAddress): F[Connection[F]] =
+    private def connectionTo(address: RedisAddress): F[Connection[F]] =
       Deferred[F, Either[Throwable, Connection[F]]].flatMap { opened =>
         nodes
           .modify { all =>
@@ -268,28 +284,28 @@ private[fs2] object ClusterRouter {
     // what the server says of the commands the client hasn't asked about yet. A server that refuses, as to a user who can't run COMMAND,
     // isn't asked again: those commands go to any master, which sends them on where they belong
     private def lookUp(commands: List[IndexedSeq[Bulk]], timeout: FiniteDuration): F[Unit] =
-      finders.get.flatMap { found =>
+      described.get.flatMap { found =>
         val names = commands.flatMap(nameOf).distinct.filterNot(found.contains)
         if (names.isEmpty) F.unit
         else
           ask(Protocol("COMMAND", "INFO" :: names).as(using RESPRead.raw), timeout).flatMap {
             case Right(reply) =>
-              Routing.finders(reply, speaking) match {
-                case Right(each) => finders.update(_ ++ names.zip(each))
+              Routing.commands(reply, speaking) match {
+                case Right(each) => described.update(_ ++ names.zip(each))
                 case Left(error) =>
                   log.warn(s"COMMAND INFO couldn't be read, so these commands go to any master: ${error.getMessage}") >>
-                    finders.update(_ ++ names.map(_ -> Option.empty[Routing.Finder]))
+                    described.update(_ ++ names.map(_ -> Option.empty[Routing.Command]))
               }
             case Left(refused: Err) =>
               log.warn(s"COMMAND INFO was refused, so these commands go to any master: ${refused.message}") >>
-                finders.update(_ ++ names.map(_ -> Option.empty[Routing.Finder]))
+                described.update(_ ++ names.map(_ -> Option.empty[Routing.Command]))
             case Left(_) => F.unit
           }
       }
 
-    private def keysOf(found: Map[String, Option[Routing.Finder]], words: IndexedSeq[Bulk], timeout: FiniteDuration): F[Keys] =
-      nameOf(words).flatMap(found.get).flatten.fold(F.pure[Keys](Keys.Empty)) { finder =>
-        finder(words) match {
+    private def keysOf(found: Map[String, Option[Routing.Command]], words: IndexedSeq[Bulk], timeout: FiniteDuration): F[Keys] =
+      nameOf(words).flatMap(found.get).flatten.fold(F.pure[Keys](Keys.Empty)) { command =>
+        command.keys(words) match {
           case Keys.AskServer =>
             val asked: Seq[Bulk] = Bulk("GETKEYS") +: words
             ask(Protocol("COMMAND", asked).as(using RESPRead.raw), timeout).map {
@@ -306,7 +322,7 @@ private[fs2] object ClusterRouter {
 
     // the slots of the keys of a request's commands, and whether they're all known
     private def slotsOf(
-        found: Map[String, Option[Routing.Finder]],
+        found: Map[String, Option[Routing.Command]],
         commands: List[IndexedSeq[Bulk]],
         timeout: FiniteDuration
     ): F[(List[Int], Boolean)] =
@@ -325,12 +341,12 @@ private[fs2] object ClusterRouter {
 
     // where a request goes: the master serving the slot of its keys, any master for one with no keys, or the node the client was opened
     // with when no master serves a slot yet, as when it hasn't joined a cluster. A request whose keys are all known and in different slots
-    // isn't sent. A WATCH keeps its slot for the transaction after it, which goes there too and must have its keys in it, and a MULTI typed
+    // isn't sent, nor is one the server says is meant for every node. A WATCH keeps its slot for the transaction after it, which goes there too and must have its keys in it, and a MULTI typed
     // as a plain command takes what's typed after it to its node until EXEC or DISCARD, without the client checking it or sending it on
     // elsewhere: the server says what's wrong, and the transaction is discarded
     private def target(
         topology: Topology,
-        found: Map[String, Option[Routing.Finder]],
+        found: Map[String, Option[Routing.Command]],
         request: Request[F],
         timeout: FiniteDuration
     ): F[Either[Throwable, Target]] = {
@@ -338,12 +354,14 @@ private[fs2] object ClusterRouter {
       val name                                       = commands.flatMap(nameOf).headOption.getOrElse("")
       def owner(slot: Option[Int])                   = slot.flatMap(topology.owners(_)).orElse(topology.any)
       def inOne(slots: List[Int], complete: Boolean) = !complete || slots.size <= 1
+      val everyNode = commands.collectFirstSome(words => nameOf(words).flatMap(found.get).flatten.flatMap(_.everyNode(words)))
       slotsOf(found, commands, timeout).flatMap { case (slots, complete) =>
         typed.get.flatMap {
           case Some(at) =>
             val ends = name == "EXEC" || name == "DISCARD" || name == "RESET"
             (typed.set(None) >> watched.set(None)).whenA(ends).as(Right(Target(at, follows = false)))
-          case None =>
+          case None if everyNode.isDefined => F.pure(Left(EveryNodeCommandRefused(everyNode.getOrElse(name))))
+          case None                        =>
             request.protocol match {
               case _: Protocol.Multi[?] =>
                 // a transaction refused leaves the watch as it is, as the server still has it
@@ -381,7 +399,7 @@ private[fs2] object ClusterRouter {
     // the requests of a batch, each to the master serving its slot, in their order: the batch's claim is shared by its parts
     private def route(topology: Topology, batch: Batch[F]): F[Unit] = {
       val requests = batch.requests.toList
-      lookUp(requests.flatMap(commandsOf), batch.timeout) >> finders.get
+      lookUp(requests.flatMap(commandsOf), batch.timeout) >> described.get
         .flatMap { found =>
           requests.traverse(request => target(topology, found, request, batch.timeout).map(request -> _))
         }
@@ -404,7 +422,7 @@ private[fs2] object ClusterRouter {
 
     // to a master, or to the node the client was opened with
     private def send(address: Option[RedisAddress], requests: Vector[Request[F]], batch: Batch[F]): F[Unit] =
-      address.fold(F.pure(seed))(node).attempt.flatMap {
+      address.fold(F.pure(seed))(connectionTo).attempt.flatMap {
         case Right(connection) => batch.claim.another.flatMap(part => connection.offer(Batch(requests, part, batch.timeout)))
         case Left(error)       => requests.traverse_(_.callback(Left(error)))
       }

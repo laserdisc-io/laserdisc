@@ -58,25 +58,45 @@ private[laserdisc] object Routing {
   /** What finds a command's keys in the words it's sent as, its name first */
   final type Finder = IndexedSeq[Bulk] => Keys
 
-  /** What COMMAND INFO says of each command asked about, as finders of their keys, read as each server sends it: with key specifications,
-    * as Redis 7 and Valkey, then with first and last keys, as KeyDB, then as Dragonfly, whose first and last keys can be wrong. `None` for
-    * a command the server doesn't have
+  /** What the client knows of a command from COMMAND INFO, given the words it's sent as, its name first: where its keys are, and, when it's
+    * meant for every node of a cluster, its name, as SCRIPT LOAD, as the server says with a request policy, which only Redis 7 and Valkey
+    * say
     */
-  final def finders(reply: RESP, speaking: RESPVersion): Maybe[Seq[Option[Finder]]] = {
-    def as[S, I](read: Read[S, Seq[Option[I]]])(finder: I => Finder)(implicit S: RESPSub[S]): () => Maybe[Seq[Option[Finder]]] =
-      () => RESPRead.instance(read).read(reply).map(_.map(_.map(finder)))
-    val attempts = speaking match {
+  final case class Command(keys: Finder, everyNode: IndexedSeq[Bulk] => Option[String])
+
+  // meant for every node, as the servers say, but meaningful on one, or set on each connection by the client
+  private val OnOneNode = Set("ping", "info", "client|setname", "client|setinfo")
+
+  // the request policies of commands meant for every master, or every node
+  private val EveryNode = Set("request_policy:all_shards", "request_policy:all_nodes")
+
+  private def everyNode(info: CommandInfo7_0, words: IndexedSeq[Bulk]): Option[String] = {
+    val command = subcommand(info, words)
+    val meant   = !OnOneNode(Ascii.lower(command.name)) && command.tips.exists(tip => EveryNode(Ascii.lower(tip)))
+    if (meant) Some(Ascii.upper(command.name).replace('|', ' ')) else None
+  }
+
+  /** What COMMAND INFO says of each command asked about, read as each server sends it: with key specifications and request policies, as
+    * Redis 7 and Valkey, then with first and last keys, as KeyDB, then as Dragonfly, whose first and last keys can be wrong. `None` for a
+    * command the server doesn't have
+    */
+  final def commands(reply: RESP, speaking: RESPVersion): Maybe[Seq[Option[Command]]] = {
+    def as[S, I](read: Read[S, Seq[Option[I]]])(command: I => Command)(implicit S: RESPSub[S]): () => Maybe[Seq[Option[Command]]] =
+      () => RESPRead.instance(read).read(reply).map(_.map(_.map(command)))
+    def withSpecifications(info: CommandInfo7_0)            = Command(keys(info, _), everyNode(info, _))
+    def byPositions(trusted: Boolean)(info: CommandInfo6_2) = Command(keys(info, _, trusted), _ => None)
+    val attempts                                            = speaking match {
       case _: RESPVersion.RESP2 =>
         List(
-          as(ServerInspection.commandInfos7_0)(info => keys(info, _)),
-          as(ServerInspection.commandInfos6_2)(info => keys(info, _, trusted = true)),
-          as(ServerInspection.commandInfosDragonfly)(info => keys(info, _, trusted = false))
+          as(ServerInspection.commandInfos7_0)(withSpecifications),
+          as(ServerInspection.commandInfos6_2)(byPositions(trusted = true)),
+          as(ServerInspection.commandInfosDragonfly)(byPositions(trusted = false))
         )
       case _: RESPVersion.RESP3 =>
         List(
-          as(ServerInspection.commandInfos7_0RESP3)(info => keys(info, _)),
-          as(ServerInspection.commandInfos6_2RESP3)(info => keys(info, _, trusted = true)),
-          as(ServerInspection.commandInfosDragonflyRESP3)(info => keys(info, _, trusted = false))
+          as(ServerInspection.commandInfos7_0RESP3)(withSpecifications),
+          as(ServerInspection.commandInfos6_2RESP3)(byPositions(trusted = true)),
+          as(ServerInspection.commandInfosDragonflyRESP3)(byPositions(trusted = false))
         )
     }
     // the first reader that reads it, or the first one's error when none does

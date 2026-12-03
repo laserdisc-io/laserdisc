@@ -116,6 +116,17 @@ final case class CrossSlotRefused(command: String, slots: Seq[Int])
       false
     )
 
+/** `command`, as DBSIZE or SCRIPT LOAD, is meant for every node of the cluster, as the server says, so it wasn't sent to one: send it to
+  * each of `client.primaries` with `client.node(address)`
+  */
+final case class EveryNodeCommandRefused(command: String)
+    extends RuntimeException(
+      s"$command is meant for every node of the cluster, so it wasn't sent to one: send it to each of client.primaries with client.node",
+      null,
+      true,
+      false
+    )
+
 /** The client was opened with `ClusterMode.Cluster`, and the server refused CLUSTER SLOTS, as one that doesn't run as a cluster does, with
   * `reason`
   */

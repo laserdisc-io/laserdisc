@@ -348,4 +348,52 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
       assertEquals(sentOnWatched, Vector.empty[String])
     }
   }
+
+  test("a client's primaries are the masters serving the slots, in the order of their slots, and a client of one node sends only to it") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
+      RedisClient.resp2[IO].to("127.0.0.1", port).use { client =>
+        for {
+          primaries <- client.primaries
+          second = client.node(primaries(1))
+          sent <- second.send(get[String]("b"))
+        } yield {
+          assertEquals(primaries.size, 2)
+          assertEquals(primaries.head, address(port))
+          assertEquals(sent, Right(Some("second")))
+          assert(compileErrors("val typed: RedisClient2[IO] = client.node(primaries(1))").isEmpty)
+        }
+      } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector.empty[String], Vector("GET b"))))
+    }
+  }
+
+  test("a client of one node is released with the client it's of, and the primaries of a server on its own are the one connected to") {
+    val standalone = FakeRedisServer { (_, requests) =>
+      requests.map(words).map {
+        case "CLUSTER" :: _ => "-ERR This instance has cluster support disabled\r\n"
+        case _              => bulk("alone")
+      }
+    }
+    standalone.use { port =>
+      RedisClient[IO].to("127.0.0.1", port).allocated.flatMap { case (client, release) =>
+        val node = client.node(address(port))
+        for {
+          primaries <- client.primaries
+          before    <- node.send(get[String]("b"))
+          _         <- release
+          after     <- node.send(get[String]("b")).attempt
+        } yield {
+          assertEquals(primaries, List(address(port)))
+          assertEquals(before, Right(Some("alone")))
+          assertEquals(after, Left(ClientTerminated))
+        }
+      }
+    }
+  }
+
+  test("a client of one node speaks what the client it's of speaks, as its type says, and one whose type doesn't say has them too") {
+    assert(compileErrors("(c: RedisClient3[IO]) => (c.node(address(Port(6379))): RedisClient3[IO])").isEmpty)
+    assert(compileErrors("(c: RedisClient2[IO]) => (c.node(address(Port(6379))): RedisClient2[IO])").isEmpty)
+    assert(compileErrors("(c: RedisClient[IO]) => (c.node(address(Port(6379))): RedisClient[IO], c.primaries)").isEmpty)
+    assert(compileErrors("(c: RedisClient2[IO]) => (c.node(address(Port(6379))): RedisClient3[IO])").nonEmpty)
+  }
 }

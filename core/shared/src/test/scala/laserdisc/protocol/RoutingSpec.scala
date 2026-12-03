@@ -196,7 +196,7 @@ final class RoutingSpec extends BaseSpec {
 
   test("COMMAND INFO is read as each server sends it, with key specifications, or first and last keys, trusted unless from Dragonfly") {
     def found(reply: RESP, ws: IndexedSeq[Bulk]): List[Option[Keys]] =
-      Routing.finders(reply, RESPVersion.RESP2).fold(e => fail(e.getMessage), _.toList.map(_.map(_(ws))))
+      Routing.commands(reply, RESPVersion.RESP2).fold(e => fail(e.getMessage), _.toList.map(_.map(_.keys(ws))))
     val mset = words("MSET", "a", "1", "b", "2")
     assertEquals(found(Arr(getRedis7, NullBulk), words("GET", "a")), List(Some(Keys.All(bulks("a"))), None))
     assertEquals(found(Arr(msetKeyDb), mset), List(Some(Keys.All(bulks("a", "b")))))
@@ -204,8 +204,41 @@ final class RoutingSpec extends BaseSpec {
   }
 
   test("a COMMAND INFO reply no server sends, or under the other protocol, isn't read") {
-    assert(Routing.finders(Arr(Num(1L) :: Nil), RESPVersion.RESP2).isLeft)
-    assert(Routing.finders(Arr(msetKeyDb), RESPVersion.RESP3).isLeft)
-    assert(Routing.finders(Err("ERR unknown"), RESPVersion.RESP2).isLeft)
+    assert(Routing.commands(Arr(Num(1L) :: Nil), RESPVersion.RESP2).isLeft)
+    assert(Routing.commands(Arr(msetKeyDb), RESPVersion.RESP3).isLeft)
+    assert(Routing.commands(Err("ERR unknown"), RESPVersion.RESP2).isLeft)
+  }
+
+  // a command with no keys as Redis 7 says it, with its tips and subcommands
+  private def keyless(name: String, tips: List[String], subcommands: Arr*): Arr =
+    Arr(
+      Bulk(name),
+      Num(-1L),
+      strs(),
+      Num(0L),
+      Num(0L),
+      Num(0L),
+      strs("@slow"),
+      Arr(tips.map(Bulk(_))),
+      Arr(Nil),
+      Arr(subcommands.toList)
+    )
+
+  test("a command is meant for every node when the server's request policy says so, but for PING, INFO and naming the connection") {
+    def everyNode(reply: RESP, ws: IndexedSeq[Bulk]): List[Option[Option[String]]] =
+      Routing.commands(reply, RESPVersion.RESP2).fold(e => fail(e.getMessage), _.toList.map(_.map(_.everyNode(ws))))
+    val allShards = List("request_policy:all_shards", "response_policy:agg_sum")
+    val script    = keyless("script", Nil, keyless("script|load", List("request_policy:all_nodes")), keyless("script|exists", Nil))
+    val client    = keyless("client", Nil, keyless("client|setname", List("request_policy:all_nodes")))
+    assertEquals(everyNode(Arr(keyless("dbsize", allShards)), words("DBSIZE")), List(Some(Some("DBSIZE"))))
+    assertEquals(everyNode(Arr(keyless("ping", allShards)), words("PING")), List(Some(None)))
+    assertEquals(everyNode(Arr(keyless("info", List("request_policy:all_shards"))), words("INFO")), List(Some(None)))
+    assertEquals(everyNode(Arr(script), words("SCRIPT", "LOAD", "return 1")), List(Some(Some("SCRIPT LOAD"))))
+    assertEquals(everyNode(Arr(script), words("SCRIPT", "EXISTS", "abc")), List(Some(None)))
+    assertEquals(everyNode(Arr(client), words("CLIENT", "SETNAME", "x")), List(Some(None)))
+    assertEquals(
+      everyNode(Arr(Arr(Bulk("dbsize"), Num(1L), strs("readonly"), Num(0L), Num(0L), Num(0L), strs("@keyspace"))), words("DBSIZE")),
+      List(Some(None))
+    )
   }
 }

@@ -39,7 +39,7 @@ final class TurkishLocaleSpec extends CatsEffectSuite {
     val server = FakeRedisServer((n, requests) => if (n == 1) requests.take(1).as("+OK\r\n") else requests.as("+OK\r\n"))
     IO(Locale.getDefault).flatMap { before =>
       (IO(Locale.setDefault(Locale.forLanguageTag("tr"))) >> server.use { port =>
-        RedisClient[IO].to("127.0.0.1", port).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
           for {
             multi <- client.send(typed("multi"))
             set   <- IO.sleep(300.millis) >> client.send(typed("set", "a", "1"), 5.seconds)

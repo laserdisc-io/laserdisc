@@ -60,7 +60,7 @@ final class RedisClientInvalidationsSpec extends CatsEffectSuite {
     tracking(key => if (key == "all") notice() else notice(key)).use { port =>
       RedisClient
         .resp3[IO]
-        .to("127.0.0.1", port)
+        .to("127.0.0.1", port, cluster = ClusterMode.Standalone)
         .use { redis =>
           redis.invalidations.take(2).compile.toList.start.flatMap { reading =>
             IO.sleep(200.millis) >>
@@ -77,7 +77,7 @@ final class RedisClientInvalidationsSpec extends CatsEffectSuite {
     tracking(_ => List.fill(1100)(notice("k")).mkString).use { port =>
       RedisClient
         .resp3[IO]
-        .to("127.0.0.1", port)
+        .to("127.0.0.1", port, cluster = ClusterMode.Standalone)
         .use { redis =>
           // the stream takes the first notice and waits on the gate, while the others come
           IO.deferred[Unit].flatMap { gate =>
@@ -103,7 +103,7 @@ final class RedisClientInvalidationsSpec extends CatsEffectSuite {
     closesFirst.use { port =>
       RedisClient
         .resp3[IO]
-        .to("127.0.0.1", port)
+        .to("127.0.0.1", port, cluster = ClusterMode.Standalone)
         .use { redis =>
           redis.invalidations.take(1).compile.toList.start.flatMap { reading =>
             IO.sleep(200.millis) >> redis.send(get[String]("a")) >> IO.sleep(300.millis) >>

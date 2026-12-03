@@ -55,6 +55,35 @@ private[laserdisc] object Routing {
     case object AskServer extends Keys
   }
 
+  /** What finds a command's keys in the words it's sent as, its name first */
+  final type Finder = IndexedSeq[Bulk] => Keys
+
+  /** What COMMAND INFO says of each command asked about, as finders of their keys, read as each server sends it: with key specifications,
+    * as Redis 7 and Valkey, then with first and last keys, as KeyDB, then as Dragonfly, whose first and last keys can be wrong. `None` for
+    * a command the server doesn't have
+    */
+  final def finders(reply: RESP, speaking: RESPVersion): Maybe[Seq[Option[Finder]]] = {
+    def as[S, I](read: Read[S, Seq[Option[I]]])(finder: I => Finder)(implicit S: RESPSub[S]): () => Maybe[Seq[Option[Finder]]] =
+      () => RESPRead.instance(read).read(reply).map(_.map(_.map(finder)))
+    val attempts = speaking match {
+      case _: RESPVersion.RESP2 =>
+        List(
+          as(ServerInspection.commandInfos7_0)(info => keys(info, _)),
+          as(ServerInspection.commandInfos6_2)(info => keys(info, _, trusted = true)),
+          as(ServerInspection.commandInfosDragonfly)(info => keys(info, _, trusted = false))
+        )
+      case _: RESPVersion.RESP3 =>
+        List(
+          as(ServerInspection.commandInfos7_0RESP3)(info => keys(info, _)),
+          as(ServerInspection.commandInfos6_2RESP3)(info => keys(info, _, trusted = true)),
+          as(ServerInspection.commandInfosDragonflyRESP3)(info => keys(info, _, trusted = false))
+        )
+    }
+    // the first reader that reads it, or the first one's error when none does
+    val first = attempts.head()
+    attempts.tail.foldLeft(first)((found, next) => if (found.isRight) found else next().fold(_ => found, Right(_)))
+  }
+
   /** The keys of a command sent as `words`, its name first, by the key specifications of a server that has them, as Redis 7 and Valkey */
   final def keys(info: CommandInfo7_0, words: IndexedSeq[Bulk]): Keys = {
     val command = subcommand(info, words)

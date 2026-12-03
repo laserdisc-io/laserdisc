@@ -61,9 +61,69 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2) extends LaserdiscFs2
     assertEquals(slots.map(_._2.master.port), ports)
   }
 
-  test("a master is told which other master serves a key's slot") {
+  // a key in each master's slots: b in the first's, c in the second's and foo in the third's
+  private val spread = List[Key]("b", "c", "foo")
+
+  test("a client routes each command to the master that serves its key's slot, and a send's replies come in its order") {
     ready
-    val moved = send(set("foo", "bar")).fold(_.getMessage, ok => fail(s"the first master stored foo: $ok"))
-    assertEquals(moved, s"MOVED 12182 127.0.0.1:${ports(2).value}")
+    spread.foreach(key => assertEquals(send(set(key, key.value)), Right(OK)))
+    val replies = client.send(get[String]("foo"), get[String]("b"), get[String]("c"), del("foo", "foo")).unsafeRunSync()(using runtime)
+    assertEquals(replies, (Right(Some("foo")), Right(Some("b")), Right(Some("c")), Right(NonNegInt(1))))
+  }
+
+  test("a command whose keys are in different slots isn't sent, and one whose keys share a tag is") {
+    ready
+    val refused = send(mget[String, String]("b", "c")).fold(identity, ok => fail(s"MGET was sent: $ok"))
+    assertEquals(refused, CrossSlotRefused("MGET", List(3300, 7365)))
+    assertEquals(send(mset(OneOrMore.unsafeFrom(List(Key("{t}a") -> 1, Key("{t}b") -> 2)))), Right(OK))
+    assertEquals(send(mget[Int, Int]("{t}a", "{t}b")), Right(1 -> 2))
+  }
+
+  test("a client opened as on a server on its own sends to the node it's connected to, which says where a key is served") {
+    ready
+    val moved = LiveServers.connector
+      .to("127.0.0.1", p, cluster = ClusterMode.Standalone)
+      .use(_.send(set("foo", "bar")))
+      .unsafeRunSync()(using runtime)
+    assertEquals(moved.fold(_.getMessage, ok => fail(s"the first master stored foo: $ok")), s"MOVED 12182 127.0.0.1:${ports(2).value}")
+  }
+
+  test("the keys found for a command are those COMMAND GETKEYS says, or the first of them") {
+    ready
+    val samples = List(
+      "GET a",
+      "MSET a 1 b 2",
+      "DEL a b c",
+      "EVAL x 2 a b c",
+      "ZUNIONSTORE d 2 a b WEIGHTS 1 2",
+      "XREAD COUNT 1 STREAMS a b 0 0",
+      "OBJECT ENCODING a",
+      "SORT a BY w GET g",
+      "MIGRATE h 1 k 0 5",
+      "GEORADIUS a 0 0 1 km STORE b",
+      "BITOP AND d a b",
+      "LMPOP 2 a b LEFT",
+      "SINTERCARD 2 a b",
+      "XINFO STREAM a",
+      "MEMORY USAGE a",
+      "RENAME a b",
+      "PFMERGE d a b"
+    )
+    def raw(words: List[String]) = send(Protocol(words.head, words.tail).as(using protocol.RESPRead.raw))
+    samples.map(_.split(' ').toList).foreach { words =>
+      val info = raw(List("COMMAND", "INFO", words.head)).fold(e => fail(e.getMessage), identity)
+      protocol.Routing.finders(info, if (LiveServers.resp3) RESPVersion.RESP3 else RESPVersion.RESP2) match {
+        case Right(Seq(Some(finder))) =>
+          val keys = raw("COMMAND" :: "GETKEYS" :: words).toOption.collect { case Arr(ks) => ks.collect { case Bulk(k) => k } }
+          finder(words.map(Bulk(_)).toIndexedSeq) match {
+            case protocol.Routing.Keys.All(found) => assertEquals(Some(found.map(_.value)), keys, words)
+            case protocol.Routing.Keys.First(key) => assertEquals(Some(key.value), keys.flatMap(_.headOption), words)
+            case protocol.Routing.Keys.Empty      => assert(keys.forall(_.isEmpty), s"$words has keys $keys")
+            case protocol.Routing.Keys.AskServer  => ()
+          }
+        case Right(_)    => () // not a command of this server
+        case Left(error) => fail(s"COMMAND INFO ${words.head} wasn't read: ${error.getMessage}")
+      }
+    }
   }
 }

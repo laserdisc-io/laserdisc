@@ -67,7 +67,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a client without credentials or a database sends nothing before the first command") {
     recording(setup = "+OK\r\n").use { case (port, received) =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         client.send(get[String]("k")).assertEquals(Right(Some("value"))) >> received.get.assertEquals(Vector(List("GET", "k")))
       }
     }
@@ -75,16 +75,17 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a client logs in with AUTH and selects the database before anything else") {
     recording(setup = "+OK\r\n").use { case (port, received) =>
-      RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, database = Some(DbIndex(2))).use { client =>
-        client.send(get[String]("k")).assertEquals(Right(Some("value"))) >>
-          received.get.assertEquals(Vector(List("AUTH", "user", "secret"), List("SELECT", "2"), List("GET", "k")))
+      RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, database = Some(DbIndex(2)), cluster = ClusterMode.Standalone).use {
+        client =>
+          client.send(get[String]("k")).assertEquals(Right(Some("value"))) >>
+            received.get.assertEquals(Vector(List("AUTH", "user", "secret"), List("SELECT", "2"), List("GET", "k")))
       }
     }
   }
 
   test("given only a password, a client logs in as the default user") {
     recording(setup = "+OK\r\n").use { case (port, received) =>
-      RedisClient[IO].to("127.0.0.1", port, credentials = Some(Credentials("secret"))).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, credentials = Some(Credentials("secret")), cluster = ClusterMode.Standalone).use { client =>
         client.send(get[String]("k")) >> received.get.map(_.head).assertEquals(List("AUTH", "secret"))
       }
     }
@@ -92,7 +93,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a refused setup stops the client, failing what was sent and what's sent after with the server's reason") {
     recording(setup = "-WRONGPASS invalid username-password pair or user is disabled.\r\n").use { case (port, _) =>
-      RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, cluster = ClusterMode.Standalone).use { client =>
         for {
           first <- client.send(get[String]("k"), 10.seconds).attempt.map(_.flatMap(identity))
           later <- client.send(get[String]("k"), 10.seconds).attempt.map(_.flatMap(identity)).timed
@@ -120,7 +121,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
         requests.map(command => if (!isSetup(words(command))) bulk("value") else if (n == 1) refusal else "+OK\r\n")
       }
       refusingFirst.use { port =>
-        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, cluster = ClusterMode.Standalone).use { client =>
           untilReplied(client.send(get[String]("k"), 2.seconds)).assertEquals(Some("value"), refusal)
         }
       }
@@ -135,7 +136,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
         Stream.exec(opened.set(n)) ++ requests.take(1).as("-ERR max number of clients reached\r\n")
       }
       full.use { port =>
-        RedisClient[IO].to("127.0.0.1", port).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
           (client.send(get[String]("k")), client.send(get[String]("k")), opened.get).tupled.map { case (first, second, connections) =>
             assert(first.left.exists(_.isInstanceOf[ConnectionSetupRefused]), first)
             assert(second.left.exists(_.isInstanceOf[ServerUnavailable]), second)
@@ -166,12 +167,14 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
       val forNow      = "-LOADING Redis is loading the dataset in memory\r\n"
 
       refusingLogin(forGood).use { port =>
-        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, database = Some(DbIndex(2))).use { client =>
-          client.send(get[String]("k"), 5.seconds).attempt >> sentOnFirst.assertEquals(Vector.empty)
+        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, database = Some(DbIndex(2)), cluster = ClusterMode.Standalone).use {
+          client =>
+            client.send(get[String]("k"), 5.seconds).attempt >> sentOnFirst.assertEquals(Vector.empty)
         }
       } >> refusingLogin(forNow).use { port =>
-        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, database = Some(DbIndex(2))).use { client =>
-          untilReplied(client.send(get[String]("k"), 2.seconds)).assertEquals(Some("value")) >> sentOnFirst.assertEquals(Vector.empty)
+        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, database = Some(DbIndex(2)), cluster = ClusterMode.Standalone).use {
+          client =>
+            untilReplied(client.send(get[String]("k"), 2.seconds)).assertEquals(Some("value")) >> sentOnFirst.assertEquals(Vector.empty)
         }
       }
     }
@@ -179,7 +182,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a command isn't sent before the server has agreed to the setup, so it can't run in the wrong database") {
     recording(setup = "-ERR DB index is out of range\r\n").use { case (port, received) =>
-      RedisClient[IO].to("127.0.0.1", port, database = Some(DbIndex(99))).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, database = Some(DbIndex(99)), cluster = ClusterMode.Standalone).use { client =>
         client.send(set("k", "v"), 10.seconds).attempt >> received.get.assertEquals(Vector(List("SELECT", "99")))
       }
     }
@@ -197,7 +200,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
         }.map(port => (port, received, answer))
       }
       .use { case (port, received, answer) =>
-        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, cluster = ClusterMode.Standalone).use { client =>
           for {
             sending <- client.send(get[String]("k"), 10.seconds).start
             _       <- IO.sleep(500.millis)
@@ -228,13 +231,14 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
         }.map(_ -> received)
       }
       .use { case (port, received) =>
-        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, database = Some(DbIndex(2))).use { client =>
-          untilReplied(client.send(get[String]("k"), 2.seconds)).assertEquals(Some("value")) >>
-            received.get
-              .map(_.filter(_._1 == 2).map(_._2).take(3))
-              .assertEquals(
-                Vector(List("AUTH", "user", "secret"), List("SELECT", "2"), List("GET", "k"))
-              )
+        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, database = Some(DbIndex(2)), cluster = ClusterMode.Standalone).use {
+          client =>
+            untilReplied(client.send(get[String]("k"), 2.seconds)).assertEquals(Some("value")) >>
+              received.get
+                .map(_.filter(_._1 == 2).map(_._2).take(3))
+                .assertEquals(
+                  Vector(List("AUTH", "user", "secret"), List("SELECT", "2"), List("GET", "k"))
+                )
         }
       }
   }
@@ -255,7 +259,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
         }.map(_ -> connections)
       }
       .use { case (port, connections) =>
-        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, cluster = ClusterMode.Standalone).use { client =>
           for {
             _     <- IO.sleep(1.second)
             idle  <- connections.get
@@ -274,7 +278,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
     val closesOnSetup = FakeRedisServer((_, requests) => requests.take(1).drain)
 
     closesOnSetup.use { port =>
-      RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, cluster = ClusterMode.Standalone).use { client =>
         client.send(get[String]("k"), 30.seconds).attempt.map(_.flatMap(identity)).timed.map { case (took, result) =>
           assertEquals(
             result.left.toOption.collect { case ServerUnavailable(cause) => cause.getClass },
@@ -320,7 +324,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("tracking, reading from a replica and the connection's name are set again on a new connection, after it has logged in") {
     resetting().use { case (port, received) =>
-      RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, credentials = loggedIn, cluster = ClusterMode.Standalone).use { client =>
         val ok = (c: IO[Maybe[OK]]) => c.flatMap(IO.fromEither).void
         ok(client.send(trackingBcast)) >>
           ok(client.send(laserdisc.redis_6_2.readonly)) >>
@@ -341,7 +345,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("tracking whose notices go to another connection isn't turned on again on a new one, as that connection's id may be another's then") {
     resetting().use { case (port, received) =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         client
           .send(laserdisc.redis_6_2.client.tracking(servertypes.trackingOptions.redirect(NonNegLong(7L)).bcast))
           .flatMap(IO.fromEither) >>
@@ -355,7 +359,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("what's set back as a connection starts, and a name given with HELLO, are set again as such") {
     resetting().use { case (port, received) =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         val ok = (c: IO[Maybe[OK]]) => c.flatMap(IO.fromEither).void
         ok(client.send(laserdisc.redis_6_2.client.tracking(servertypes.trackingOptions.redirect(NonNegLong(7L))))) >>
           ok(client.send(laserdisc.redis_6_2.client.trackingoff)) >>
@@ -370,7 +374,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a new connection refusing what's set again carries on without it, and the next ones aren't set to it") {
     resetting(refuseTracking = _ == 2).use { case (port, received) =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         client.send(trackingBcast).flatMap(IO.fromEither) >>
           reconnected(client).assertEquals("value") >>
           after(received, 2).assertEquals(Vector(List("CLIENT", "TRACKING", "ON", "BCAST"), List("GET", "k"))) >>
@@ -389,7 +393,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
     recording(setup = "+OK\r\n").use { case (port, received) =>
       RedisClient
         .resp3[IO]
-        .to("127.0.0.1", port, credentials = Some(Credentials("secret")), database = Some(DbIndex(2)))
+        .to("127.0.0.1", port, credentials = Some(Credentials("secret")), database = Some(DbIndex(2)), cluster = ClusterMode.Standalone)
         .use { client =>
           client.send(get[String]("k")).assertEquals(Right(Some("value"))) >>
             received.get.assertEquals(Vector(List("HELLO", "3", "AUTH", "default", "secret"), List("SELECT", "2"), List("GET", "k")))
@@ -399,7 +403,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a RESP3 client asks for protocol 3 in a HELLO of its own, which would otherwise switch the connection to protocol 2") {
     recording(setup = "+OK\r\n").use { case (port, received) =>
-      RedisClient.resp3[IO].to("127.0.0.1", port).use { client =>
+      RedisClient.resp3[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         client.send(hello).attempt >> received.get.map(_.map(_.take(2))).assertEquals(Vector(List("HELLO", "3"), List("HELLO", "3")))
       }
     }
@@ -407,7 +411,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a server refusing HELLO 3, as one older than Redis 6 does, stops a RESP3 client with the server's reason") {
     recording(setup = "+OK\r\n", hello = "-ERR unknown command 'HELLO'\r\n").use { case (port, _) =>
-      RedisClient.resp3[IO].to("127.0.0.1", port).use { client =>
+      RedisClient.resp3[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         client.send(get[String]("k")).attempt.map {
           case Right(Left(ConnectionSetupRefused(_, reason))) => assert(reason.getMessage.contains("unknown command"), reason.getMessage)
           case Left(ConnectionSetupRefused(_, reason))        => assert(reason.getMessage.contains("unknown command"), reason.getMessage)
@@ -424,7 +428,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
       }
     }
     pushesFirst.use { port =>
-      RedisClient.resp3[IO].to("127.0.0.1", port).use { client =>
+      RedisClient.resp3[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         (client.send(get[String]("k")), client.send(get[String]("k"))).tupled.assertEquals(Right(Some("value")) -> Right(Some("value")))
       }
     }
@@ -432,7 +436,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
 
   test("a new RESP3 connection says HELLO 3 again, and is named again as hello named the one before") {
     resetting().use { case (port, received) =>
-      RedisClient.resp3[IO].to("127.0.0.1", port).use { client =>
+      RedisClient.resp3[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         client.send(laserdisc.redis_6_2.connection.hello(ConnectionName("ld-hello"))).attempt >>
           reconnected(client).assertEquals("value") >>
           after(received, 2).assertEquals(Vector(List("HELLO", "3"), List("CLIENT", "SETNAME", "ld-hello"), List("GET", "k")))

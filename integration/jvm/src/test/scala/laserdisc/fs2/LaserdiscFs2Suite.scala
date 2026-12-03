@@ -103,11 +103,14 @@ abstract class LaserdiscFs2Suite(p: Port) extends FunSuite {
     config = IORuntimeConfig()
   )
 
+  // how the suite's client finds out whether the server runs as a cluster
+  protected def clusterMode: ClusterMode = ClusterMode.Detect
+
   private var cleanUp: IO[Unit]               = null
   protected final var client: RedisClient[IO] = null
 
   override final def beforeAll(): Unit = {
-    val (cl, cu) = LiveServers.connector.to("127.0.0.1", p).allocated.unsafeRunSync()(using runtime)
+    val (cl, cu) = LiveServers.connector.to("127.0.0.1", p, cluster = clusterMode).allocated.unsafeRunSync()(using runtime)
     cleanUp = cu
     client = cl
   }

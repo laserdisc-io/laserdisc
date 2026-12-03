@@ -41,8 +41,8 @@ package fs2 {
         case (requests, replies)                     =>
           // blocking commands get their wait on the server on top of the timeout
           val duration = RedisClient.impl.upToNever(timeout, protocol.Blocking.waitOf(requests.map(_._1.protocol)))
-          Deferred[F, Unit].flatMap { claim =>
-            val giveUp = claim.complete(()).void
+          Claim[F].flatMap { claim =>
+            val giveUp = claim.giveUp.void
 
             // waiting for room in the queue counts towards the timeout: a send that times out before it's queued is never sent
             RedisClient.impl

@@ -105,6 +105,23 @@ final case class FeedCommandRefused(command: String)
 final case class ServerUnavailable(cause: Throwable)
     extends RuntimeException(s"No server available: ${Reason.of(cause)}", cause, true, false)
 
+/** The keys of `command` are in different slots of the cluster, `slots`, so it wasn't sent: a cluster runs a command only when its keys are
+  * in one slot, as keys with the same tag are, like `{user1}:name` and `{user1}:email`
+  */
+final case class CrossSlotRefused(command: String, slots: Seq[Int])
+    extends RuntimeException(
+      s"$command wasn't sent, as its keys are in different slots of the cluster, ${slots.mkString(", ")}: give them the same {tag}",
+      null,
+      true,
+      false
+    )
+
+/** The client was opened with `ClusterMode.Cluster`, and the server refused CLUSTER SLOTS, as one that doesn't run as a cluster does, with
+  * `reason`
+  */
+final case class NotACluster(reason: String)
+    extends RuntimeException(s"The server doesn't run as a cluster: ${protocol.RESPDecErr.capped(reason)}", null, true, false)
+
 /** The client was closed: what's sent to it after, or was waiting for its reply, fails with this */
 object ClientTerminated extends RuntimeException("Client terminated connection", null, true, false)
 

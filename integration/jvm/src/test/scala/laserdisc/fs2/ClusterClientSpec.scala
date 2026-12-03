@@ -63,9 +63,12 @@ final class ValkeyClusterClientSpec extends ClusterClientSpec(LiveServers.port(7
   }
 }
 
-// a master with all the slots, its replica, another master with no slots, and a node that's on its own
+// a master with all the slots, its replica, another master with no slots, and a node that's on its own: each node is sent its own commands,
+// so the clients don't route them
 abstract class ClusterClientSpec(p: Port, dest: String, cluster: Cluster6_2) extends LaserdiscFs2Suite(p) {
   import cluster.*
+
+  override protected def clusterMode: ClusterMode = ClusterMode.Standalone
 
   private val replicaPort = Port.unsafeFrom(p.value + 1)
   private val otherPort   = Port.unsafeFrom(p.value + 2)
@@ -77,7 +80,7 @@ abstract class ClusterClientSpec(p: Port, dest: String, cluster: Cluster6_2) ext
 
   protected final def send[A](protocol: Protocol[A]): A       = result("master", client.send(protocol))
   private def sendTo[A](port: Port)(protocol: Protocol[A]): A =
-    result(s"on $port", LiveServers.connector.to("127.0.0.1", port).use(_.send(protocol)))
+    result(s"on $port", LiveServers.connector.to("127.0.0.1", port, cluster = ClusterMode.Standalone).use(_.send(protocol)))
 
   private def waitUntil(what: String)(done: =>Boolean): Unit = {
     @tailrec def retry(attempts: Int): Unit =

@@ -43,7 +43,7 @@ final class RedisClientConcurrentSendSpec extends CatsEffectSuite {
     val echoesKeys = FakeRedisServer((_, commands) => commands.map(c => bulk(keyOf(c))))
 
     echoesKeys.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         (1 to 200).toList
           .parTraverse { i =>
             client

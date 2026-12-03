@@ -167,4 +167,45 @@ final class RoutingSpec extends BaseSpec {
     assertEquals(Routing.keys(eval, words("EVAL", "return 1", "0"), trusted = false), Keys.Empty)
     assertEquals(Routing.keys(mset, words("MSET", "a", "1", "b", "2"), trusted = false), Keys.First(Bulk("a")))
   }
+
+  // COMMAND INFO replies under RESP2, as each server sends them
+  private def strs(ws: String*): Arr = Arr(ws.map(Str(_)).toList)
+  private val getRedis7              = Arr(
+    Bulk("get"),
+    Num(2L),
+    strs("readonly", "fast"),
+    Num(1L),
+    Num(1L),
+    Num(1L),
+    strs("@read"),
+    Arr(Nil),
+    Arr(
+      Arr(
+        Bulk("flags"),
+        strs("RO"),
+        Bulk("begin_search"),
+        Arr(Bulk("type"), Bulk("index"), Bulk("spec"), Arr(Bulk("index"), Num(1L))),
+        Bulk("find_keys"),
+        Arr(Bulk("type"), Bulk("range"), Bulk("spec"), Arr(Bulk("lastkey"), Num(0L), Bulk("keystep"), Num(1L), Bulk("limit"), Num(0L)))
+      )
+    ),
+    Arr(Nil)
+  )
+  private val msetKeyDb     = Arr(Bulk("mset"), Num(-3L), strs("write"), Num(1L), Num(-1L), Num(2L), strs("@write"))
+  private val msetDragonfly = Arr(Str("MSET"), Num(-3L), strs("write"), Num(1L), Num(-1L), Num(2L), strs("@WRITE"))
+
+  test("COMMAND INFO is read as each server sends it, with key specifications, or first and last keys, trusted unless from Dragonfly") {
+    def found(reply: RESP, ws: IndexedSeq[Bulk]): List[Option[Keys]] =
+      Routing.finders(reply, RESPVersion.RESP2).fold(e => fail(e.getMessage), _.toList.map(_.map(_(ws))))
+    val mset = words("MSET", "a", "1", "b", "2")
+    assertEquals(found(Arr(getRedis7, NullBulk), words("GET", "a")), List(Some(Keys.All(bulks("a"))), None))
+    assertEquals(found(Arr(msetKeyDb), mset), List(Some(Keys.All(bulks("a", "b")))))
+    assertEquals(found(Arr(msetDragonfly), mset), List(Some(Keys.First(Bulk("a")))))
+  }
+
+  test("a COMMAND INFO reply no server sends, or under the other protocol, isn't read") {
+    assert(Routing.finders(Arr(Num(1L) :: Nil), RESPVersion.RESP2).isLeft)
+    assert(Routing.finders(Arr(msetKeyDb), RESPVersion.RESP3).isLeft)
+    assert(Routing.finders(Err("ERR unknown"), RESPVersion.RESP2).isLeft)
+  }
 }

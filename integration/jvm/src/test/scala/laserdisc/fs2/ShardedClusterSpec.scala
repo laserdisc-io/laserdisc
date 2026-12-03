@@ -63,8 +63,8 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
 
     assertEquals(slots.map(_._1.from.value), List(0, 5461, 10923))
     assertEquals(slots.map(_._1.to.value), List(5460, 10922, 16383))
-    assertEquals(slots.map(_._2.master.host), List.fill(3)(Some("127.0.0.1")))
-    assertEquals(slots.map(_._2.master.port), ports)
+    assertEquals(slots.map(_._2.primary.host), List.fill(3)(Some("127.0.0.1")))
+    assertEquals(slots.map(_._2.primary.port), ports)
   }
 
   // a key in each primary's slots: b in the first's, c in the second's and foo in the third's

@@ -54,9 +54,9 @@ private[fs2] object ClusterRouter {
   def topology(slots: ClusterP.Slots6_2, fallbackHost: Host): Topology = {
     val owners = Array.fill[Option[RedisAddress]](Routing.Slots)(None)
     slots.slots.foreach { case (range, info) =>
-      val host = info.master.host.filter(h => h.nonEmpty && h != "?").fold(Option(fallbackHost))(Host.from(_).toOption)
+      val host = info.primary.host.filter(h => h.nonEmpty && h != "?").fold(Option(fallbackHost))(Host.from(_).toOption)
       host.foreach { h =>
-        (range.from.value to range.to.value).foreach(owners(_) = Some(RedisAddress(h, info.master.port)))
+        (range.from.value to range.to.value).foreach(owners(_) = Some(RedisAddress(h, info.primary.port)))
       }
     }
     Topology(owners.toVector)

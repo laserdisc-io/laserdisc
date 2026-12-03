@@ -48,7 +48,7 @@ object ClusterP {
     def id: NodeId
     def address: Option[Address6_2]
     def flags: Seq[Flag]
-    def maybeMaster: Option[NodeId]
+    def maybePrimary: Option[NodeId]
     def ping: NonNegLong
     def pong: NonNegLong
     def configEpoch: NonNegLong
@@ -65,7 +65,7 @@ object ClusterP {
       id: NodeId,
       address: Option[Address6_2],
       flags: Seq[Flag],
-      maybeMaster: Option[NodeId],
+      maybePrimary: Option[NodeId],
       ping: NonNegLong,
       pong: NonNegLong,
       configEpoch: NonNegLong,
@@ -76,7 +76,7 @@ object ClusterP {
       id: NodeId,
       address: Option[Address7_0],
       flags: Seq[Flag],
-      maybeMaster: Option[NodeId],
+      maybePrimary: Option[NodeId],
       ping: NonNegLong,
       pong: NonNegLong,
       configEpoch: NonNegLong,
@@ -100,7 +100,7 @@ object ClusterP {
         n.id,
         n.address.map(a => AddressOf6_2(a.host, a.port, a.clusterPort)),
         n.flags,
-        n.maybeMaster,
+        n.maybePrimary,
         n.ping,
         n.pong,
         n.configEpoch,
@@ -180,7 +180,7 @@ object ClusterP {
         case other                                               =>
           Left(
             RESPDecErr(
-              s"Unexpected encoding for a cluster node. Expected [node id, address, [flags], master id, pings, pongs, epoch, link status, slots] but was $other"
+              s"Unexpected encoding for a cluster node. Expected [node id, address, [flags], primary id, pings, pongs, epoch, link status, slots] but was $other"
             )
           )
       })
@@ -221,7 +221,7 @@ object ClusterP {
     }
   }
 
-  /** A flag of a node in CLUSTER NODES. `nofailover` is a replica that won't take over from its master, and `other` is a flag laserdisc
+  /** A flag of a node in CLUSTER NODES. `nofailover` is a replica that won't take over from its primary, and `other` is a flag laserdisc
     * doesn't name, like one a later version adds
     */
   sealed trait Flag
@@ -316,20 +316,20 @@ object ClusterP {
     }
   }
 
-  /** Who serves a range of slots: the master, then the replicas */
+  /** Who serves a range of slots: the primary, then the replicas */
   sealed trait SlotInfo6_2 {
-    def master: SlotNode6_2
+    def primary: SlotNode6_2
     def replicas: Seq[SlotNode6_2]
   }
 
   /** Who serves a range of slots, from Redis 7.0, with each node's metadata */
   sealed trait SlotInfo7_0 extends SlotInfo6_2 {
-    override def master: SlotNode7_0
+    override def primary: SlotNode7_0
     override def replicas: Seq[SlotNode7_0]
   }
 
-  private[laserdisc] final case class SlotInfoOf6_2(master: SlotNode6_2, replicas: Seq[SlotNode6_2]) extends SlotInfo6_2
-  private[laserdisc] final case class SlotInfoOf7_0(master: SlotNode7_0, replicas: Seq[SlotNode7_0]) extends SlotInfo7_0
+  private[laserdisc] final case class SlotInfoOf6_2(primary: SlotNode6_2, replicas: Seq[SlotNode6_2]) extends SlotInfo6_2
+  private[laserdisc] final case class SlotInfoOf7_0(primary: SlotNode7_0, replicas: Seq[SlotNode7_0]) extends SlotInfo7_0
 
   sealed trait SlotType
   object SlotType {
@@ -366,7 +366,7 @@ object ClusterP {
     private type NodeReply7_0 = Arr.AsTuple[OrNullBulk[Bulk] *: Num *: Bulk *: Arr.OfPairs[Bulk, Bulk] *: EmptyTuple]
     // the same as RESP3 sends it, with RESP3's nil and the metadata as a map
     private type NodeReply7_0RESP3 = Arr.AsTuple[OrNull[Bulk] *: Num *: Bulk *: Dict.Of[Bulk, Bulk] *: EmptyTuple]
-    // the first and last slot and the master, then the replicas
+    // the first and last slot and the primary, then the replicas
     private type Assigned[N] = Arr.AsTupleThen[Num *: Num *: N *: EmptyTuple, N]
 
     // an empty host, like a null one, means the server doesn't know it, so use the one you connected to. A ? is what Redis sends for a
@@ -405,8 +405,8 @@ object ClusterP {
         R: Read[N, SN]
     ): Read[Arr.Of[Assigned[N]], S] = {
       implicit val assigned: Read[Assigned[N], (Range, I)] =
-        Read[Assigned[N], (Slot *: Slot *: SN *: EmptyTuple, Seq[SN])].map { case (from *: to *: master *: _, replicas) =>
-          Range(from, to) -> info(master, replicas)
+        Read[Assigned[N], (Slot *: Slot *: SN *: EmptyTuple, Seq[SN])].map { case (from *: to *: primary *: _, replicas) =>
+          Range(from, to) -> info(primary, replicas)
         }
       Read[Arr.Of[Assigned[N]], Seq[(Range, I)]].map(slots => all(slots.toMap))
     }

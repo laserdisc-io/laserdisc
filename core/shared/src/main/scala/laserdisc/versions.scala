@@ -720,11 +720,11 @@ trait ClusterReplies6_2 {
   object ClusterNode {
     def unapply(n: ClusterNode): Some[
       (NodeId, Option[ClusterAddress], Seq[ClusterP.Flag], Option[NodeId], NonNegLong, NonNegLong, NonNegLong, ClusterP.LinkState, Seq[ClusterP.SlotType])
-    ] = Some((n.id, n.address, n.flags, n.maybeMaster, n.ping, n.pong, n.configEpoch, n.link, n.slots))
+    ] = Some((n.id, n.address, n.flags, n.maybePrimary, n.ping, n.pong, n.configEpoch, n.link, n.slots))
   }
   object ClusterNodes    { def unapply(n: ClusterNodes): Some[Seq[ClusterNode]] = Some(n.nodes) }
   object ClusterSlotInfo {
-    def unapply(i: ClusterSlotInfo): Some[(ClusterSlotNode, Seq[ClusterSlotNode])] = Some((i.master, i.replicas))
+    def unapply(i: ClusterSlotInfo): Some[(ClusterSlotNode, Seq[ClusterSlotNode])] = Some((i.primary, i.replicas))
   }
   object ClusterSlots {
     def unapply(s: ClusterSlots): Some[Map[ClusterP.SlotType.Range, ClusterSlotInfo]] = Some(s.slots)
@@ -742,11 +742,11 @@ trait ClusterReplies7_0 {
   object ClusterNode {
     def unapply(n: ClusterNode): Some[
       (NodeId, Option[ClusterAddress], Seq[ClusterP.Flag], Option[NodeId], NonNegLong, NonNegLong, NonNegLong, ClusterP.LinkState, Seq[ClusterP.SlotType])
-    ] = Some((n.id, n.address, n.flags, n.maybeMaster, n.ping, n.pong, n.configEpoch, n.link, n.slots))
+    ] = Some((n.id, n.address, n.flags, n.maybePrimary, n.ping, n.pong, n.configEpoch, n.link, n.slots))
   }
   object ClusterNodes    { def unapply(n: ClusterNodes): Some[Seq[ClusterNode]] = Some(n.nodes) }
   object ClusterSlotInfo {
-    def unapply(i: ClusterSlotInfo): Some[(ClusterSlotNode, Seq[ClusterSlotNode])] = Some((i.master, i.replicas))
+    def unapply(i: ClusterSlotInfo): Some[(ClusterSlotNode, Seq[ClusterSlotNode])] = Some((i.primary, i.replicas))
   }
   object ClusterSlots {
     def unapply(s: ClusterSlots): Some[Map[ClusterP.SlotType.Range, ClusterSlotInfo]] = Some(s.slots)

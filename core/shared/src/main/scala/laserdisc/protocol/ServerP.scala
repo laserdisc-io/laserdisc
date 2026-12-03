@@ -153,7 +153,7 @@ object ServerP {
   sealed trait Role
   object Role {
 
-    /** A replica as its master sees it. The host and port are as the replica gave them, so the host can be any name, and the port is 0 for
+    /** A replica as its primary sees it. The host and port are as the replica gave them, so the host can be any name, and the port is 0 for
       * one that didn't give its own
       */
     final case class Client(host: String, port: Int, lastAcknowledgedReplicationOffset: NonNegLong)
@@ -167,22 +167,22 @@ object ServerP {
     case object connected  extends ReplicaStatus
     case object unknown    extends ReplicaStatus
 
-    final case class Master(currentReplicationOffset: NonNegLong, clients: Seq[Client]) extends Role
+    final case class Primary(currentReplicationOffset: NonNegLong, clients: Seq[Client]) extends Role
 
-    /** `masterReplicationOffset` is `None` until the replica has synced with its master. The master's host is as it was given to the
-      * replica, which can be any name its system resolves, such as `redis_master`
+    /** `primaryReplicationOffset` is `None` until the replica has synced with its primary. The primary's host is as it was given to the
+      * replica, which can be any name its system resolves, such as `redis_primary`
       */
-    final case class Slave(
-        masterHost: String,
-        masterPort: Int,
-        masterViewReplicaStatus: ReplicaStatus,
-        masterReplicationOffset: Option[NonNegLong]
+    final case class Replica(
+        primaryHost: String,
+        primaryPort: Int,
+        primaryViewReplicaStatus: ReplicaStatus,
+        primaryReplicationOffset: Option[NonNegLong]
     ) extends Role
-    final case class Sentinel(masterNames: Seq[Key]) extends Role
+    final case class Sentinel(primaryNames: Seq[Key]) extends Role
 
     private type ClientReply   = Arr.AsTuple[Bulk *: Bulk *: Bulk *: EmptyTuple]
-    private type MasterReply   = Arr.AsTuple[Bulk *: Num *: Arr.Of[ClientReply] *: EmptyTuple]
-    private type SlaveReply    = Arr.AsTuple[Bulk *: Bulk *: Num *: Bulk *: Num *: EmptyTuple]
+    private type PrimaryReply  = Arr.AsTuple[Bulk *: Num *: Arr.Of[ClientReply] *: EmptyTuple]
+    private type ReplicaReply  = Arr.AsTuple[Bulk *: Bulk *: Num *: Bulk *: Num *: EmptyTuple]
     private type SentinelReply = Arr.AsTuple[Bulk *: Arr.Of[Bulk] *: EmptyTuple]
 
     private implicit final val offsetRead: Read[Num, Option[NonNegLong]] = Read.numMinusOneIsNone[NonNegLong]
@@ -202,19 +202,19 @@ object ServerP {
     private final def named[T, L <: Tuple](name: String)(R: Read[T, String *: L]): Read[T, L] = Read.instance {
       R.read(_).flatMap { case n *: l => if (n == name) Right(l) else Left(RESPDecErr(s"Expected the role $name but was $n")) }
     }
-    private implicit final val masterRead: Read[MasterReply, Role] =
-      named("master")(Read[MasterReply, String *: NonNegLong *: Seq[Client] *: EmptyTuple]).map { case offset *: clients *: _ =>
-        Master(offset, clients)
+    private implicit final val primaryRead: Read[PrimaryReply, Role] =
+      named("master")(Read[PrimaryReply, String *: NonNegLong *: Seq[Client] *: EmptyTuple]).map { case offset *: clients *: _ =>
+        Primary(offset, clients)
       }
-    private implicit final val slaveRead: Read[SlaveReply, Role] =
-      named("slave")(Read[SlaveReply, String *: String *: Int *: ReplicaStatus *: Option[NonNegLong] *: EmptyTuple]).map {
-        case host *: port *: status *: offset *: _ => Slave(host, port, status, offset)
+    private implicit final val replicaRead: Read[ReplicaReply, Role] =
+      named("slave")(Read[ReplicaReply, String *: String *: Int *: ReplicaStatus *: Option[NonNegLong] *: EmptyTuple]).map {
+        case host *: port *: status *: offset *: _ => Replica(host, port, status, offset)
       }
     private implicit final val sentinelRead: Read[SentinelReply, Role] =
-      named("sentinel")(Read[SentinelReply, String *: Seq[Key] *: EmptyTuple]).map { case masters *: _ => Sentinel(masters) }
+      named("sentinel")(Read[SentinelReply, String *: Seq[Key] *: EmptyTuple]).map { case primaries *: _ => Sentinel(primaries) }
 
-    private[protocol] final val roleRead: Read[OneOf[MasterReply *: SlaveReply *: SentinelReply *: EmptyTuple], Role] =
-      Read[OneOf[MasterReply *: SlaveReply *: SentinelReply *: EmptyTuple], Role]
+    private[protocol] final val roleRead: Read[OneOf[PrimaryReply *: ReplicaReply *: SentinelReply *: EmptyTuple], Role] =
+      Read[OneOf[PrimaryReply *: ReplicaReply *: SentinelReply *: EmptyTuple], Role]
   }
 
   final class Parameters(private val properties: Map[String, String]) extends AnyVal {

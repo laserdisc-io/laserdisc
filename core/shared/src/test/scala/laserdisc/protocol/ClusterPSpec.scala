@@ -35,22 +35,22 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
         id: NodeId,
         address: Option[ClusterP.Address7_0],
         flags: Seq[ClusterFlag],
-        maybeMaster: Option[NodeId],
+        maybePrimary: Option[NodeId],
         ping: NonNegLong,
         pong: NonNegLong,
         configEpoch: NonNegLong,
         link: ClusterLinkState,
         slots: Seq[ClusterP.SlotType]
-    ): ClusterP.Node7_0              = ClusterP.NodeOf7_0(id, address, flags, maybeMaster, ping, pong, configEpoch, link, slots)
-    def unapply(n: ClusterP.Node7_0) = Some((n.id, n.address, n.flags, n.maybeMaster, n.ping, n.pong, n.configEpoch, n.link, n.slots))
+    ): ClusterP.Node7_0              = ClusterP.NodeOf7_0(id, address, flags, maybePrimary, ping, pong, configEpoch, link, slots)
+    def unapply(n: ClusterP.Node7_0) = Some((n.id, n.address, n.flags, n.maybePrimary, n.ping, n.pong, n.configEpoch, n.link, n.slots))
   }
   private def ClusterNodes(nodes: Seq[ClusterP.Node7_0]): ClusterNodes = ClusterP.NodesOf7_0(nodes)
   private def ClusterAddress(host: Option[String], port: Port, clusterPort: Port, hostname: Option[String]): ClusterP.Address7_0 =
     ClusterP.AddressOf7_0(host, port, clusterPort, hostname)
   private def ClusterSlotNode(host: Option[String], port: Port, nodeId: NodeId, metadata: Map[String, String]): ClusterSlotNode =
     ClusterP.SlotNodeOf7_0(host, port, nodeId, metadata)
-  private def ClusterSlotInfo(master: ClusterSlotNode, replicas: Seq[ClusterSlotNode]): ClusterP.SlotInfo7_0 =
-    ClusterP.SlotInfoOf7_0(master, replicas)
+  private def ClusterSlotInfo(primary: ClusterSlotNode, replicas: Seq[ClusterSlotNode]): ClusterP.SlotInfo7_0 =
+    ClusterP.SlotInfoOf7_0(primary, replicas)
 
   test("The Cluster protocol reads nofailover, and a flag it doesn't name as other, on every version") {
     val line     = "99827067944ff3beebdc07a453dd36dd1f81c1bc :6379@16379 myself,master,nofailover,later - 0 0 0 connected"
@@ -77,7 +77,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     redis_6_2.cluster.slots
       .decodeRESP2(withMetadata)
       .onRight(
-        _.slots.values.map(_.master).toSeq == Seq(
+        _.slots.values.map(_.primary).toSeq == Seq(
           ClusterP.SlotNodeOf6_2(Some("127.0.0.1"), Port(30001), NodeId("e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca"))
         )
       )
@@ -387,7 +387,7 @@ final class ClusterPSpec extends BaseSpec with ClusterP {
     }
   }
 
-  test("The Cluster protocol using replicas reads a master with no replicas, and a node that can't be read") {
+  test("The Cluster protocol using replicas reads a primary with no replicas, and a node that can't be read") {
     val id = NodeId("0ca04a0a36e401b77e45584f8c44d7543eb9cc68")
     assertEquals(replicas(id).decodeRESP2(Arr(Nil)), ClusterNodes(Seq.empty))
     assert(replicas(id).decodeRESP2(Arr(Bulk("nope"))).isLeft)

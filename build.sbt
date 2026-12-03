@@ -84,6 +84,21 @@ def startUpCluster(name: String, image: String, server: String, firstPort: Int) 
   )
 }
 
+// three masters sharing the slots, made a cluster as the container starts, for the tests of commands routed in a cluster
+def startUpShardedCluster(name: String, image: String, server: String, cli: String, firstPort: Int) = {
+  val ports           = (firstPort until firstPort + 3).toList
+  def node(port: Int) =
+    s"$server --port $port --cluster-enabled yes --cluster-config-file nodes-$port.conf --protected-mode no --daemonize yes"
+  val published = ports.map(p => s"-p $p:$p").mkString(" ")
+  val ready     = ports.map(p => s"$cli -p $p ping").mkString(" && ")
+  val create    = s"$cli --cluster create ${ports.map(p => s"127.0.0.1:$p").mkString(" ")} --cluster-yes"
+  val script    = (ports.map(node) ++ List(s"until $ready; do sleep 0.1; done", create, "exec tail -f /dev/null")).mkString("; ")
+  WorkflowStep.Run(
+    commands = List(s"docker run $published -d --entrypoint sh $image -c '$script'"),
+    name = Some(s"Start up a $name cluster of three masters")
+  )
+}
+
 val startUpRedisServers = List(
   WorkflowStep.Run(commands = List(s"docker run -p 6379:6379 -d $redisImage"), name = Some("Start up Redis")),
   WorkflowStep.Run(commands = List(s"docker run -p 6380:6379 -d $keydbImage"), name = Some("Start up KeyDb")),
@@ -93,7 +108,10 @@ val startUpRedisServers = List(
     name = Some("Start up Dragonfly")
   ),
   WorkflowStep.Run(
-    commands = List(s"docker run -p 6383:6379 --ulimit memlock=-1 -d $dragonflyImage --cluster_mode=emulated"),
+    // on the same port inside and out, so that the address it announces, 127.0.0.1 and its port, is one the tests reach it at
+    commands = List(
+      s"docker run -p 6383:6383 --ulimit memlock=-1 -d $dragonflyImage --port 6383 --cluster_mode=emulated --cluster_announce_ip=127.0.0.1"
+    ),
     name = Some("Start up Dragonfly in cluster mode")
   ),
   // only TLS, for TlsSpec, with the certificate in test-setup/tls, which is for localhost and not for 127.0.0.1
@@ -107,7 +125,10 @@ val startUpRedisServers = List(
   ),
   startUpCluster("Redis", redisImage, "redis-server", 7100),
   startUpCluster("KeyDb", keydbImage, "keydb-server", 7110),
-  startUpCluster("Valkey", valkeyImage, "valkey-server", 7120)
+  startUpCluster("Valkey", valkeyImage, "valkey-server", 7120),
+  startUpShardedCluster("Redis", redisImage, "redis-server", "redis-cli", 7200),
+  startUpShardedCluster("KeyDb", keydbImage, "keydb-server", "keydb-cli", 7210),
+  startUpShardedCluster("Valkey", valkeyImage, "valkey-server", "valkey-cli", 7220)
 )
 
 // the jobs only read the code, except publishing the site and submitting the dependencies, which write to the repository

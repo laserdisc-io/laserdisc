@@ -599,7 +599,7 @@ jobs:
         run: 'docker run -p 6382:6379 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2'
 
       - name: Start up Dragonfly in cluster mode
-        run: 'docker run -p 6383:6379 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2 --cluster_mode=emulated'
+        run: 'docker run -p 6383:6383 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2 --port 6383 --cluster_mode=emulated --cluster_announce_ip=127.0.0.1'
 
       - name: Start up Redis with TLS
         run: 'docker run -p 6390:6379 -v "$PWD/test-setup/tls:/tls:ro" -d redis:8.10.3-alpine --port 0 --tls-port 6379 --tls-cert-file /tls/server.crt --tls-key-file /tls/server.key --tls-ca-cert-file /tls/ca.crt --tls-auth-clients no'
@@ -612,6 +612,15 @@ jobs:
 
       - name: Start up a Valkey cluster
         run: 'docker run -p 7120:7120 -p 7121:7121 -p 7122:7122 -p 7123:7123 -d --entrypoint sh valkey/valkey:9.1.3-alpine -c ''valkey-server --port 7120 --cluster-enabled yes --cluster-config-file nodes-7120.conf --protected-mode no --daemonize yes; valkey-server --port 7121 --cluster-enabled yes --cluster-config-file nodes-7121.conf --protected-mode no --daemonize yes; valkey-server --port 7122 --cluster-enabled yes --cluster-config-file nodes-7122.conf --protected-mode no --daemonize yes; exec valkey-server --port 7123 --cluster-enabled yes --cluster-config-file nodes-7123.conf --protected-mode no'''
+
+      - name: Start up a Redis cluster of three masters
+        run: 'docker run -p 7200:7200 -p 7201:7201 -p 7202:7202 -d --entrypoint sh redis:8.10.3-alpine -c ''redis-server --port 7200 --cluster-enabled yes --cluster-config-file nodes-7200.conf --protected-mode no --daemonize yes; redis-server --port 7201 --cluster-enabled yes --cluster-config-file nodes-7201.conf --protected-mode no --daemonize yes; redis-server --port 7202 --cluster-enabled yes --cluster-config-file nodes-7202.conf --protected-mode no --daemonize yes; until redis-cli -p 7200 ping && redis-cli -p 7201 ping && redis-cli -p 7202 ping; do sleep 0.1; done; redis-cli --cluster create 127.0.0.1:7200 127.0.0.1:7201 127.0.0.1:7202 --cluster-yes; exec tail -f /dev/null'''
+
+      - name: Start up a KeyDb cluster of three masters
+        run: 'docker run -p 7210:7210 -p 7211:7211 -p 7212:7212 -d --entrypoint sh eqalpha/keydb@sha256:6537505c42355ca1f571276bddf83f5b750f760f07b2a185a676481791e388ac -c ''keydb-server --port 7210 --cluster-enabled yes --cluster-config-file nodes-7210.conf --protected-mode no --daemonize yes; keydb-server --port 7211 --cluster-enabled yes --cluster-config-file nodes-7211.conf --protected-mode no --daemonize yes; keydb-server --port 7212 --cluster-enabled yes --cluster-config-file nodes-7212.conf --protected-mode no --daemonize yes; until keydb-cli -p 7210 ping && keydb-cli -p 7211 ping && keydb-cli -p 7212 ping; do sleep 0.1; done; keydb-cli --cluster create 127.0.0.1:7210 127.0.0.1:7211 127.0.0.1:7212 --cluster-yes; exec tail -f /dev/null'''
+
+      - name: Start up a Valkey cluster of three masters
+        run: 'docker run -p 7220:7220 -p 7221:7221 -p 7222:7222 -d --entrypoint sh valkey/valkey:9.1.3-alpine -c ''valkey-server --port 7220 --cluster-enabled yes --cluster-config-file nodes-7220.conf --protected-mode no --daemonize yes; valkey-server --port 7221 --cluster-enabled yes --cluster-config-file nodes-7221.conf --protected-mode no --daemonize yes; valkey-server --port 7222 --cluster-enabled yes --cluster-config-file nodes-7222.conf --protected-mode no --daemonize yes; until valkey-cli -p 7220 ping && valkey-cli -p 7221 ping && valkey-cli -p 7222 ping; do sleep 0.1; done; valkey-cli --cluster create 127.0.0.1:7220 127.0.0.1:7221 127.0.0.1:7222 --cluster-yes; exec tail -f /dev/null'''
 
       - name: Check headers and formatting, and run the tests
         run: sbt '++ ${{ matrix.scala }}' 'project ${{ matrix.project }}' headerCheckAll scalafmtCheckAll test
@@ -687,7 +696,7 @@ jobs:
         run: 'docker run -p 6382:6379 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2'
 
       - name: Start up Dragonfly in cluster mode
-        run: 'docker run -p 6383:6379 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2 --cluster_mode=emulated'
+        run: 'docker run -p 6383:6383 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2 --port 6383 --cluster_mode=emulated --cluster_announce_ip=127.0.0.1'
 
       - name: Start up Redis with TLS
         run: 'docker run -p 6390:6379 -v "$PWD/test-setup/tls:/tls:ro" -d redis:8.10.3-alpine --port 0 --tls-port 6379 --tls-cert-file /tls/server.crt --tls-key-file /tls/server.key --tls-ca-cert-file /tls/ca.crt --tls-auth-clients no'
@@ -700,6 +709,15 @@ jobs:
 
       - name: Start up a Valkey cluster
         run: 'docker run -p 7120:7120 -p 7121:7121 -p 7122:7122 -p 7123:7123 -d --entrypoint sh valkey/valkey:9.1.3-alpine -c ''valkey-server --port 7120 --cluster-enabled yes --cluster-config-file nodes-7120.conf --protected-mode no --daemonize yes; valkey-server --port 7121 --cluster-enabled yes --cluster-config-file nodes-7121.conf --protected-mode no --daemonize yes; valkey-server --port 7122 --cluster-enabled yes --cluster-config-file nodes-7122.conf --protected-mode no --daemonize yes; exec valkey-server --port 7123 --cluster-enabled yes --cluster-config-file nodes-7123.conf --protected-mode no'''
+
+      - name: Start up a Redis cluster of three masters
+        run: 'docker run -p 7200:7200 -p 7201:7201 -p 7202:7202 -d --entrypoint sh redis:8.10.3-alpine -c ''redis-server --port 7200 --cluster-enabled yes --cluster-config-file nodes-7200.conf --protected-mode no --daemonize yes; redis-server --port 7201 --cluster-enabled yes --cluster-config-file nodes-7201.conf --protected-mode no --daemonize yes; redis-server --port 7202 --cluster-enabled yes --cluster-config-file nodes-7202.conf --protected-mode no --daemonize yes; until redis-cli -p 7200 ping && redis-cli -p 7201 ping && redis-cli -p 7202 ping; do sleep 0.1; done; redis-cli --cluster create 127.0.0.1:7200 127.0.0.1:7201 127.0.0.1:7202 --cluster-yes; exec tail -f /dev/null'''
+
+      - name: Start up a KeyDb cluster of three masters
+        run: 'docker run -p 7210:7210 -p 7211:7211 -p 7212:7212 -d --entrypoint sh eqalpha/keydb@sha256:6537505c42355ca1f571276bddf83f5b750f760f07b2a185a676481791e388ac -c ''keydb-server --port 7210 --cluster-enabled yes --cluster-config-file nodes-7210.conf --protected-mode no --daemonize yes; keydb-server --port 7211 --cluster-enabled yes --cluster-config-file nodes-7211.conf --protected-mode no --daemonize yes; keydb-server --port 7212 --cluster-enabled yes --cluster-config-file nodes-7212.conf --protected-mode no --daemonize yes; until keydb-cli -p 7210 ping && keydb-cli -p 7211 ping && keydb-cli -p 7212 ping; do sleep 0.1; done; keydb-cli --cluster create 127.0.0.1:7210 127.0.0.1:7211 127.0.0.1:7212 --cluster-yes; exec tail -f /dev/null'''
+
+      - name: Start up a Valkey cluster of three masters
+        run: 'docker run -p 7220:7220 -p 7221:7221 -p 7222:7222 -d --entrypoint sh valkey/valkey:9.1.3-alpine -c ''valkey-server --port 7220 --cluster-enabled yes --cluster-config-file nodes-7220.conf --protected-mode no --daemonize yes; valkey-server --port 7221 --cluster-enabled yes --cluster-config-file nodes-7221.conf --protected-mode no --daemonize yes; valkey-server --port 7222 --cluster-enabled yes --cluster-config-file nodes-7222.conf --protected-mode no --daemonize yes; until valkey-cli -p 7220 ping && valkey-cli -p 7221 ping && valkey-cli -p 7222 ping; do sleep 0.1; done; valkey-cli --cluster create 127.0.0.1:7220 127.0.0.1:7221 127.0.0.1:7222 --cluster-yes; exec tail -f /dev/null'''
 
       - name: Run the tests
         run: sbt '++ ${{ matrix.scala }}' integration/test
@@ -834,7 +852,7 @@ jobs:
         run: 'docker run -p 6382:6379 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2'
 
       - name: Start up Dragonfly in cluster mode
-        run: 'docker run -p 6383:6379 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2 --cluster_mode=emulated'
+        run: 'docker run -p 6383:6383 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2 --port 6383 --cluster_mode=emulated --cluster_announce_ip=127.0.0.1'
 
       - name: Start up Redis with TLS
         run: 'docker run -p 6390:6379 -v "$PWD/test-setup/tls:/tls:ro" -d redis:8.10.3-alpine --port 0 --tls-port 6379 --tls-cert-file /tls/server.crt --tls-key-file /tls/server.key --tls-ca-cert-file /tls/ca.crt --tls-auth-clients no'
@@ -847,6 +865,15 @@ jobs:
 
       - name: Start up a Valkey cluster
         run: 'docker run -p 7120:7120 -p 7121:7121 -p 7122:7122 -p 7123:7123 -d --entrypoint sh valkey/valkey:9.1.3-alpine -c ''valkey-server --port 7120 --cluster-enabled yes --cluster-config-file nodes-7120.conf --protected-mode no --daemonize yes; valkey-server --port 7121 --cluster-enabled yes --cluster-config-file nodes-7121.conf --protected-mode no --daemonize yes; valkey-server --port 7122 --cluster-enabled yes --cluster-config-file nodes-7122.conf --protected-mode no --daemonize yes; exec valkey-server --port 7123 --cluster-enabled yes --cluster-config-file nodes-7123.conf --protected-mode no'''
+
+      - name: Start up a Redis cluster of three masters
+        run: 'docker run -p 7200:7200 -p 7201:7201 -p 7202:7202 -d --entrypoint sh redis:8.10.3-alpine -c ''redis-server --port 7200 --cluster-enabled yes --cluster-config-file nodes-7200.conf --protected-mode no --daemonize yes; redis-server --port 7201 --cluster-enabled yes --cluster-config-file nodes-7201.conf --protected-mode no --daemonize yes; redis-server --port 7202 --cluster-enabled yes --cluster-config-file nodes-7202.conf --protected-mode no --daemonize yes; until redis-cli -p 7200 ping && redis-cli -p 7201 ping && redis-cli -p 7202 ping; do sleep 0.1; done; redis-cli --cluster create 127.0.0.1:7200 127.0.0.1:7201 127.0.0.1:7202 --cluster-yes; exec tail -f /dev/null'''
+
+      - name: Start up a KeyDb cluster of three masters
+        run: 'docker run -p 7210:7210 -p 7211:7211 -p 7212:7212 -d --entrypoint sh eqalpha/keydb@sha256:6537505c42355ca1f571276bddf83f5b750f760f07b2a185a676481791e388ac -c ''keydb-server --port 7210 --cluster-enabled yes --cluster-config-file nodes-7210.conf --protected-mode no --daemonize yes; keydb-server --port 7211 --cluster-enabled yes --cluster-config-file nodes-7211.conf --protected-mode no --daemonize yes; keydb-server --port 7212 --cluster-enabled yes --cluster-config-file nodes-7212.conf --protected-mode no --daemonize yes; until keydb-cli -p 7210 ping && keydb-cli -p 7211 ping && keydb-cli -p 7212 ping; do sleep 0.1; done; keydb-cli --cluster create 127.0.0.1:7210 127.0.0.1:7211 127.0.0.1:7212 --cluster-yes; exec tail -f /dev/null'''
+
+      - name: Start up a Valkey cluster of three masters
+        run: 'docker run -p 7220:7220 -p 7221:7221 -p 7222:7222 -d --entrypoint sh valkey/valkey:9.1.3-alpine -c ''valkey-server --port 7220 --cluster-enabled yes --cluster-config-file nodes-7220.conf --protected-mode no --daemonize yes; valkey-server --port 7221 --cluster-enabled yes --cluster-config-file nodes-7221.conf --protected-mode no --daemonize yes; valkey-server --port 7222 --cluster-enabled yes --cluster-config-file nodes-7222.conf --protected-mode no --daemonize yes; until valkey-cli -p 7220 ping && valkey-cli -p 7221 ping && valkey-cli -p 7222 ping; do sleep 0.1; done; valkey-cli --cluster create 127.0.0.1:7220 127.0.0.1:7221 127.0.0.1:7222 --cluster-yes; exec tail -f /dev/null'''
 
       - name: Run tests with coverage
         run: sbt '++ ${{ matrix.scala }}' coverage core/test core/coverageReport circe/test circe/coverageReport fs2/test fs2/coverageReport cli/test cli/coverageReport laws/test integration/test laserdiscJVM/coverageAggregate

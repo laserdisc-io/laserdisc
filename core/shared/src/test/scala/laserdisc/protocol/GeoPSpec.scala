@@ -1045,7 +1045,6 @@ abstract class GeoPSpec extends BaseSpec with GeoP {
   test(
     "The Geo protocol sends a count before the sort, and both before a store or a mode, on every command, reading the reply as without"
   ) {
-    def frame(ps: String*): RESP  = Arr(ps.map(Bulk(_)).toList)
     val (k, m, at)                = (Key("k"), Key("m"), GeoCoordinates(Latitude(10.5), Longitude(20.5)))
     val (radius, km)              = (NonNegDouble(5.5), GeoUnit.kilometers)
     val (any, asc, store)         = (GeoCount.any(PosInt(2)), Direction.asc, GeoStoreHash(Key("s")))

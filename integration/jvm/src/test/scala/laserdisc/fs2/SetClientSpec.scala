@@ -73,7 +73,8 @@ final class ValkeySetClientSpec extends SetClientSpec(LiveServers.port(6381), "v
 final class DragonflySetClientSpec extends SetClientSpec(LiveServers.port(6382), "dragonfly", laserdisc.dragonfly_2_0)
 
 // setsOf: the import of the server's set commands, as Dragonfly replies differently to some
-abstract class SetClientSpec(p: Port, dest: String, setsOf: laserdisc.protocol.SetBaseP = laserdisc.redis_6_2) extends LaserdiscFs2Suite(p) {
+abstract class SetClientSpec(p: Port, dest: String, setsOf: laserdisc.protocol.SetBaseP = laserdisc.redis_6_2)
+    extends LaserdiscFs2Suite(p) {
   protected final def send[A](protocol: Protocol[A]): A =
     client.send(protocol).unsafeRunSync()(using runtime).fold(e => fail(s"$dest replied with an error: ${e.getMessage}", e), identity)
 

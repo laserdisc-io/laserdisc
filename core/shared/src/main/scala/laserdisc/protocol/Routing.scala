@@ -67,7 +67,7 @@ private[laserdisc] object Routing {
   // meant for every node, as the servers say, but meaningful on one, or set on each connection by the client
   private val OnOneNode = Set("ping", "info", "client|setname", "client|setinfo")
 
-  // the request policies of commands meant for every master, or every node
+  // the request policies of commands meant for every primary, or every node
   private val EveryNode = Set("request_policy:all_shards", "request_policy:all_nodes")
 
   private def everyNode(info: CommandInfo7_0, words: IndexedSeq[Bulk]): Option[String] = {

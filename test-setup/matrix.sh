@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the integration tests of one version's import against a server of that version, a cluster of four of its nodes, and a cluster of
-# three masters sharing the slots, in containers
+# three primaries sharing the slots, in containers
 # of their own that are removed afterwards. Set LASERDISC_PORT_OFFSET to move every port, so that it can run next to other servers.
 #
 #   test-setup/matrix.sh redis_7_4
@@ -19,7 +19,7 @@ esac
 port=$((port + offset))
 first=$((first + offset))
 ports="$first $((first + 1)) $((first + 2)) $((first + 3))"
-masters="$((first + 100)) $((first + 101)) $((first + 102))"
+primaries="$((first + 100)) $((first + 101)) $((first + 102))"
 name="laserdisc-$import-$offset"
 
 node() { echo "$server --port $1 --cluster-enabled yes --cluster-config-file nodes-$1.conf --protected-mode no"; }
@@ -30,16 +30,16 @@ for p in $ports; do
   if [ "$p" = "$((first + 3))" ]; then nodes="$nodes exec $(node "$p")"; else nodes="$nodes $(node "$p") --daemonize yes;"; fi
 done
 
-# the three masters are made a cluster as their container starts
+# the three primaries are made a cluster as their container starts
 sharded=""
 sharded_published=""
-ready_masters=""
-for p in $masters; do
+ready_primaries=""
+for p in $primaries; do
   sharded="$sharded $(node "$p") --daemonize yes;"
   sharded_published="$sharded_published -p $p:$p"
-  ready_masters="$ready_masters${ready_masters:+ && }$cli -p $p ping"
+  ready_primaries="$ready_primaries${ready_primaries:+ && }$cli -p $p ping"
 done
-sharded="$sharded until $ready_masters; do sleep 0.1; done; $cli --cluster create $(for p in $masters; do printf '127.0.0.1:%s ' "$p"; done)--cluster-yes; exec tail -f /dev/null"
+sharded="$sharded until $ready_primaries; do sleep 0.1; done; $cli --cluster create $(for p in $primaries; do printf '127.0.0.1:%s ' "$p"; done)--cluster-yes; exec tail -f /dev/null"
 
 # only the containers this run started are stopped, by the ids docker gave them, and --rm removes them once stopped: a container of
 # another run with the same name is left alone, as this run's docker run fails before it has an id

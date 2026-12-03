@@ -66,7 +66,7 @@ object RedisClient {
       * logged in and in the same database. A server refusing either stops the client with [[ConnectionSetupRefused]], unless it refuses
       * only for now, as while it loads its data or has too many clients: then the client connects again. With [[Tls]], each connection is
       * encrypted, and the server's certificate checked. With `ClusterMode.Detect`, the first command finds out whether the server runs as a
-      * cluster, and if it does, each command goes to the master that serves its keys
+      * cluster, and if it does, each command goes to the primary that serves its keys
       */
     @inline final def to(
         host: Host,
@@ -91,7 +91,7 @@ object RedisClient {
       )
 
     /** Like `to`, trying each address in turn, in the set's order, with the same credentials, database and TLS for each. For a cluster, the
-      * addresses are where the client first asks which master serves which slots
+      * addresses are where the client first asks which primary serves which slots
       */
     @inline final def toNodes(
         addresses: NonEmptySet[RedisAddress],
@@ -372,7 +372,7 @@ object RedisClient {
       }
     }
 
-    // a server loading its data, running a script, cut off from its master or with too many clients refuses for now only: the client
+    // a server loading its data, running a script, cut off from its primary or with too many clients refuses for now only: the client
     // connects again, as to a server it can't reach, instead of stopping
     private final val MaxClients = "ERR max number of clients reached"
 

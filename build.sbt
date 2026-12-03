@@ -84,7 +84,7 @@ def startUpCluster(name: String, image: String, server: String, firstPort: Int) 
   )
 }
 
-// three masters sharing the slots, made a cluster as the container starts, for the tests of commands routed in a cluster
+// three primaries sharing the slots, made a cluster as the container starts, for the tests of commands routed in a cluster
 def startUpShardedCluster(name: String, image: String, server: String, cli: String, firstPort: Int) = {
   val ports           = (firstPort until firstPort + 3).toList
   def node(port: Int) =
@@ -95,7 +95,7 @@ def startUpShardedCluster(name: String, image: String, server: String, cli: Stri
   val script    = (ports.map(node) ++ List(s"until $ready; do sleep 0.1; done", create, "exec tail -f /dev/null")).mkString("; ")
   WorkflowStep.Run(
     commands = List(s"docker run $published -d --entrypoint sh $image -c '$script'"),
-    name = Some(s"Start up a $name cluster of three masters")
+    name = Some(s"Start up a $name cluster of three primaries")
   )
 }
 

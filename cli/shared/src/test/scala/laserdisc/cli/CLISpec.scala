@@ -107,7 +107,7 @@ final class CLISpec extends CatsEffectSuite {
   }
 
   test("given -c, a command meant for every node of a cluster says to send it to each, with the prompt started without -c") {
-    // a cluster of this one node, which says DBSIZE is meant for every master, as Redis 7 does
+    // a cluster of this one node, which says DBSIZE is meant for every primary, as Redis 7 does
     def oneNode(port: Port) = FakeRedisServer.on(port) { (_, commands) =>
       commands.map {
         case Arr(Bulk("CLUSTER") :: Bulk("SLOTS") :: Nil) =>

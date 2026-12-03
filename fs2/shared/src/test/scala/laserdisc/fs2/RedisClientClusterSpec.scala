@@ -32,7 +32,7 @@ import munit.CatsEffectSuite
 
 import scala.concurrent.duration.*
 
-// two fake masters, the first serving slots 0 to 8191 and the second the rest: b is in the first's slots (3300) and foo in the second's
+// two fake primaries, the first serving slots 0 to 8191 and the second the rest: b is in the first's slots (3300) and foo in the second's
 // (12182). Each says which slots each serves, where GET, MGET, SET, WATCH and BLPOP keep their keys and that EVAL's keys move, as KeyDB does, and replies
 // to the commands it gets as `answer` says, by default with its own name
 final class RedisClientClusterSpec extends CatsEffectSuite {
@@ -65,8 +65,8 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
 
   private type Received = Ref[IO, Vector[List[String]]]
 
-  // a fake master: what it got, in order, and how it answers each command but those every master answers alike
-  private def master(
+  // a fake primary: what it got, in order, and how it answers each command but those every primary answers alike
+  private def primary(
       slotsReply: IO[String],
       received: Received
   )(answer: List[String] => IO[String]): (Int, Stream[IO, RESP]) => Stream[IO, String] =
@@ -85,7 +85,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
 
   private def named(name: String): List[String] => IO[String] = _ => IO.pure(bulk(name))
 
-  // two fake masters, each answering as its function says, given both ports and what each got
+  // two fake primaries, each answering as its function says, given both ports and what each got
   private def cluster(
       first: (Port, Port, Received) => List[String] => IO[String],
       second: (Port, Port, Received) => List[String] => IO[String],
@@ -93,14 +93,14 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
   ): Resource[IO, (Port, Received, Received)] =
     (unusedPort, unusedPort, Resource.eval(IO.ref(Vector.empty[List[String]])), Resource.eval(IO.ref(Vector.empty[List[String]]))).tupled
       .flatMap { case (a, b, gotA, gotB) =>
-        FakeRedisServer.on(a)(master(slotsReply(a, b), gotA)(first(a, b, gotA))) >>
-          FakeRedisServer.on(b)(master(slotsReply(a, b), gotB)(second(a, b, gotB))).as((a, gotA, gotB))
+        FakeRedisServer.on(a)(primary(slotsReply(a, b), gotA)(first(a, b, gotA))) >>
+          FakeRedisServer.on(b)(primary(slotsReply(a, b), gotB)(second(a, b, gotB))).as((a, gotA, gotB))
       }
 
   private def commands(received: Received): IO[Vector[String]] =
     received.get.map(_.filterNot(ws => ws.headOption.contains("CLUSTER") || ws.headOption.contains("COMMAND")).map(_.mkString(" ")))
 
-  test("a client sends each command to the master that serves its key's slot, and a send's replies come in its order") {
+  test("a client sends each command to the primary that serves its key's slot, and a send's replies come in its order") {
     cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
       RedisClient[IO].to("127.0.0.1", port).use { client =>
         client.send(get[String]("foo"), get[String]("b"), set("foo", "x")).map { case (foo, b, _) =>
@@ -114,7 +114,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("a client asks which master serves which slots once, and where a command's keys are once per command") {
+  test("a client asks which primary serves which slots once, and where a command's keys are once per command") {
     cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, _) =>
       RedisClient[IO].to("127.0.0.1", port).use { client =>
         client.send(get[String]("b")) >> client.send(get[String]("b")) >> client.send(get[String]("b"), mget[String, String]("b", "{b}c"))
@@ -151,13 +151,13 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("a command a master says MOVED for goes to the master it names, which the client sends that slot's next commands to") {
+  test("a command a primary says MOVED for goes to the primary it names, which the client sends that slot's next commands to") {
     IO.ref(false).flatMap { movedYet =>
       val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {
         case List("GET", "b") => movedYet.set(true).as(s"-MOVED 3300 127.0.0.1:${b.value}\r\n")
         case _                => IO.pure(bulk("first"))
       }
-      // once moved, the masters say the second serves slot 3300
+      // once moved, the primaries say the second serves slot 3300
       val slotsNow: (Port, Port) => IO[String] = (a, b) => movedYet.get.map(moved => if (moved) slots(a, b, 3301 -> 16383) else slots(a, b))
       cluster(first, (_, _, _) => named("second"), slotsNow).use { case (port, gotA, gotB) =>
         RedisClient[IO]
@@ -171,7 +171,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("a command a master says ASK for goes to the node it names after ASKING, and the slot's next command still to the master") {
+  test("a command a primary says ASK for goes to the node it names after ASKING, and the slot's next command still to the primary") {
     IO.ref(0).flatMap { asked =>
       val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {
         case List("GET", "b") => asked.getAndUpdate(_ + 1).map(n => if (n == 0) s"-ASK 3300 127.0.0.1:${b.value}\r\n" else bulk("first"))
@@ -193,7 +193,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("a command a master says TRYAGAIN for is sent to it again a moment later") {
+  test("a command a primary says TRYAGAIN for is sent to it again a moment later") {
     IO.ref(0).flatMap { tries =>
       val first: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) =>
         _ =>
@@ -257,8 +257,8 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  // a master that queues the commands between MULTI and EXEC, answering EXEC with its name for each, or with EXECABORT once one was
-  // refused, which `inside` says of each, given the second master's port, and WATCH and UNWATCH with OK
+  // a primary that queues the commands between MULTI and EXEC, answering EXEC with its name for each, or with EXECABORT once one was
+  // refused, which `inside` says of each, given the second primary's port, and WATCH and UNWATCH with OK
   private def transactional(
       name: String,
       inside: Port => List[String] => String = _ => _ => "+QUEUED\r\n"
@@ -287,7 +287,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
   private def raw(words: String*): Protocol[RESP] = Protocol(words.head, words.toList.tail).as(using protocol.RESPRead.raw)
 
   test(
-    "a transaction goes to the master of the slot keys were watched in, and one with keys in another slot isn't sent, keeping the watch"
+    "a transaction goes to the primary of the slot keys were watched in, and one with keys in another slot isn't sent, keeping the watch"
   ) {
     (transactional("first"), transactional("second")).tupled.flatMap { case (first, second) =>
       cluster(first, second).use { case (port, gotA, gotB) =>
@@ -326,7 +326,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("a transaction a master says MOVED for is sent to the master it names, unless keys were watched for it") {
+  test("a transaction a primary says MOVED for is sent to the primary it names, unless keys were watched for it") {
     val movingB: Port => List[String] => String = second => {
       case List("GET", "b") => s"-MOVED 3300 127.0.0.1:${second.value}\r\n"
       case _                => "+QUEUED\r\n"
@@ -350,7 +350,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("a client's primaries are the masters serving the slots, in the order of their slots, and a client of one node sends only to it") {
+  test("a client's primaries are the nodes serving the slots, in the order of their slots, and a client of one node sends only to it") {
     cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
       RedisClient.resp2[IO].to("127.0.0.1", port).use { client =>
         for {
@@ -417,7 +417,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("a dedicated client sends a command that waits for as long as it takes to the master of its key, and again where MOVED says") {
+  test("a dedicated client sends a command that waits for as long as it takes to the primary of its key, and again where MOVED says") {
     val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {
       case "BLPOP" :: _ => IO.pure(s"-MOVED 3300 127.0.0.1:${b.value}\r\n")
       case _            => IO.pure(bulk("first"))

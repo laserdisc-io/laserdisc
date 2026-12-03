@@ -109,7 +109,7 @@ package object fs2 extends LowerPriorityClientOps {
   /** What a client can do besides sending commands, for a cluster's nodes */
   implicit final class NodesClientOps[F[_], V <: RESPVersion](private val client: Client[F, Env[F]] { type Speaks = V }) extends AnyVal {
 
-    /** The masters serving the cluster's slots, in the order of their slots, or for a server on its own, the one the client is connected
+    /** The primaries serving the cluster's slots, in the order of their slots, or for a server on its own, the one the client is connected
       * to. The first call finds out which, as the first command does
       */
     def primaries(implicit F: cats.ApplicativeThrow[F]): F[List[RedisAddress]] = NodesClientOps.primaries(client)

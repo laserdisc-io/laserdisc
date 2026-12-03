@@ -35,7 +35,7 @@ import log.effect.fs2.LogSelector
 import scala.concurrent.duration.*
 
 // what a client sends its batches to: the connection, for a server on its own, or, for a cluster, the router, which sends each request to
-// the master that serves its keys' slot, and again where the cluster says when the slot has moved. The first batch finds out which
+// the primary that serves its keys' slot, and again where the cluster says when the slot has moved. The first batch finds out which
 private[fs2] object ClusterRouter {
   // how many times a command is sent again where the cluster says, before its caller gets the last redirection as its reply
   private[fs2] final val MaxRedirections = 5
@@ -43,14 +43,14 @@ private[fs2] object ClusterRouter {
   // how long a command waits to be sent again when the cluster can't run it while its slot moves
   private final val TryAgainAfter = 100.millis
 
-  // the master that serves each slot, by its address, or none, as when the cluster lost a slot's master: any master then gets the command
+  // the primary that serves each slot, by its address, or none, as when the cluster lost a slot's primary: any primary then gets the command
   // and says what's wrong
   final case class Topology(owners: Vector[Option[RedisAddress]]) {
     def moved(slot: Int, to: RedisAddress): Topology = Topology(owners.updated(slot, Some(to)))
     def any: Option[RedisAddress]                    = owners.collectFirst { case Some(address) => address }
   }
 
-  // the masters of CLUSTER SLOTS by the slots they serve: one announced with no host is on the host the client was given
+  // the primaries of CLUSTER SLOTS by the slots they serve: one announced with no host is on the host the client was given
   def topology(slots: ClusterP.Slots6_2, fallbackHost: Host): Topology = {
     val owners = Array.fill[Option[RedisAddress]](Routing.Slots)(None)
     slots.slots.foreach { case (range, info) =>
@@ -62,7 +62,7 @@ private[fs2] object ClusterRouter {
     Topology(owners.toVector)
   }
 
-  // where the cluster says a command goes instead: the master that now serves its slot, a node to ask once while the slot moves, or the
+  // where the cluster says a command goes instead: the primary that now serves its slot, a node to ask once while the slot moves, or the
   // same node again in a moment
   sealed trait Redirection
   object Redirection {
@@ -177,7 +177,7 @@ private[fs2] object ClusterRouter {
       extends Nodes[F] {
     private val log = logSelector.log
 
-    // the masters serving slots, in the order of the slots, or for a server on its own, the one the client is connected to
+    // the primaries serving slots, in the order of the slots, or for a server on its own, the one the client is connected to
     override def primaries: F[List[RedisAddress]] =
       modeFor(30.seconds).flatMap {
         case Right(Mode.Clustered(topology)) => F.pure(topology.owners.flatten.distinct.toList)
@@ -259,7 +259,7 @@ private[fs2] object ClusterRouter {
       ask(redis_6_2.cluster.slots, timeout).flatMap {
         case Right(slots) =>
           val clustered = Mode.Clustered(topology(slots, fallbackHost))
-          val told      = log.info("The server runs as a cluster: commands go to the masters that serve their keys")
+          val told      = log.info("The server runs as a cluster: commands go to the primaries that serve their keys")
           (known.set(clustered) >> told).as(Right(clustered))
         // a refusal for now, as while the server loads its data, says nothing of what it is: the next batch asks again
         case Left(refused: Err) if RedisClient.impl.refusedForNow(refused) => F.pure(Left(refused))
@@ -325,7 +325,7 @@ private[fs2] object ClusterRouter {
     private def nameOf(words: IndexedSeq[Bulk]): Option[String] = words.headOption.map(word => Ascii.upper(word.value))
 
     // what the server says of the commands the client hasn't asked about yet. A server that refuses, as to a user who can't run COMMAND,
-    // isn't asked again: those commands go to any master, which sends them on where they belong
+    // isn't asked again: those commands go to any primary, which sends them on where they belong
     private def lookUp(commands: List[IndexedSeq[Bulk]], timeout: FiniteDuration): F[Unit] =
       described.get.flatMap { found =>
         val names = commands.flatMap(nameOf).distinct.filterNot(found.contains)
@@ -336,11 +336,11 @@ private[fs2] object ClusterRouter {
               Routing.commands(reply, speaking) match {
                 case Right(each) => described.update(_ ++ names.zip(each))
                 case Left(error) =>
-                  log.warn(s"COMMAND INFO couldn't be read, so these commands go to any master: ${error.getMessage}") >>
+                  log.warn(s"COMMAND INFO couldn't be read, so these commands go to any primary: ${error.getMessage}") >>
                     described.update(_ ++ names.map(_ -> Option.empty[Routing.Command]))
               }
             case Left(refused: Err) =>
-              log.warn(s"COMMAND INFO was refused, so these commands go to any master: ${refused.message}") >>
+              log.warn(s"COMMAND INFO was refused, so these commands go to any primary: ${refused.message}") >>
                 described.update(_ ++ names.map(_ -> Option.empty[Routing.Command]))
             case Left(_) => F.unit
           }
@@ -382,8 +382,8 @@ private[fs2] object ClusterRouter {
         keys.map(key => Routing.slot(key.bytes)).distinct -> complete
       }
 
-    // where a request goes: the master serving the slot of its keys, any master for one with no keys, or the node the client was opened
-    // with when no master serves a slot yet, as when it hasn't joined a cluster. A request whose keys are all known and in different slots
+    // where a request goes: the primary serving the slot of its keys, any primary for one with no keys, or the node the client was opened
+    // with when no primary serves a slot yet, as when it hasn't joined a cluster. A request whose keys are all known and in different slots
     // isn't sent, nor is one the server says is meant for every node. A WATCH keeps its slot for the transaction after it, which goes there too and must have its keys in it, and a MULTI typed
     // as a plain command takes what's typed after it to its node until EXEC or DISCARD, without the client checking it or sending it on
     // elsewhere: the server says what's wrong, and the transaction is discarded
@@ -477,7 +477,7 @@ private[fs2] object ClusterRouter {
           supervisor.supervise(answered).void
         }
 
-    // the requests of a batch, each to the master serving its slot, in their order: the batch's claim is shared by its parts. Those
+    // the requests of a batch, each to the primary serving its slot, in their order: the batch's claim is shared by its parts. Those
     // that set every connection go in their turn, after what came before them in the batch
     private def route(topology: Topology, batch: Batch[F]): F[Unit] = {
       val requests = batch.requests.toList
@@ -512,7 +512,7 @@ private[fs2] object ClusterRouter {
         }
     }
 
-    // to a master, or to the node the client was opened with
+    // to a primary, or to the node the client was opened with
     private def send(address: Option[RedisAddress], requests: Vector[Request[F]], batch: Batch[F]): F[Unit] =
       address.fold(F.pure(seed))(connectionTo).attempt.flatMap {
         case Right(connection) => batch.claim.another.flatMap(part => connection.offer(Batch(requests, part, batch.timeout)))
@@ -520,7 +520,7 @@ private[fs2] object ClusterRouter {
       }
 
     // a request whose reply says it goes elsewhere is sent there, as part of the same send, without its caller hearing of it: after a
-    // MOVED, to the master that serves the slot now, which the client goes on using; after an ASK, to the node importing the slot, with
+    // MOVED, to the primary that serves the slot now, which the client goes on using; after an ASK, to the node importing the slot, with
     // ASKING before it; after a TRYAGAIN, to the same node a moment later. A transaction refused this way didn't run, so it's sent again too,
     // unless keys were watched for it, as the watch stays where it was, or the reply is an ASK
     private def redirecting(request: Request[F], at: Option[RedisAddress], redirections: Int, batch: Batch[F]): Request[F] =

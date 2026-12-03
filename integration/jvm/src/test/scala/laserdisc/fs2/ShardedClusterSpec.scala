@@ -38,7 +38,7 @@ final class KeyDbShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(
 final class ValkeyShardedClusterSpec
     extends ShardedClusterSpec(LiveServers.port(7220), LiveServers.valkey, saysEveryNode = true, shards = true)
 
-// three masters sharing the slots, made a cluster as their container starts, which the tests may begin before it has done
+// three primaries sharing the slots, made a cluster as their container starts, which the tests may begin before it has done
 abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boolean, shards: Boolean) extends LaserdiscFs2Suite(p) {
   import server.*
 
@@ -57,7 +57,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     retry(300)
   }
 
-  test("three masters share the slots, each at the address the tests reach it at") {
+  test("three primaries share the slots, each at the address the tests reach it at") {
     ready
     val slots = send(cluster.slots).fold(e => fail(e.getMessage), _.slots).toList.sortBy(_._1.from.value)
 
@@ -67,10 +67,10 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(slots.map(_._2.master.port), ports)
   }
 
-  // a key in each master's slots: b in the first's, c in the second's and foo in the third's
+  // a key in each primary's slots: b in the first's, c in the second's and foo in the third's
   private val spread = List[Key]("b", "c", "foo")
 
-  test("a client routes each command to the master that serves its key's slot, and a send's replies come in its order") {
+  test("a client routes each command to the primary that serves its key's slot, and a send's replies come in its order") {
     ready
     spread.foreach(key => assertEquals(send(set(key, key.value)), Right(OK)))
     val replies = client.send(get[String]("foo"), get[String]("b"), get[String]("c"), del("foo", "foo")).unsafeRunSync()(using runtime)
@@ -85,7 +85,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(send(mget[Int, Int]("{t}a", "{t}b")), Right(1 -> 2))
   }
 
-  test("a transaction runs on the master of the slot keys were watched in, and one with keys in another slot isn't sent") {
+  test("a transaction runs on the primary of the slot keys were watched in, and one with keys in another slot isn't sent") {
     ready
     assertEquals(send(watch("{t}a")), Right(OK))
     assertEquals(send(multi(set("{t}a", 1), get[Int]("{t}a"))), Right(Some((Right(OK), Right(Some(1))))))
@@ -94,7 +94,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(send(unwatch), Right(OK))
   }
 
-  test("a MULTI typed after a WATCH, as at the CLI, runs what's typed after it on the master of the watched slot") {
+  test("a MULTI typed after a WATCH, as at the CLI, runs what's typed after it on the primary of the watched slot") {
     ready
     def raw(words: String*) = send(Protocol(words.head, words.toList.tail).as(using protocol.RESPRead.raw))
     assertEquals(raw("WATCH", "{t}a"), Right(Str("OK")))
@@ -104,7 +104,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(send(get[Int]("{t}b")), Right(Some(2)))
   }
 
-  test("a client's primaries are the cluster's masters, and a command meant for every node is sent to each with a client of one node") {
+  test("a client's primaries serve the cluster's slots, and a command meant for every node is sent to each with a client of one node") {
     ready
     val primaries = client.primaries.unsafeRunSync()(using runtime)
     assertEquals(primaries, ports.map(RedisAddress("127.0.0.1", _)))
@@ -117,7 +117,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(send(ping), Right(PONG))
   }
 
-  test("a client speaking RESP3 gets the tracking notices of every master, and names its connection to each") {
+  test("a client speaking RESP3 gets the tracking notices of every primary, and names its connection to each") {
     ready
     val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>
       own.invalidations.take(2).compile.toList.start.flatMap { reading =>
@@ -142,7 +142,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(names.map(_.map(_.map(_.value))), List.fill(3)(Right(Some("tracked"))))
   }
 
-  test("a dedicated client waits for as long as it takes for an element on the master of its key") {
+  test("a dedicated client waits for as long as it takes for an element on the primary of its key") {
     ready
     send(del("foo"))
     val popped = LiveServers.connector
@@ -160,11 +160,11 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(popped, Right(Some(KV(Key("foo"), "x"))))
   }
 
-  // the shard channel c is in slot 7365, which the second master serves
+  // the shard channel c is in slot 7365, which the second primary serves
   private val channel                = OneOrMoreKeys.unsafeFrom(List(Key("c")))
   private def publish(value: String) = IO(send(laserdisc.redis_7_0.spublish("c", value)))
 
-  // every master is told that the third serves c's slot, which has no keys, or the second again
+  // every primary is told that the third serves c's slot, which has no keys, or the second again
   private def moveSlotOfC(toThird: Boolean): Unit = {
     val ids  = ports.map(port => LiveServers.connector.to("127.0.0.1", port, cluster = ClusterMode.Standalone).use(_.send(cluster.myid)))
     val all  = ids.sequence.unsafeRunSync()(using runtime).map(_.fold(e => fail(e.getMessage), identity))
@@ -175,7 +175,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     }
   }
 
-  test("a shard channel's subscription opened on a master that doesn't serve its slot follows MOVED to the one that does") {
+  test("a shard channel's subscription opened on a primary that doesn't serve its slot follows MOVED to the one that does") {
     assume(shards, "no shard channels")
     ready
     val read = RedisSubscriber[IO].to("127.0.0.1", p, laserdisc.redis_7_0.ssubscribe[String](channel)).use { messages =>
@@ -204,7 +204,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     }
   }
 
-  test("a client of one node sends to it as it is, so a master that doesn't serve a key's slot says where it's served") {
+  test("a client of one node sends to it as it is, so a primary that doesn't serve a key's slot says where it's served") {
     ready
     val moved = client.node(RedisAddress("127.0.0.1", ports.head)).send(get[String]("foo")).unsafeRunSync()(using runtime)
     assertEquals(moved.left.map(_.getMessage), Left(s"MOVED 12182 127.0.0.1:${ports(2).value}"))
@@ -216,7 +216,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
       .to("127.0.0.1", p, cluster = ClusterMode.Standalone)
       .use(_.send(set("foo", "bar")))
       .unsafeRunSync()(using runtime)
-    assertEquals(moved.fold(_.getMessage, ok => fail(s"the first master stored foo: $ok")), s"MOVED 12182 127.0.0.1:${ports(2).value}")
+    assertEquals(moved.fold(_.getMessage, ok => fail(s"the first primary stored foo: $ok")), s"MOVED 12182 127.0.0.1:${ports(2).value}")
   }
 
   test("the keys found for a command are those COMMAND GETKEYS says, or the first of them") {

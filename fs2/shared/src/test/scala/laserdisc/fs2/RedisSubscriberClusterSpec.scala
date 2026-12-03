@@ -22,7 +22,8 @@
 package laserdisc
 package fs2
 
-import cats.effect.IO
+import _root_.fs2.Stream
+import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
 import laserdisc.auto.*
 import laserdisc.fs2.FakeRedisServer.*
@@ -46,13 +47,16 @@ final class RedisSubscriberClusterSpec extends CatsEffectSuite {
   private val endedRESP       = Arr(Bulk("sunsubscribe"), Bulk("c"), Num(0L))
   private def moved(to: Port) = s"-MOVED 7365 127.0.0.1:${to.value}\r\n"
 
-  // a node answering SSUBSCRIBE on its n-th connection as `answer` says, and leaving the PINGs keeping it alive unanswered
-  private def node(port: Port)(answer: Int => String) =
+  // a node answering SSUBSCRIBE on its n-th connection as `answer` says, and leaving the PINGs keeping it alive unanswered, counting
+  // the connections open to it in open
+  private def node(port: Port, open: Option[Ref[IO, Int]] = None)(answer: Int => String) =
     FakeRedisServer.on(port) { (n, commands) =>
-      commands.map {
-        case Arr(Bulk("SSUBSCRIBE") :: _) => answer(n)
-        case _                            => ""
-      }
+      Stream.exec(open.traverse_(_.update(_ + 1))) ++ commands
+        .map {
+          case Arr(Bulk("SSUBSCRIBE") :: _) => answer(n)
+          case _                            => ""
+        }
+        .onFinalize(open.traverse_(_.update(_ - 1)))
     }
 
   test("a shard channel's subscription that a node refuses with MOVED is opened on the node it names") {
@@ -75,22 +79,27 @@ final class RedisSubscriberClusterSpec extends CatsEffectSuite {
       .map(read => assertEquals(read, Left(ShardChannelMoved("c"))))
   }
 
-  test("a subscriber resubscribing opens a shard channel's subscription again where its slot moved, saying so in the stream") {
-    (unusedPort, unusedPort).tupled
-      .use { case (first, second) =>
-        val nodes = node(first)(n => if (n == 1) confirmed + ended else moved(second)) >> node(second)(_ => confirmed + published)
+  test(
+    "a subscriber resubscribing opens a shard channel's subscription again where its slot moved, saying so, and closes the one it was on"
+  ) {
+    (unusedPort, unusedPort, unusedPort, Resource.eval((IO.ref(0), IO.ref(0), IO.ref(0)).tupled)).tupled
+      .use { case (first, second, third, (openOnFirst, openOnSecond, openOnThird)) =>
+        // c's slot moves from the first node to the second, then to the third
+        val nodes =
+          node(first, Some(openOnFirst))(n => if (n == 1) confirmed + ended else moved(second)) >>
+            node(second, Some(openOnSecond))(n => if (n == 1) confirmed + ended else moved(third)) >>
+            node(third, Some(openOnThird))(_ => confirmed + published)
+        def open = (openOnFirst.get, openOnSecond.get, openOnThird.get).tupled
         nodes.use { _ =>
-          RedisSubscriber[IO].resubscribing.to("127.0.0.1", first, feed).use(_.take(2).compile.toList)
+          RedisSubscriber[IO].resubscribing.to("127.0.0.1", first, feed).use { messages =>
+            messages.take(3).compile.toList.flatMap(read => open.iterateUntil(_ == ((0, 0, 1))).timeout(5.seconds).tupleLeft(read))
+          }
         }
       }
-      .map { read =>
-        assertEquals(
-          read,
-          List[Either[Feed.Unreadable, ShardMessage[String]]](
-            Left(Feed.Unreadable(ShardChannelMoved("c"), endedRESP)),
-            Right(ShardMessage(Key("c"), "x"))
-          )
-        )
+      .map { case (read, open) =>
+        val movedAway = Left(Feed.Unreadable(ShardChannelMoved("c"), endedRESP))
+        assertEquals(read, List[Either[Feed.Unreadable, ShardMessage[String]]](movedAway, movedAway, Right(ShardMessage(Key("c"), "x"))))
+        assertEquals(open, (0, 0, 1))
       }
   }
 }

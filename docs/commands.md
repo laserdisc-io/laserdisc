@@ -436,7 +436,7 @@ These commands aren't available, on purpose:
 | Command | Why |
 | --- | --- |
 | `PSYNC`, `SYNC`, `REPLCONF` | They're for replicas |
-| `ASKING` | LaserDisc doesn't follow a cluster's redirects |
+| `ASKING` | The client sends it when a cluster says `ASK` |
 | `RESTORE-ASKING`, `CLUSTER SYNCSLOTS`, `XIDMPRECORD` | Servers send these to each other |
 | `SCRIPT DEBUG` | It takes over the connection |
 | `UNSUBSCRIBE`, `PUNSUBSCRIBE`, `SUNSUBSCRIBE` | Close a [subscription](subscribing.md) instead |

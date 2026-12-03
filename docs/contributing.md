@@ -20,7 +20,7 @@ docker run -p 6379:6379 -d redis:8.10.3-alpine
 docker run -p 6380:6379 -d eqalpha/keydb@sha256:6537505c42355ca1f571276bddf83f5b750f760f07b2a185a676481791e388ac
 docker run -p 6381:6379 -d valkey/valkey:9.1.3-alpine
 docker run -p 6382:6379 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2
-docker run -p 6383:6379 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2 --cluster_mode=emulated
+docker run -p 6383:6383 --ulimit memlock=-1 -d docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2 --port 6383 --cluster_mode=emulated --cluster_announce_ip=127.0.0.1
 ```
 
 The KeyDB is 6.3.4, given by digest as its tags each cover one processor type.
@@ -34,8 +34,9 @@ docker run -p 6390:6379 -v "$PWD/test-setup/tls:/tls:ro" -d redis:8.10.3-alpine 
 
 On Scala Native, they need s2n-tls installed, as with `brew install s2n`.
 
-Some tests also need a cluster of each server: copy the commands of the
-"Start up a Redis cluster" steps, and the like, in `.github/workflows/ci.yml`.
+Some tests also need clusters of each server: copy the commands of the
+"Start up a Redis cluster" and "Start up a Redis cluster of three primaries"
+steps, and the like, in `.github/workflows/ci.yml`.
 
 Then run them for every Scala version and platform:
 

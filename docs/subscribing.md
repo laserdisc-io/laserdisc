@@ -40,9 +40,16 @@ the stream goes on.
 
 To name these types, as in a `case`, import `laserdisc.protocol.Feed.*`.
 
-Shard channels, for `ssubscribe`, live on one node of a Redis Cluster. In a
-cluster, connect to the node that holds the channel. `monitor` shows every
-command from every client. It slows the server down, so use it for debugging.
+Shard channels, for `ssubscribe`, live on one node of a cluster, and those of
+one subscription must be in one slot. Connect to any node: the subscriber goes
+on to the one that holds them. When the cluster moves their slot, the stream
+fails with `ShardChannelMoved`, as messages may have been lost. To go on where
+the slot went instead, open the subscription with
+`RedisSubscriber[IO].resubscribing`: the stream gives `ShardChannelMoved` as an
+`Unreadable` and goes on.
+
+`monitor` shows every command from every client. It slows the server down, so
+use it for debugging.
 
 ## What to expect
 

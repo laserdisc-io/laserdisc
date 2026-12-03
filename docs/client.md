@@ -18,8 +18,8 @@ import laserdisc.fs2.*
 val client: Resource[IO, RedisClient[IO]] = RedisClient[IO].to("localhost", 6379)
 ```
 
-A client has one connection, which your whole program shares. Open it once and
-pass it around.
+A client has one connection, or one to each node of a cluster, which your whole
+program shares. Open it once and pass it around.
 
 Write IPv6 addresses without brackets, such as `"::1"`.
 
@@ -81,6 +81,9 @@ A command that fails gives a `Left` with one of these:
 | `TransactionLost` | The connection of a transaction typed one command at a time, as at the [command line](cli.md), is gone. Commands until `EXEC` or `DISCARD` fail with this and aren't sent. |
 | `WatchCleanupRefused` | As `WatchLost`, and the server also refused to end the watch. None of the transaction ran. |
 | `FeedCommandRefused` | Commands such as `SUBSCRIBE` and `MONITOR` need a [subscriber](subscribing.md). It isn't sent. |
+| `CrossSlotRefused` | The command's keys are in different slots of a cluster. It isn't sent: see [Clusters](#clusters). |
+| `EveryNodeCommandRefused` | The command is meant for every node of a cluster. It isn't sent: see [Clusters](#clusters). |
+| `NotACluster` | The client was opened with `ClusterMode.Cluster`, and the server doesn't run as a cluster. |
 
 Each error's message says why.
 
@@ -226,9 +229,54 @@ reached, the client waits and tries again, as in [Reconnecting](#reconnecting).
 `toNodes` takes `credentials`, `database`, `tls` and `reconnect` too, for every
 server.
 
-It isn't a Redis Cluster client: on a cluster, a command for a key on another
-node fails with a `MOVED` error. It doesn't use Redis Sentinel either: give it
-the servers' own addresses.
+It doesn't use Redis Sentinel: give it the servers' own addresses. For a
+cluster, see [Clusters](#clusters).
+
+## Clusters
+
+The first command finds out whether the server runs as a cluster. If it does,
+the client sends each command to the primary that serves its keys, and follows
+the cluster when keys move. Give `to` any node, or `toNodes` several to start
+from.
+
+To send every command to the server you give, as to one on its own, pass
+`cluster = ClusterMode.Standalone`. With `ClusterMode.Cluster`, commands fail
+with `NotACluster` when the server doesn't run as one.
+
+A command's keys must be in one slot. Keys with the same tag, the part between
+`{` and `}`, share a slot, as `{user1}:name` and `{user1}:email` do. A command
+whose keys are in different slots fails with `CrossSlotRefused`, and isn't
+sent. So does a transaction whose keys aren't in the slot of the keys watched
+for it.
+
+Some commands are meant for every node, such as `DBSIZE`, `KEYS`, `FLUSHALL`,
+`SCRIPT LOAD` and `CONFIG SET`. Redis and Valkey say which, and those fail with
+`EveryNodeCommandRefused`. Send them to each primary with `node`:
+
+```scala mdoc:compile-only
+import cats.effect.IO
+import cats.syntax.all.*
+
+import laserdisc.*
+import laserdisc.redis_8_10.*
+import laserdisc.fs2.*
+
+def keysOnEachPrimary(client: RedisClient[IO]): IO[List[Maybe[NonNegLong]]] =
+  client.primaries.flatMap(_.traverse(primary => client.node(primary).send(dbsize)))
+```
+
+`primaries` gives the nodes that serve the slots. `node(address)` gives a
+client of that node alone: what you send goes there as it is. It can be a
+replica.
+
+`CLIENT SETNAME`, `CLIENT TRACKING` and `READONLY` set the connection to every
+node. [Tracking](subscribing.md#knowing-when-keys-change) notices come from
+every node. A dedicated client routes its commands too, `blocking.forever`
+ones included.
+
+Commands go to primaries, not replicas. KeyDB and Dragonfly don't say which
+commands are meant for every node, so nothing is refused there. On Dragonfly,
+only a command's first key chooses its node.
 
 ## Reconnecting
 

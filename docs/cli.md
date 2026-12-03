@@ -55,6 +55,10 @@ sbt "cli/run redis.internal 6380 --tls --cacert ca.pem"
 
 `--insecure` skips checking the certificate. Use it only to try things out.
 
+For a cluster, add `-c` (or `--cluster`): each command goes to the node that
+serves its keys, as with `redis-cli -c`. Without it, the prompt shows the
+cluster's `MOVED` errors.
+
 `--help` lists the options.
 
 ## Sending commands

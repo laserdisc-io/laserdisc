@@ -22,10 +22,12 @@
 package laserdisc
 package fs2
 
+import cats.effect.IO
 import cats.syntax.all.*
 import laserdisc.auto.*
 
 import scala.annotation.tailrec
+import scala.concurrent.duration.*
 
 final class RedisShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7200), LiveServers.redis, saysEveryNode = true)
 
@@ -111,6 +113,31 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
       assertEquals(send(script.load("return 1")).left.map(_.getMessage.take(11)), Left("SCRIPT LOAD"))
     } else assert(send(dbsize).isRight)
     assertEquals(send(ping), Right(PONG))
+  }
+
+  test("a client speaking RESP3 gets the tracking notices of every master, and names its connection to each") {
+    ready
+    val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>
+      own.invalidations.take(2).compile.toList.start.flatMap { reading =>
+        IO.sleep(200.millis) >> own.send(server.client.setname("tracked")).flatMap(IO.fromEither) >>
+          own.send(server.client.tracking(server.servertypes.trackingOptions.here)).flatMap(IO.fromEither) >>
+          own.send(get[String]("b"), get[String]("foo")) >> IO(send(set("b", 1))) >>
+          IO(send(set("foo", 2))) >> reading.joinWithNever
+            .timeout(10.seconds)
+            .product(own.primaries.flatMap { primaries =>
+              primaries.traverse(address => own.node(address).send(server.client.getname))
+            })
+      }
+    }
+    val (notices, names) = seen.unsafeRunSync()(using runtime)
+    assertEquals(
+      notices.toSet,
+      Set[Either[protocol.Feed.Unreadable, protocol.Feed.Invalidation]](
+        Right(protocol.Feed.Invalidation.Keys(Seq(Key("b")))),
+        Right(protocol.Feed.Invalidation.Keys(Seq(Key("foo"))))
+      )
+    )
+    assertEquals(names.map(_.map(_.map(_.value))), List.fill(3)(Right(Some("tracked"))))
   }
 
   test("a client of one node sends to it as it is, so a master that doesn't serve a key's slot says where it's served") {

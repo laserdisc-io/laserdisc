@@ -103,12 +103,15 @@ object RedisClient {
         reconnect: Reconnect = Reconnect.default,
         cluster: ClusterMode = ClusterMode.Detect
     ): Resource[F, RedisClient[F] { type Speaks = V }] = {
-      val listed                           = addresses.toSortedSet.toList
-      def to(addresses: Seq[RedisAddress]) =
-        connection(addresses, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect)
-      to(listed).flatMap { seed =>
-        ClusterRouter(seed, (node: RedisAddress) => to(Seq(node)), cluster, listed.head.host, speaking)
-          .flatMap(nodes => impl.mkClientOf[F, V](nodes, seed.invalidations))
+      val listed = addresses.toSortedSet.toList
+      // the tracking notices of every connection, each node's for a cluster, come to the client together
+      Resource.eval(Invalidations[F]).flatMap { notices =>
+        def to(addresses: Seq[RedisAddress], kept: impl.Kept) =
+          connection(addresses, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, Some(notices), kept)
+        to(listed, impl.Kept.none).flatMap { seed =>
+          ClusterRouter(seed, (node: RedisAddress, kept: impl.Kept) => to(Seq(node), kept), cluster, listed.head.host, speaking)
+            .flatMap(nodes => impl.mkClientOf[F, V](nodes, notices.stream))
+        }
       }
     }
 
@@ -136,7 +139,9 @@ object RedisClient {
         credentials: Option[Credentials],
         database: Option[DbIndex],
         tls: Option[Tls[F]],
-        reconnect: Reconnect
+        reconnect: Reconnect,
+        notices: Option[Invalidations[F]] = None,
+        kept: impl.Kept = impl.Kept.none
     ): Resource[F, impl.Connection[F]] = {
       def redisChannel(address: RedisAddress, onConnected: F[Unit]): Pipe[F, RESP, RESP] =
         stream =>
@@ -146,7 +151,7 @@ object RedisClient {
             stream.through(RedisChannel(socketAddress, receiveBufferSizeBytes, connectTimeout, onConnected, secure))
           }
 
-      impl.connection(redisChannel, addresses, impl.setup(credentials, database, speaking), reconnect, speaking)
+      impl.connection(redisChannel, addresses, impl.setup(credentials, database, speaking), reconnect, speaking, notices, kept)
     }
   }
 
@@ -320,6 +325,26 @@ object RedisClient {
     }
     private[fs2] object Kept {
       final val none: Kept = Kept(None, None, None, None)
+
+      // what a command sent as words, and its reply, set a connection to. HELLO's name is set again with CLIENT SETNAME
+      def after(words: List[String], reply: Option[RESP]): Kept => Kept = {
+        val upper                   = words.map(Ascii.upper)
+        def again(ws: List[String]) = Some(Protocol(ws.head, ws.tail).as(using RESPRead.raw))
+        (upper.take(3), reply) match {
+          case ("CLIENT" :: "TRACKING" :: "ON" :: Nil, Some(Str("OK"))) =>
+            val at = upper.indexOf("REDIRECT")
+            if (at >= 0 && at + 1 < words.size) _.copy(tracking = None, redirected = Some(words(at + 1)))
+            else _.copy(tracking = again(words), redirected = None)
+          case ("CLIENT" :: "TRACKING" :: "OFF" :: Nil, Some(Str("OK"))) => _.copy(tracking = None, redirected = None)
+          case ("READONLY" :: Nil, Some(Str("OK")))                      => _.copy(readonly = again(words))
+          case ("READWRITE" :: Nil, Some(Str("OK")))                     => _.copy(readonly = None)
+          case ("CLIENT" :: "SETNAME" :: _, Some(Str("OK")))             => _.copy(name = again(words))
+          case ("HELLO" :: _, Some(Arr(_) | Dict(_)))                    =>
+            val at = upper.indexOf("SETNAME")
+            if (at >= 0 && at + 1 < words.size) _.copy(name = again(List("CLIENT", "SETNAME", words(at + 1)))) else identity
+          case _ => identity
+        }
+      }
     }
 
     // a server loading its data, running a script, cut off from its master or with too many clients refuses for now only: the client
@@ -346,10 +371,15 @@ object RedisClient {
         addresses: Seq[RedisAddress],
         setup: List[Protocol[RESP]] = Nil,
         reconnect: Reconnect = Reconnect.default,
-        speaking: RESPVersion = RESPVersion.RESP2
+        speaking: RESPVersion = RESPVersion.RESP2,
+        sharedNotices: Option[Invalidations[F]] = None,
+        keptFirst: Kept = Kept.none
     )(implicit logSelector: LogSelector[F]): Resource[F, Connection[F]] =
       Resource.eval((Deferred[F, Either[Throwable, Unit]], Random.scalaUtilRandom[F]).tupled).flatMap { case (termSignal, random) =>
-        Resource.eval((Queue.bounded[F, Batch[F]](1024), Invalidations[F]).tupled).flatMap { case (queue, notices) =>
+        // the tracking notices go to those of the client's other connections, for a cluster's, and what a client set its other
+        // connections to is what this one is set to first
+        val ownNotices = sharedNotices.fold(Invalidations[F])(Concurrent[F].pure(_))
+        Resource.eval((Queue.bounded[F, Batch[F]](1024), ownNotices).tupled).flatMap { case (queue, notices) =>
           // the requests sent and waiting for their replies, those of a batch the connection went before sending, the address to try
           // next, the number of the current connection, the number of the connection a WATCH last succeeded on, until a transaction or
           // UNWATCH ends it, the batches to send again, what each new connection is set to again and what the current one was, and the
@@ -365,7 +395,7 @@ object RedisClient {
                 Ref.of[F, Chunk[Batch[F]]](Chunk.empty),
                 Ref.of[F, Option[Throwable]](None),
                 Ref.of[F, Option[(Deferred[F, Unit], Deferred[F, Unit])]](None),
-                Ref.of[F, Kept](Kept.none),
+                Ref.of[F, Kept](keptFirst),
                 Ref.of[F, List[Protocol[RESP]]](Nil),
                 Ref.of[F, Option[Long]](None)
               ).tupled
@@ -577,30 +607,9 @@ object RedisClient {
                     }
 
                 // what a CLIENT TRACKING, READONLY, READWRITE, CLIENT SETNAME and HELLO naming the connection set it to, once the server
-                // has agreed, which a new connection is set to again. HELLO's name is set again with CLIENT SETNAME
+                // has agreed, which a new connection is set to again
                 def keep(request: Request[F], replies: Vector[RESP]): F[Unit] =
-                  if (isTransaction(request)) Concurrent[F].unit
-                  else {
-                    val words                         = wordsOf(request.protocol)
-                    val upper                         = words.map(Ascii.upper)
-                    def again(ws: List[String])       = Some(Protocol(ws.head, ws.tail).as(using RESPRead.raw))
-                    def set(f: Kept => Kept): F[Unit] = kept.update(f)
-                    (upper.take(3), replies.headOption) match {
-                      case ("CLIENT" :: "TRACKING" :: "ON" :: Nil, Some(Str("OK"))) =>
-                        val at = upper.indexOf("REDIRECT")
-                        if (at >= 0 && at + 1 < words.size) set(_.copy(tracking = None, redirected = Some(words(at + 1))))
-                        else set(_.copy(tracking = again(words), redirected = None))
-                      case ("CLIENT" :: "TRACKING" :: "OFF" :: Nil, Some(Str("OK"))) => set(_.copy(tracking = None, redirected = None))
-                      case ("READONLY" :: Nil, Some(Str("OK")))                      => set(_.copy(readonly = again(words)))
-                      case ("READWRITE" :: Nil, Some(Str("OK")))                     => set(_.copy(readonly = None))
-                      case ("CLIENT" :: "SETNAME" :: _, Some(Str("OK")))             => set(_.copy(name = again(words)))
-                      case ("HELLO" :: _, Some(Arr(_) | Dict(_)))                    =>
-                        val at = upper.indexOf("SETNAME")
-                        if (at >= 0 && at + 1 < words.size) set(_.copy(name = again(List("CLIENT", "SETNAME", words(at + 1)))))
-                        else Concurrent[F].unit
-                      case _ => Concurrent[F].unit
-                    }
-                  }
+                  kept.update(Kept.after(wordsOf(request.protocol), replies.headOption)).unlessA(isTransaction(request))
 
                 def wordsOf(protocol: Protocol[?]): List[String] =
                   protocol.frames.headOption.toList.flatMap {

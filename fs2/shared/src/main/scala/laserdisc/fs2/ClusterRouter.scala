@@ -111,7 +111,7 @@ private[fs2] object ClusterRouter {
 
   def apply[F[_]](
       seed: Connection[F],
-      open: RedisAddress => Resource[F, Connection[F]],
+      open: (RedisAddress, RedisClient.impl.Kept) => Resource[F, Connection[F]],
       mode: ClusterMode,
       fallbackHost: Host,
       speaking: RESPVersion
@@ -127,11 +127,12 @@ private[fs2] object ClusterRouter {
           Ref.of[F, Map[String, Option[Routing.Command]]](Map.empty),
           Ref.of[F, Boolean](false),
           Ref.of[F, Option[Int]](None),
-          Ref.of[F, Option[Option[RedisAddress]]](None)
+          Ref.of[F, Option[Option[RedisAddress]]](None),
+          Ref.of[F, RedisClient.impl.Kept](RedisClient.impl.Kept.none)
         ).tupled
       )
     } yield {
-      val (nodes, known, detecting, described, refreshing, watched, typed) = state
+      val (nodes, known, detecting, described, refreshing, watched, typed, settings) = state
       new Router(
         seed,
         open,
@@ -146,13 +147,14 @@ private[fs2] object ClusterRouter {
         described,
         refreshing,
         watched,
-        typed
+        typed,
+        settings
       )
     }
 
   private final class Router[F[_]](
       seed: Connection[F],
-      open: RedisAddress => Resource[F, Connection[F]],
+      open: (RedisAddress, RedisClient.impl.Kept) => Resource[F, Connection[F]],
       mode: ClusterMode,
       fallbackHost: Host,
       speaking: RESPVersion,
@@ -166,7 +168,9 @@ private[fs2] object ClusterRouter {
       // the slot of the keys watched until a transaction, UNWATCH, EXEC, DISCARD or RESET ends the watch
       watched: Ref[F, Option[Int]],
       // where a MULTI typed as a plain command went, until EXEC, DISCARD or RESET ends its transaction
-      typed: Ref[F, Option[Option[RedisAddress]]]
+      typed: Ref[F, Option[Option[RedisAddress]]],
+      // what the client's connections were set to, as their name or tracking, which a connection opened later is set to first
+      settings: Ref[F, RedisClient.impl.Kept]
   )(implicit F: Async[F], logSelector: LogSelector[F])
       extends Nodes[F] {
     private val log = logSelector.log
@@ -251,7 +255,7 @@ private[fs2] object ClusterRouter {
               case Some(opening) => all -> opening.get
               case None          =>
                 val opening = F.uncancelable { _ =>
-                  open(address).allocated.attempt.flatMap {
+                  settings.get.flatMap(open(address, _).allocated.attempt).flatMap {
                     case Right((connection, release)) =>
                       releases
                         .update(release :: _) >> opened.complete(Right(connection)).as(Right(connection): Either[Throwable, Connection[F]])
@@ -396,27 +400,76 @@ private[fs2] object ClusterRouter {
       }
     }
 
-    // the requests of a batch, each to the master serving its slot, in their order: the batch's claim is shared by its parts
+    // what sets a connection, as its name or tracking, which goes to each of the client's connections: tracking that sends its notices to
+    // another connection goes to one, as that connection is to one node
+    private def setsEveryConnection(request: Request[F]): Boolean =
+      commandsOf(request) match {
+        case List(words) =>
+          words.map(word => Ascii.upper(word.value)).toList match {
+            case "CLIENT" :: "SETNAME" :: _           => true
+            case "CLIENT" :: "TRACKING" :: "OFF" :: _ => true
+            case "CLIENT" :: "TRACKING" :: rest       => !rest.contains("REDIRECT")
+            case List("READONLY") | List("READWRITE") => true
+            case _                                    => false
+          }
+        case _ => false
+      }
+
+    // the request to the connection the client was opened with and to each node's open now: its caller gets the first refusal, or the
+    // first reply, and once all agreed, the connections opened later are set the same way
+    private def everyConnection(request: Request[F], batch: Batch[F]): F[Unit] =
+      nodes.get
+        .flatMap(_.values.toList.traverseFilter(_.tryGet.map(_.flatMap(_.toOption))))
+        .flatMap { opened =>
+          (seed :: opened).traverse { connection =>
+            (Deferred[F, Maybe[request.A]], batch.claim.another).flatMapN { (reply, part) =>
+              connection
+                .offer(Batch(Vector(Request[F, request.A](request.protocol, reply.complete(_).void)), part, batch.timeout))
+                .as(reply)
+            }
+          }
+        }
+        .flatMap { replies =>
+          val answered = replies.traverse(_.get).flatMap { each =>
+            val words  = commandsOf(request).headOption.toList.flatMap(_.map(_.value))
+            val agreed = settings.update(RedisClient.impl.Kept.after(words, Some(Str("OK")))).whenA(each.forall(_.isRight))
+            agreed >> request.callback(each.find(_.isLeft).getOrElse(each.head))
+          }
+          supervisor.supervise(answered).void
+        }
+
+    // the requests of a batch, each to the master serving its slot, in their order: the batch's claim is shared by its parts. Those
+    // that set every connection go in their turn, after what came before them in the batch
     private def route(topology: Topology, batch: Batch[F]): F[Unit] = {
       val requests = batch.requests.toList
       lookUp(requests.flatMap(commandsOf), batch.timeout) >> described.get
         .flatMap { found =>
-          requests.traverse(request => target(topology, found, request, batch.timeout).map(request -> _))
+          requests.traverse { request =>
+            typed.get.flatMap { pinned =>
+              if (pinned.isEmpty && setsEveryConnection(request)) F.pure(request -> Option.empty[Either[Throwable, Target]])
+              else target(topology, found, request, batch.timeout).map(request -> Option(_))
+            }
+          }
         }
         .flatMap { targeted =>
-          val byNode = targeted.foldLeft(Vector.empty[(Option[RedisAddress], Vector[Request[F]])]) {
-            case (parts, (_, Left(_)))                               => parts
-            case (parts, (request, Right(Target(address, follows)))) =>
-              val sent = if (follows) redirecting(request, address, 0, batch) else request
-              parts.indexWhere(_._1 == address) match {
-                case -1 => parts :+ (address -> Vector(sent))
-                case at => parts.updated(at, address -> (parts(at)._2 :+ sent))
+          def sendParts(parts: Vector[(Option[RedisAddress], Vector[Request[F]])]) =
+            parts.traverse_ { case (address, part) => send(address, part, batch) }
+          targeted
+            .foldLeft(F.pure(Vector.empty[(Option[RedisAddress], Vector[Request[F]])])) { case (sending, (request, routed)) =>
+              sending.flatMap { parts =>
+                routed match {
+                  case None                                  => sendParts(parts) >> everyConnection(request, batch).as(Vector.empty)
+                  case Some(Left(refused))                   => request.callback(Left(refused)).as(parts)
+                  case Some(Right(Target(address, follows))) =>
+                    val sent = if (follows) redirecting(request, address, 0, batch) else request
+                    F.pure(parts.indexWhere(_._1 == address) match {
+                      case -1 => parts :+ (address -> Vector(sent))
+                      case at => parts.updated(at, address -> (parts(at)._2 :+ sent))
+                    })
+                }
               }
-          }
-          targeted.traverse_ {
-            case (request, Left(refused)) => request.callback(Left(refused))
-            case _                        => F.unit
-          } >> byNode.traverse_ { case (address, part) => send(address, part, batch) }
+            }
+            .flatMap(sendParts)
         }
     }
 

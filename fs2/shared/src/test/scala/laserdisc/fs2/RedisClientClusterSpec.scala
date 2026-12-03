@@ -396,4 +396,23 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     assert(compileErrors("(c: RedisClient[IO]) => (c.node(address(Port(6379))): RedisClient[IO], c.primaries)").isEmpty)
     assert(compileErrors("(c: RedisClient2[IO]) => (c.node(address(Port(6379))): RedisClient3[IO])").nonEmpty)
   }
+
+  test("CLIENT SETNAME names each of the client's connections, and a node's connection opened later is named first") {
+    val answering: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+      case "CLIENT" :: _ => IO.pure("+OK\r\n")
+      case _             => IO.pure(bulk("v"))
+    }
+    cluster(answering, answering).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { c =>
+          c.send(get[String]("b")) >> c.send(client.setname("app")).flatMap(named => c.send(get[String]("foo")).as(named))
+        }
+        .map(named => assertEquals(named, Right(OK))) >> (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+        // the first's connections are the one the client was opened with and its node's
+        assertEquals(a, Vector("GET b", "CLIENT SETNAME app", "CLIENT SETNAME app"))
+        assertEquals(b, Vector("CLIENT SETNAME app", "GET foo"))
+      }
+    }
+  }
 }

@@ -100,6 +100,35 @@ final class CLISpec extends CatsEffectSuite {
     assertEquals(CLI.impl.options(List("localhost", "6379", "-a", "secret")).map(_.credentials), Right(Some(Credentials("secret"))))
   }
 
+  test("stays on the server given, or given -c or --cluster, sends each command to the cluster node that serves its keys") {
+    assertEquals(CLI.impl.options(List("localhost", "6379")).map(_.cluster), Right(false))
+    assertEquals(CLI.impl.options(List("localhost", "6379", "-c")).map(_.cluster), Right(true))
+    assertEquals(CLI.impl.options(List("localhost", "6379", "--cluster")).map(_.cluster), Right(true))
+  }
+
+  test("given -c, a command meant for every node of a cluster says to send it to each, with the prompt started without -c") {
+    // a cluster of this one node, which says DBSIZE is meant for every master, as Redis 7 does
+    def oneNode(port: Port) = FakeRedisServer.on(port) { (_, commands) =>
+      commands.map {
+        case Arr(Bulk("CLUSTER") :: Bulk("SLOTS") :: Nil) =>
+          s"*1\r\n*3\r\n:0\r\n:16383\r\n*3\r\n${bulk("127.0.0.1")}:${port.value}\r\n${bulk("a" * 40)}"
+        case Arr(Bulk("COMMAND") :: Bulk("INFO") :: _) =>
+          s"*1\r\n*10\r\n${bulk("dbsize")}:1\r\n*0\r\n:0\r\n:0\r\n:0\r\n*0\r\n*1\r\n${bulk("request_policy:all_shards")}*0\r\n*0\r\n"
+        case other => sys.error(s"unexpected command $other")
+      }
+    }
+    FakeRedisServer.unusedPort.flatMap(oneNode).use { port =>
+      session(List("127.0.0.1", port.value.toString, "-c"), "DBSIZE").map { case (_, screen) =>
+        assert(
+          afterLogo(screen).contains(
+            "ERROR DBSIZE is meant for every node of the cluster, so it wasn't sent to one: send it to each, with the prompt started without -c"
+          ),
+          screen
+        )
+      }
+    }
+  }
+
   test("speaks RESP2, or RESP3 given -3 or --resp3") {
     assertEquals(CLI.impl.options(List("localhost", "6379")).map(_.resp3), Right(false))
     assertEquals(CLI.impl.options(List("localhost", "6379", "-3")).map(_.resp3), Right(true))

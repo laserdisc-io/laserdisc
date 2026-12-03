@@ -124,8 +124,13 @@ object CLI extends IOApp { self =>
       case _            => false
     }
 
-    // an error's message, which can hold what the server sent, or the error itself when it has none
-    private def messageOf(error: Throwable): String = RESPFormat.printable(Option(error.getLocalizedMessage).getOrElse(error.toString))
+    // an error's message, which can hold what the server sent, or the error itself when it has none. A command meant for every node of a
+    // cluster is sent to each with a prompt of its own
+    private def messageOf(error: Throwable): String = error match {
+      case EveryNodeCommandRefused(command) =>
+        s"$command is meant for every node of the cluster, so it wasn't sent to one: send it to each, with the prompt started without -c"
+      case _ => RESPFormat.printable(Option(error.getLocalizedMessage).getOrElse(error.toString))
+    }
 
     // how the prompt connects with TLS: checking the server's certificate against the authorities the system trusts, or those of a file, or
     // not checking it at all
@@ -143,7 +148,8 @@ object CLI extends IOApp { self =>
         credentials: Option[Credentials],
         database: Option[DbIndex],
         tls: Option[TlsWith] = None,
-        resp3: Boolean = false
+        resp3: Boolean = false,
+        cluster: Boolean = false
     )
 
     // what comes after -a or --user can't start with -, as it's more likely the next option than a password or a user. What came isn't
@@ -198,12 +204,20 @@ object CLI extends IOApp { self =>
       .flag("resp3", "Speak RESP3, as HELLO 3 does, and show the tracking notices CLIENT TRACKING ON sends as they come.", short = "3")
       .orFalse
 
+    private val cluster = Opts
+      .flag(
+        "cluster",
+        "When the server runs as a cluster, send each command to the node that serves its keys, as redis-cli -c does.",
+        short = "c"
+      )
+      .orFalse
+
     private val command =
       Command("laserdisc-cli", "An interactive prompt for sending commands to a Redis, Valkey, KeyDB or Dragonfly server.")(
-        (host, port, password, user, database, tls, resp3).tupled.mapValidated {
-          case (_, _, None, Some(_), _, _, _) => "please supply the password with -a or REDISCLI_AUTH as well as --user".invalidNel
-          case (h, p, login, name, database, tls, resp3) =>
-            Options(h, p, login.map(Credentials(name, _)), database, tls, resp3).validNel
+        (host, port, password, user, database, tls, resp3, cluster).tupled.mapValidated {
+          case (_, _, None, Some(_), _, _, _, _) => "please supply the password with -a or REDISCLI_AUTH as well as --user".invalidNel
+          case (h, p, login, name, database, tls, resp3, cluster) =>
+            Options(h, p, login.map(Credentials(name, _)), database, tls, resp3, cluster).validNel
         }
       )
 
@@ -262,8 +276,9 @@ object CLI extends IOApp { self =>
         out: Pipe[IO, Byte, Nothing],
         timeout: FiniteDuration
     ): Stream[IO, ExitCode] = {
-      // as redis-cli, to the server given, even when it runs as a cluster, and only a client speaking RESP3 gets the tracking notices of
-      // its own connection
+      // as redis-cli, to the server given, even when it runs as a cluster, unless with -c, and only a client speaking RESP3 gets the
+      // tracking notices of its own connection
+      val routing = if (options.cluster) ClusterMode.Detect else ClusterMode.Standalone
       val connecting: Resource[IO, (DedicatedClient[IO], Stream[IO, Either[Feed.Unreadable, Feed.Invalidation]])] =
         if (options.resp3)
           RedisClient
@@ -274,7 +289,7 @@ object CLI extends IOApp { self =>
               credentials = options.credentials,
               database = options.database,
               tls = tls,
-              cluster = ClusterMode.Standalone
+              cluster = routing
             )
             .map(redis => (redis, redis.invalidations))
         else
@@ -286,7 +301,7 @@ object CLI extends IOApp { self =>
               credentials = options.credentials,
               database = options.database,
               tls = tls,
-              cluster = ClusterMode.Standalone
+              cluster = routing
             )
             .map(redis => (redis, Stream.empty))
 

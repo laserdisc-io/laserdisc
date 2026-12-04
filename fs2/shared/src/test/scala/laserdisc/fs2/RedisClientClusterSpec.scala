@@ -97,6 +97,46 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
           FakeRedisServer.on(b)(primary(slotsReply(a, b), gotB)(second(a, b, gotB))).as((a, gotA, gotB))
       }
 
+  // the first primary serving every slot, as once the second failed, and only the first's slots, as when the cluster lost the second
+  private def onlyFirst(first: Port): String  = s"*1\r\n*3\r\n:0\r\n:16383\r\n${node("127.0.0.1", first, 'a')}"
+  private def firstsOnly(first: Port): String = s"*1\r\n*3\r\n:0\r\n:8191\r\n${node("127.0.0.1", first, 'a')}"
+
+  // as cluster, with the second primary stopped by what's given, as a node that failed, and how many connections it has open
+  private def failing(
+      first: (Port, Port, Received) => List[String] => IO[String],
+      second: (Port, Port, Received) => List[String] => IO[String],
+      slotsReply: (Port, Port) => IO[String]
+  ): Resource[IO, (Port, Port, Received, Received, IO[Unit], IO[Int])] =
+    (
+      unusedPort,
+      unusedPort,
+      Resource.eval(IO.ref(Vector.empty[List[String]])),
+      Resource.eval(IO.ref(Vector.empty[List[String]])),
+      Resource.eval(IO.ref(0))
+    ).tupled
+      .flatMap { case (a, b, gotA, gotB, openB) =>
+        val secondServing                                          = primary(slotsReply(a, b), gotB)(second(a, b, gotB))
+        val counted: (Int, Stream[IO, RESP]) => Stream[IO, String] =
+          (n, requests) => Stream.exec(openB.update(_ + 1)) ++ secondServing(n, requests).onFinalize(openB.update(_ - 1))
+        FakeRedisServer.on(a)(primary(slotsReply(a, b), gotA)(first(a, b, gotA))) >>
+          Resource
+            .make(FakeRedisServer.on(b)(counted).allocated.flatMap(_._2.memoize))(identity)
+            .map(stop => (a, b, gotA, gotB, stop, openB.get))
+      }
+
+  // until what's checked holds, for at most 10 seconds
+  private def eventually(check: IO[Boolean], what: String): IO[Unit] =
+    IO.monotonic.flatMap { start =>
+      def loop: IO[Unit] =
+        check.ifM(
+          IO.unit,
+          IO.monotonic.flatMap(now => if (now - start < 10.seconds) IO.sleep(50.millis) >> loop else IO(fail(s"never $what")))
+        )
+      loop
+    }
+
+  private def slotsAsked(received: Received): IO[Int] = received.get.map(_.count(_.take(2) == List("CLUSTER", "SLOTS")))
+
   private def commands(received: Received): IO[Vector[String]] =
     received.get.map(_.filterNot(ws => ws.headOption.contains("CLUSTER") || ws.headOption.contains("COMMAND")).map(_.mkString(" ")))
 
@@ -439,6 +479,129 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
           assertEquals(popped, Right(Some(KV(Key("b"), "x"))))
           assertEquals(got, Right(Some("second")))
         } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("BLPOP b 0"), Vector("BLPOP b 0", "GET foo"))))
+    }
+  }
+  test("a command for a primary that can't be reached goes where the slots, read again, say its slot is served now") {
+    IO.ref(false).flatMap { failed =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => failed.get.map(f => if (f) onlyFirst(a) else slots(a, b))
+      failing((_, _, _) => named("first"), (_, _, _) => named("second"), slotsNow).use { case (port, _, gotA, gotB, stopSecond, _) =>
+        RedisClient[IO]
+          .to("127.0.0.1", port)
+          .use { client =>
+            // the client hasn't connected to the second when it stops, so its command can't have been sent
+            (client.send(get[String]("b")), failed.set(true) >> stopSecond >> client.send(get[String]("foo"))).tupled
+          }
+          .map(replies => assertEquals(replies, (Right(Some("first")), Right(Some("first"))))) >>
+          (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("GET b", "GET foo"), Vector.empty[String])))
+      }
+    }
+  }
+
+  test("a command sent to a primary that then fails isn't sent again, as it may have run, and the slots are read again") {
+    IO.ref(false).flatMap { failed =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => failed.get.map(f => if (f) onlyFirst(a) else slots(a, b))
+      failing((_, _, _) => named("first"), (_, _, _) => _ => IO.never, slotsNow).use { case (port, _, gotA, gotB, stopSecond, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          val stopped = eventually(commands(gotB).map(_.contains("GET foo")), "got GET foo") >> failed.set(true) >> stopSecond
+          (client.send(get[String]("foo")), stopped).parTupled.flatMap { case (reply, _) =>
+            IO(assert(reply.left.exists(_.isInstanceOf[ServerTerminatedConnection]), reply.toString)) >>
+              eventually(slotsAsked(gotA).map(_ == 2), "read the slots again") >>
+              commands(gotA).map(sent => assertEquals(sent, Vector.empty[String]))
+          }
+        }
+      }
+    }
+  }
+
+  test("when the node a client was opened with fails, the slots are read from another node the client knows") {
+    IO.ref(false).flatMap { failed =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => failed.get.map(f => if (f) onlyFirst(a) else slots(a, b))
+      failing((_, _, _) => named("first"), (_, _, _) => named("second"), slotsNow).use { case (_, second, gotA, _, stopSecond, _) =>
+        RedisClient[IO]
+          .to("127.0.0.1", second)
+          .use { client =>
+            (client.send(get[String]("b")), failed.set(true) >> stopSecond >> client.send(get[String]("foo"))).tupled
+          }
+          .map(replies => assertEquals(replies, (Right(Some("first")), Right(Some("first"))))) >>
+          slotsAsked(gotA).map(asked => assertEquals(asked, 1))
+      }
+    }
+  }
+
+  test("the connection to a node that left the cluster closes once the slots, read again, no longer have it") {
+    IO.ref(false).flatMap { left =>
+      val slotsNow: (Port, Port) => IO[String]                         = (a, b) => left.get.map(l => if (l) onlyFirst(a) else slots(a, b))
+      val second: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
+        case List("GET", "foo") => left.set(true).as(s"-MOVED 12182 127.0.0.1:${a.value}\r\n")
+        case _                  => IO.pure(bulk("second"))
+      }
+      failing((_, _, _) => named("first"), second, slotsNow).use { case (port, _, _, _, _, openOnSecond) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client.send(get[String]("foo")).map(reply => assertEquals(reply, Right(Some("first")))) >>
+            eventually(openOnSecond.map(_ == 0), "closed the connection to the node that left")
+        }
+      }
+    }
+  }
+
+  test("a command for a slot no primary serves goes to any, and the slots are read again, which say where the slot's served now") {
+    IO.ref(0).flatMap { asked =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => asked.getAndUpdate(_ + 1).map(n => if (n == 0) firstsOnly(a) else slots(a, b))
+      cluster((_, _, _) => named("first"), (_, _, _) => named("second"), slotsNow).use { case (port, _, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client.send(get[String]("foo")).map(reply => assertEquals(reply, Right(Some("first")))) >>
+            eventually(client.send(get[String]("foo")).map(_ == Right(Some("second"))), "sent foo where it's served")
+        }
+      }
+    }
+  }
+
+  test("a dedicated client's command that waits for as long as it takes goes where its slot is served, once its primary can't be reached") {
+    IO.ref(false).flatMap { failed =>
+      val slotsNow: (Port, Port) => IO[String]                        = (a, b) => failed.get.map(f => if (f) onlyFirst(a) else slots(a, b))
+      val first: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+        case "BLPOP" :: key :: _ => IO.pure(s"*2\r\n${bulk(key)}${bulk("x")}")
+        case _                   => IO.pure(bulk("first"))
+      }
+      failing(first, (_, _, _) => named("second"), slotsNow).use { case (port, _, gotA, _, stopSecond, _) =>
+        RedisClient[IO]
+          .dedicated("127.0.0.1", port)
+          .use { dedicated =>
+            dedicated.send(get[String]("b")) >> failed.set(true) >> stopSecond >>
+              dedicated.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("foo")))))
+          }
+          .map(popped => assertEquals(popped, Right(Some(KV(Key("foo"), "x"))))) >>
+          commands(gotA).map(sent => assertEquals(sent, Vector("GET b", "BLPOP foo 0")))
+      }
+    }
+  }
+  test("the connection to a node that left the cluster closes only once what was sent to it is answered") {
+    IO.ref(false).flatMap { left =>
+      val slotsNow: (Port, Port) => IO[String]                         = (a, b) => left.get.map(l => if (l) onlyFirst(a) else slots(a, b))
+      val second: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
+        case List("GET", "foo") => left.set(true).as(s"-MOVED 12182 127.0.0.1:${a.value}\r\n")
+        case _                  => IO.sleep(1500.millis).as(bulk("second"))
+      }
+      failing((_, _, _) => named("first"), second, slotsNow).use { case (port, _, _, _, _, openOnSecond) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client
+            .send(get[String]("foo"), get[String]("{foo}x"))
+            .map(replies => assertEquals(replies, (Right(Some("first")), Right(Some("second"))))) >>
+            eventually(openOnSecond.map(_ == 0), "closed the connection to the node that left")
+        }
+      }
+    }
+  }
+
+  test("the slots are read again at most once a second, however often a command asks for them") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second"), (a, _) => IO.pure(firstsOnly(a))).use { case (port, gotA, _) =>
+      RedisClient[IO].to("127.0.0.1", port).use { client =>
+        val sending = client.send(get[String]("foo")) >> IO.sleep(20.millis)
+        (sending.foreverM.timeoutTo(1500.millis, IO.unit) >> slotsAsked(gotA)).map { asked =>
+          // once to find out the cluster, then at once and a second later
+          assert(asked >= 2 && asked <= 3, s"asked $asked times")
+        }
+      }
     }
   }
 }

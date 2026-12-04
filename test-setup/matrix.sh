@@ -20,6 +20,8 @@ port=$((port + offset))
 first=$((first + offset))
 ports="$first $((first + 1)) $((first + 2)) $((first + 3))"
 primaries="$((first + 100)) $((first + 101)) $((first + 102))"
+third=$((first + 102))
+replica=$((first + 103))
 name="laserdisc-$import-$offset"
 
 node() { echo "$server --port $1 --cluster-enabled yes --cluster-config-file nodes-$1.conf --protected-mode no"; }
@@ -30,16 +32,20 @@ for p in $ports; do
   if [ "$p" = "$((first + 3))" ]; then nodes="$nodes exec $(node "$p")"; else nodes="$nodes $(node "$p") --daemonize yes;"; fi
 done
 
-# the three primaries are made a cluster as their container starts
+# the three primaries are made a cluster as their container starts, and a replica of the third is added: the third is started again 15
+# seconds after it stops, as the test of a failover stops it and reads from the replica meanwhile
 sharded=""
-sharded_published=""
-ready_primaries=""
+sharded_published="-p $replica:$replica"
+ready_nodes="$cli -p $replica ping"
 for p in $primaries; do
-  sharded="$sharded $(node "$p") --daemonize yes;"
+  if [ "$p" = "$third" ]; then sharded="$sharded (while true; do $(node "$p"); sleep 15; done) &"; else sharded="$sharded $(node "$p") --daemonize yes;"; fi
   sharded_published="$sharded_published -p $p:$p"
-  ready_primaries="$ready_primaries${ready_primaries:+ && }$cli -p $p ping"
+  ready_nodes="$ready_nodes && $cli -p $p ping"
 done
-sharded="$sharded until $ready_primaries; do sleep 0.1; done; $cli --cluster create $(for p in $primaries; do printf '127.0.0.1:%s ' "$p"; done)--cluster-yes; exec tail -f /dev/null"
+sharded="$sharded $(node "$replica") --daemonize yes; until $ready_nodes; do sleep 0.1; done"
+sharded="$sharded; $cli --cluster create $(for p in $primaries; do printf '127.0.0.1:%s ' "$p"; done)--cluster-yes"
+sharded="$sharded; $cli --cluster add-node 127.0.0.1:$replica 127.0.0.1:$third --cluster-slave --cluster-master-id \$($cli -p $third cluster nodes | grep myself | cut -c1-40)"
+sharded="$sharded; exec tail -f /dev/null"
 
 # only the containers this run started are stopped, by the ids docker gave them, and --rm removes them once stopped: a container of
 # another run with the same name is left alone, as this run's docker run fails before it has an id

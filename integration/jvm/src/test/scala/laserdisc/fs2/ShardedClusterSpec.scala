@@ -48,6 +48,9 @@ final class ValkeyShardedClusterSpec
 abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boolean, shards: Boolean) extends LaserdiscFs2Suite(p) {
   import server.*
 
+  // the test of a failover waits for the cluster to fail over, and back
+  override val munitTimeout: FiniteDuration = 2.minutes
+
   private val ports = List(p, Port.unsafeFrom(p.value + 1), Port.unsafeFrom(p.value + 2))
 
   private def send[A](protocol: Protocol[A]): Maybe[A] = client.send(protocol).unsafeRunSync()(using runtime)
@@ -62,6 +65,44 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
         }
     retry(300)
   }
+
+  // the replica of the third primary, which the container adds once the cluster is made, and which the tests may begin before it has done.
+  // The container starts the third again 15 seconds after it stops
+  private val replica = Port.unsafeFrom(p.value + 3)
+
+  // a command to the node at port alone, or why it couldn't be sent, as when the node is down
+  private def at[A](port: Port)(protocol: Protocol[A]): Maybe[A] =
+    LiveServers.connector
+      .to("127.0.0.1", port, cluster = ClusterMode.Standalone)
+      .use(_.send(protocol))
+      .attempt
+      .map(_.flatten)
+      .unsafeRunSync()(using runtime)
+
+  @tailrec private def until(what: String, attempts: Int = 300)(check: =>Boolean): Unit =
+    if (!check)
+      if (attempts == 0) fail(s"never $what")
+      else {
+        Thread.sleep(100L)
+        until(what, attempts - 1)(check)
+      }
+
+  private def replicating(port: Port, primary: Port): Unit =
+    until(s"$port replicating $primary") {
+      at(port)(role) match {
+        case Right(following: protocol.ServerP.Role.Replica) =>
+          following.primaryPort == primary.value && following.primaryViewReplicaStatus == protocol.ServerP.Role.connected
+        case _ => false
+      }
+    }
+
+  // until the first two primaries say the third's slots are served by the node at port
+  private def servedBy(port: Port): Unit =
+    until(s"the third's slots served by $port") {
+      ports.take(2).forall { primary =>
+        at(primary)(cluster.slots).exists(_.slots.exists { case (range, info) => range.to.value == 16383 && info.primary.port == port })
+      }
+    }
 
   test("three primaries share the slots, each at the address the tests reach it at") {
     ready
@@ -170,14 +211,22 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
   private val channel                = OneOrMoreKeys.unsafeFrom(List(Key("c")))
   private def publish(value: String) = IO(send(laserdisc.redis_7_0.spublish("c", value)))
 
-  // every primary is told that the third serves c's slot, which has no keys, or the second again
+  // every primary is told that the third serves c's slot, which has no keys, or the second again. The one that serves it then takes a newer
+  // config epoch, so that the replica, which isn't told, learns of it too: otherwise, taking over from the third, it would claim the slot
   private def moveSlotOfC(toThird: Boolean): Unit = {
     val ids  = ports.map(port => LiveServers.connector.to("127.0.0.1", port, cluster = ClusterMode.Standalone).use(_.send(cluster.myid)))
     val all  = ids.sequence.unsafeRunSync()(using runtime).map(_.fold(e => fail(e.getMessage), identity))
+    val to   = if (toThird) ports(2) else ports(1)
     val goes = if (toThird) all(2) else all(1)
     ports.reverse.foreach { port =>
       val set = cluster.setslot(Slot(7365), cluster.clustertypes.ClusterSetSlotMode.node, goes)
       assertEquals(client.node(RedisAddress("127.0.0.1", port)).send(set).unsafeRunSync()(using runtime), Right(OK))
+    }
+    assert(at(to)(cluster.bumpepoch).isRight)
+    until(s"the replica seeing c's slot served by $to") {
+      at(replica)(cluster.slots).exists(_.slots.exists { case (range, info) =>
+        range.from.value <= 7365 && range.to.value >= 7365 && info.primary.port == to
+      })
     }
   }
 
@@ -261,6 +310,32 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
         case Right(_)    => () // not a command of this server
         case Left(error) => fail(s"COMMAND INFO ${words.head} wasn't read: ${error.getMessage}")
       }
+    }
+  }
+
+  test("a client goes on with a key's commands on the replica that took over from its primary, once the primary failed") {
+    ready
+    replicating(replica, ports(2))
+    servedBy(ports(2))
+    val (own, close)          = LiveServers.connector.to("127.0.0.1", p).allocated.unsafeRunSync()(using runtime)
+    def sent[A](io: IO[A]): A = io.unsafeRunSync()(using runtime)
+    try {
+      assertEquals(sent(own.send(set("foo", "x"))), Right(OK))
+      assertEquals(sent(own.node(RedisAddress("127.0.0.1", ports(2))).send(server.wait(1, 5000L))), Right(NonNegInt(1)))
+      // the third stops without answering, and its replica takes over at once, rather than once the cluster finds it failed, and without
+      // the primaries' votes, which they don't give again for a while
+      at(ports(2))(shutdown(protocol.ServerP.ShutdownFlag.nosave))
+      assertEquals(at(replica)(cluster.failover(cluster.clustertypes.ClusterFailoverMode.takeover)), Right(OK))
+      // well before the third is back, when it would say MOVED to a client that hadn't read the slots again
+      until("read foo on the replica that took over", attempts = 50)(sent(own.send(get[String]("foo"))) == Right(Some("x")))
+      assertEquals(sent(own.primaries), ports.take(2).map(RedisAddress("127.0.0.1", _)) :+ RedisAddress("127.0.0.1", replica))
+    } finally {
+      sent(own.send(del("foo")).attempt >> close)
+      // the third, started again, follows the replica that took over, and takes over from it again
+      replicating(ports(2), replica)
+      assertEquals(at(ports(2))(cluster.failover(cluster.clustertypes.ClusterFailoverMode.takeover)), Right(OK))
+      replicating(replica, ports(2))
+      servedBy(ports(2))
     }
   }
 }

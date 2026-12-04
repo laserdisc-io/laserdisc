@@ -239,6 +239,10 @@ the client sends each command to the primary that serves its keys, and follows
 the cluster when keys move. Give `to` any node, or `toNodes` several to start
 from.
 
+When a node can't be reached, the client asks another node where each slot is
+served now. Commands that weren't sent go there. Commands that were sent and
+got no reply fail, as they may have run.
+
 To send every command to the server you give, as to one on its own, pass
 `cluster = ClusterMode.Standalone`. With `ClusterMode.Cluster`, commands fail
 with `NotACluster` when the server doesn't run as one.

@@ -84,15 +84,26 @@ def startUpCluster(name: String, image: String, server: String, firstPort: Int) 
   )
 }
 
-// three primaries sharing the slots, made a cluster as the container starts, for the tests of commands routed in a cluster
+// three primaries sharing the slots, made a cluster as the container starts, for the tests of commands routed in a cluster, and a replica
+// of the third, for the test of a failover: the third is started again 15 seconds after it stops, as the test stops it and reads from the
+// replica meanwhile
 def startUpShardedCluster(name: String, image: String, server: String, cli: String, firstPort: Int) = {
-  val ports           = (firstPort until firstPort + 3).toList
-  def node(port: Int) =
-    s"$server --port $port --cluster-enabled yes --cluster-config-file nodes-$port.conf --protected-mode no --daemonize yes"
-  val published = ports.map(p => s"-p $p:$p").mkString(" ")
-  val ready     = ports.map(p => s"$cli -p $p ping").mkString(" && ")
-  val create    = s"$cli --cluster create ${ports.map(p => s"127.0.0.1:$p").mkString(" ")} --cluster-yes"
-  val script    = (ports.map(node) ++ List(s"until $ready; do sleep 0.1; done", create, "exec tail -f /dev/null")).mkString("; ")
+  val primaries       = (firstPort until firstPort + 3).toList
+  val replica         = firstPort + 3
+  val ports           = primaries :+ replica
+  def node(port: Int) = s"$server --port $port --cluster-enabled yes --cluster-config-file nodes-$port.conf --protected-mode no"
+  val published       = ports.map(p => s"-p $p:$p").mkString(" ")
+  val ready           = ports.map(p => s"$cli -p $p ping").mkString(" && ")
+  val create          = s"$cli --cluster create ${primaries.map(p => s"127.0.0.1:$p").mkString(" ")} --cluster-yes"
+  // the third's node id, the first 40 characters of its line in CLUSTER NODES
+  val third     = s"$$($cli -p ${primaries(2)} cluster nodes | grep myself | cut -c1-40)"
+  val replicate =
+    s"$cli --cluster add-node 127.0.0.1:$replica 127.0.0.1:${primaries(2)} --cluster-slave --cluster-master-id $third"
+  val daemons = List(primaries(0), primaries(1), replica).map(port => s"${node(port)} --daemonize yes")
+  // in the background, with no ; after its &, which sh refuses
+  val restarted = s"(while true; do ${node(primaries(2))}; sleep 15; done) &"
+  val then      = List(s"until $ready; do sleep 0.1; done", create, replicate, "exec tail -f /dev/null")
+  val script    = s"${daemons.mkString("; ")}; $restarted ${then.mkString("; ")}"
   WorkflowStep.Run(
     commands = List(s"docker run $published -d --entrypoint sh $image -c '$script'"),
     name = Some(s"Start up a $name cluster of three primaries")

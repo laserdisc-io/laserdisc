@@ -15,7 +15,9 @@ val V = new {
   val `discipline-munit`     = "2.0.0"
   val circe                  = "0.14.17"
   val fs2                    = "3.16.0"
-  val jedis                  = "3.10.0"
+  val glide                  = "2.6.0"
+  val jedis                  = "8.1.0"
+  val lettuce                = "7.9.0.RELEASE"
   val `log-effect`           = "0.20.0"
   val logback                = "1.6.8"
   val munit                  = "1.3.6"
@@ -25,11 +27,9 @@ val V = new {
   val redis4Cats             = "2.0.6"
   val refined                = "0.11.4"
   val scalacheck             = "1.20.0"
-  val `scala-redis`          = "3.42"
   val `scodec-bits`          = "1.2.5"
   val `scodec-core_scala2`   = "1.11.11"
   val `scodec-core_scala3`   = "2.3.3"
-  val scredis                = "2.4.3"
   val shapeless              = "2.3.13"
   val iron                   = "3.4.1"
   val slf4j                  = "2.0.20"
@@ -430,17 +430,23 @@ lazy val `fs2-bench` = project
   .settings(commonSettings)
   .settings(
     libraryDependencies ++= Seq(
-      "ch.qos.logback"       % "logback-classic" % V.logback,
-      ("com.github.scredis" %% "scredis"         % V.scredis)
-        .cross(CrossVersion.for3Use2_13)
-        .excludeAll("org.scala-lang.modules" % "scala-collection-compat_2.13"),
+      "ch.qos.logback"          % "logback-classic"         % V.logback,
       "dev.profunktor"         %% "redis4cats-effects"      % V.redis4Cats,
-      ("net.debasishg"         %% "redisclient"             % V.`scala-redis`).cross(CrossVersion.for3Use2_13),
+      "dev.profunktor"         %% "redis4cats-streams"      % V.redis4Cats,
+      "io.lettuce"              % "lettuce-core"            % V.lettuce,
+      ("io.valkey"              % "valkey-glide"            % V.glide).classifier(glideClassifier),
       "org.slf4j"               % "slf4j-api"               % V.slf4j,
       "redis.clients"           % "jedis"                   % V.jedis,
       "org.scala-lang.modules" %% "scala-collection-compat" % V.`collection-compat`
     )
   )
+
+// GLIDE's jar holds its native library, one jar for each platform
+lazy val glideClassifier = {
+  val os   = sys.props("os.name").toLowerCase
+  val arch = if (Set("aarch64", "arm64")(sys.props("os.arch"))) "aarch_64" else "x86_64"
+  if (os.contains("mac")) s"osx-$arch" else if (os.contains("windows")) s"windows-$arch" else s"linux-$arch"
+}
 
 lazy val docs = project
   .in(file("site"))

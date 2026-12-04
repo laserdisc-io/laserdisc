@@ -19,32 +19,36 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package laserdisc
-package fs2
-package parallel
-package channels
+package laserdisc.fs2.bench
 
-import _root_.fs2.*
-import _root_.fs2.io.net.Network
-import cats.effect.Temporal
-import com.comcast.ip4s.{Host, SocketAddress}
-import laserdisc.fs2.RedisChannel.connectedSocket
-import laserdisc.fs2.parallel.adapters.BitVectorChannelAdapter
-import scodec.bits.BitVector
+import org.openjdk.jmh.annotations.*
+import redis.clients.jedis.UnifiedJedis
 
-object BitVectorInByteOutChannel {
+/** SETs and GETs per second of a value of `size` bytes */
+@BenchmarkMode(Array(Mode.Throughput))
+class ValueBench extends ClientBench {
 
-  private[fs2] final def apply[F[_]: Network: Temporal](
-      address: SocketAddress[Host],
-      receiveBufferSizeBytes: Int
-  ): Pipe[F, BitVector, Byte] =
-    stream =>
-      Stream.resource(connectedSocket[F](address, receiveBufferSizeBytes)).flatMap { socket =>
-        val send    = stream.through(BitVectorChannelAdapter.send(socket.write))
-        val receive = socket.reads
+  @Param(Array("10", "1024", "102400", "2097152"))
+  var size: Int = 0
 
-        send.drain
-          .mergeHaltBoth(receive)
-          .onFinalizeWeak(socket.endOfOutput)
-      }
+  private var get: () => Any = null
+
+  private var set: () => Any = null
+
+  override protected def write(jedis: UnifiedJedis): Unit = {
+    jedis.set(Server.valueKey(size), Server.value(size))
+    ()
+  }
+
+  override protected def prepare(driver: Driver): Unit = {
+    val (read, written, value) = (driver.key(Server.valueKey(size)), driver.key(s"bench:set:$size"), Server.value(size))
+    get = () => driver.get(read)
+    set = () => driver.set(written, value)
+  }
+
+  @Benchmark
+  def gets(): Any = get()
+
+  @Benchmark
+  def sets(): Any = set()
 }

@@ -19,31 +19,30 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package laserdisc
-package fs2
-package parallel
-package channels
+package laserdisc.fs2.bench
 
-import _root_.fs2.*
-import _root_.fs2.io.net.Network
-import cats.effect.Temporal
-import com.comcast.ip4s.{Host, SocketAddress}
-import laserdisc.fs2.RedisChannel.connectedSocket
-import laserdisc.fs2.parallel.adapters.RespChannelAdapter
+import org.openjdk.jmh.annotations.*
+import redis.clients.jedis.UnifiedJedis
 
-object RespInByteOutChannel {
+/** SETs per second, sending 100 at a time */
+@BenchmarkMode(Array(Mode.Throughput))
+class BatchBench extends ClientBench {
 
-  private[fs2] final def apply[F[_]: Network: Temporal](
-      address: SocketAddress[Host],
-      receiveBufferSizeBytes: Int
-  ): Pipe[F, RESP, Byte] =
-    stream =>
-      Stream.resource(connectedSocket[F](address, receiveBufferSizeBytes)).flatMap { socket =>
-        val send    = stream.through(RespChannelAdapter.send(socket.write))
-        val receive = socket.reads
+  private var run: () => Unit = null
 
-        send.drain
-          .mergeHaltBoth(receive)
-          .onFinalizeWeak(socket.endOfOutput)
-      }
+  override protected def write(jedis: UnifiedJedis): Unit = ()
+
+  override protected def prepare(driver: Driver): Unit = {
+    val keys = (0 until BatchBench.Sets).map(i => driver.key(s"bench:batch:$i"))
+    run = () => driver.batch(keys, Server.Value)
+  }
+
+  @Benchmark
+  @OperationsPerInvocation(BatchBench.Sets)
+  def sets(): Unit = run()
+}
+
+object BatchBench {
+
+  final val Sets = 100
 }

@@ -19,30 +19,42 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package laserdisc
-package fs2
-package parallel
-package channels
+package laserdisc.fs2.bench
 
-import _root_.fs2.*
-import _root_.fs2.io.net.Network
-import cats.effect.Temporal
-import com.comcast.ip4s.{Host, SocketAddress}
-import laserdisc.fs2.RedisChannel.connectedSocket
+import org.openjdk.jmh.annotations.*
+import redis.clients.jedis.UnifiedJedis
 
-object ByteInByteOutChannel {
+/** The clients and protocols every benchmark runs with. Before it runs, a benchmark writes its data and opens the client */
+@State(Scope.Benchmark)
+@Fork(1)
+@Warmup(iterations = 3, time = 2)
+@Measurement(iterations = 5, time = 2)
+abstract class ClientBench {
 
-  private[fs2] final def apply[F[_]: Network: Temporal](
-      address: SocketAddress[Host],
-      receiveBufferSizeBytes: Int
-  ): Pipe[F, Byte, Byte] =
-    stream =>
-      Stream.resource(connectedSocket[F](address, receiveBufferSizeBytes)).flatMap { socket =>
-        val send    = stream.through(socket.writes)
-        val receive = socket.reads
+  @Param(Array("laserdisc", "lettuce", "jedis", "glide", "redis4cats"))
+  var client: String = null
 
-        send.drain
-          .mergeHaltBoth(receive)
-          .onFinalizeWeak(socket.endOfOutput)
-      }
+  @Param(Array("2", "3"))
+  var protocol: String = null
+
+  private var driver: Driver = null
+
+  protected def cluster: Boolean = false
+
+  /** Writes the data the benchmark reads */
+  protected def write(jedis: UnifiedJedis): Unit
+
+  /** Prepares the commands the benchmark sends */
+  protected def prepare(driver: Driver): Unit
+
+  @Setup
+  def open(): Unit = {
+    val node = if (cluster) Server.cluster else Server.single
+    Server.write(node, cluster)(write)
+    driver = Driver.open(client, protocol, node, cluster)
+    prepare(driver)
+  }
+
+  @TearDown
+  def close(): Unit = driver.close()
 }

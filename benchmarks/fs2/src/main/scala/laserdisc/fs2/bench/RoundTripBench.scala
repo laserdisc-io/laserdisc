@@ -19,21 +19,30 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package laserdisc
-package fs2
-package parallel
-package testcases
+package laserdisc.fs2.bench
 
-import _root_.fs2.Pipe
-import cats.effect.kernel.Concurrent
-import scodec.bits.BitVector
+import org.openjdk.jmh.annotations.*
+import redis.clients.jedis.UnifiedJedis
 
-private[fs2] object TestCasesLaserdiscBitVectorByte {
-  final def apply[F[_]: Concurrent](ch: Pipe[F, BitVector, Byte]): TestCasesLaserdiscBitVectorByte[F] =
-    new TestCasesLaserdiscBitVectorByte[F](ch) {}
-}
+import java.util.concurrent.TimeUnit
 
-private[fs2] abstract class TestCasesLaserdiscBitVectorByte[F[_]: Concurrent](ch: Pipe[F, BitVector, Byte]) extends TestSendBitVector {
-  final def case1 = longSend.through(ch).compile.toVector
-  final def case2 = shortSend.through(ch).compile.toVector
+/** How long a single GET takes */
+@BenchmarkMode(Array(Mode.SampleTime))
+@OutputTimeUnit(TimeUnit.MICROSECONDS)
+class RoundTripBench extends ClientBench {
+
+  private var get: () => Any = null
+
+  override protected def write(jedis: UnifiedJedis): Unit = {
+    jedis.set(Server.RoundTripKey, Server.Value)
+    ()
+  }
+
+  override protected def prepare(driver: Driver): Unit = {
+    val key = driver.key(Server.RoundTripKey)
+    get = () => driver.get(key)
+  }
+
+  @Benchmark
+  def roundTrip(): Any = get()
 }

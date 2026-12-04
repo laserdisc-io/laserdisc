@@ -22,5 +22,4 @@ sbt "core-bench/Jmh/run -i 20 -wi 10 -f 2 -t 1 .*RESPBench.*"
 forks and `-t` the number of threads. The last argument picks the benchmarks by
 name: leave it out to run them all.
 
-The client's benchmarks, under `benchmarks/fs2`, run the same way with
-`fs2-bench/Jmh/run`, and need Redis on `localhost:6379`.
+The client's benchmarks are under [`benchmarks/fs2`](../fs2/README.md).

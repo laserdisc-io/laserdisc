@@ -60,21 +60,26 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     "SET"   -> info("set", 1, 1, "write"),
     "EVAL"  -> info("eval", 0, 0, "noscript", "movablekeys"),
     "WATCH" -> info("watch", 1, -1, "fast"),
-    "BLPOP" -> info("blpop", 1, -2, "write", "blocking")
+    "BLPOP" -> info("blpop", 1, -2, "write", "blocking"),
+    // as Redis 7 says it, with the request policy of a command meant for every primary
+    "DBSIZE" -> s"*10\r\n${bulk("dbsize")}:1\r\n*0\r\n:0\r\n:0\r\n:0\r\n*0\r\n*1\r\n${bulk("request_policy:all_shards")}*0\r\n*0\r\n"
   )
 
   private type Received = Ref[IO, Vector[List[String]]]
 
-  // a fake primary: what it got, in order, and how it answers each command but those every primary answers alike
+  // a fake primary: what it got, in order, and how it answers each command but those every primary answers alike. With `described`, it
+  // replies to COMMAND INFO with it
   private def primary(
       slotsReply: IO[String],
-      received: Received
+      received: Received,
+      described: Option[String] = None
   )(answer: List[String] => IO[String]): (Int, Stream[IO, RESP]) => Stream[IO, String] =
     (_, requests) =>
       requests.map(words).evalMap { ws =>
         received.update(_ :+ ws) >> (ws match {
           case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
-          case "COMMAND" :: "INFO" :: names => IO.pure(s"*${names.size}\r\n" + names.map(n => infos.getOrElse(n, "$-1\r\n")).mkString)
+          case "COMMAND" :: "INFO" :: names =>
+            IO.pure(described.getOrElse(s"*${names.size}\r\n" + names.map(n => infos.getOrElse(n, "$-1\r\n")).mkString))
           // EVAL script numkeys key...
           case "COMMAND" :: "GETKEYS" :: _ :: _ :: count :: rest =>
             val keys = rest.take(count.toInt)
@@ -89,12 +94,13 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
   private def cluster(
       first: (Port, Port, Received) => List[String] => IO[String],
       second: (Port, Port, Received) => List[String] => IO[String],
-      slotsReply: (Port, Port) => IO[String] = (a, b) => IO.pure(slots(a, b))
+      slotsReply: (Port, Port) => IO[String] = (a, b) => IO.pure(slots(a, b)),
+      described: Option[String] = None
   ): Resource[IO, (Port, Received, Received)] =
     (unusedPort, unusedPort, Resource.eval(IO.ref(Vector.empty[List[String]])), Resource.eval(IO.ref(Vector.empty[List[String]]))).tupled
       .flatMap { case (a, b, gotA, gotB) =>
-        FakeRedisServer.on(a)(primary(slotsReply(a, b), gotA)(first(a, b, gotA))) >>
-          FakeRedisServer.on(b)(primary(slotsReply(a, b), gotB)(second(a, b, gotB))).as((a, gotA, gotB))
+        FakeRedisServer.on(a)(primary(slotsReply(a, b), gotA, described)(first(a, b, gotA))) >>
+          FakeRedisServer.on(b)(primary(slotsReply(a, b), gotB, described)(second(a, b, gotB))).as((a, gotA, gotB))
       }
 
   // the first primary serving every slot, as once the second failed, and only the first's slots, as when the cluster lost the second
@@ -601,6 +607,88 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
           // once to find out the cluster, then at once and a second later
           assert(asked >= 2 && asked <= 3, s"asked $asked times")
         }
+      }
+    }
+  }
+
+  test("a dedicated client's command that waits for as long as it takes goes where ASK says after ASKING, and again after TRYAGAIN") {
+    IO.ref(0).flatMap { tries =>
+      val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {
+        case "BLPOP" :: _ => IO.pure(s"-ASK 3300 127.0.0.1:${b.value}\r\n")
+        case _            => IO.pure(bulk("first"))
+      }
+      val second: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+        case List("ASKING")      => IO.pure("+OK\r\n")
+        case "BLPOP" :: key :: _ =>
+          tries
+            .getAndUpdate(_ + 1)
+            .map(n => if (n == 0) "-TRYAGAIN Multiple keys request during rehashing of slot\r\n" else s"*2\r\n${bulk(key)}${bulk("x")}")
+        case _ => IO.pure(bulk("second"))
+      }
+      cluster(first, second).use { case (port, gotA, gotB) =>
+        RedisClient[IO]
+          .dedicated("127.0.0.1", port)
+          .use(_.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("b"))))))
+          .map(popped => assertEquals(popped, Right(Some(KV(Key("b"), "x"))))) >>
+          (commands(gotA), commands(gotB)).tupled.map { sent =>
+            assertEquals(sent, (Vector("BLPOP b 0"), Vector("ASKING", "BLPOP b 0", "BLPOP b 0")))
+          }
+      }
+    }
+  }
+
+  test("a dedicated client's command that waits for as long as it takes fails with a node's error, and isn't sent for keys in two slots") {
+    val first: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+      case "BLPOP" :: _ => IO.pure("-ERR not now\r\n")
+      case _            => IO.pure(bulk("first"))
+    }
+    cluster(first, (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .dedicated("127.0.0.1", port)
+        .use { dedicated =>
+          (
+            dedicated.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("b"))))),
+            dedicated.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("b"), Key("foo")))))
+          ).tupled
+        }
+        .map { case (failed, refused) =>
+          assertEquals(failed, Left(Err("ERR not now")))
+          assertEquals(refused, Left(CrossSlotRefused("BLPOP", List(3300, 12182))))
+        } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("BLPOP b 0"), Vector.empty[String])))
+    }
+  }
+
+  test("when COMMAND INFO is refused or can't be read, commands go to any primary, which isn't asked again") {
+    def run(described: String) =
+      cluster((_, _, _) => named("first"), (_, _, _) => named("second"), described = Some(described)).use { case (port, gotA, gotB) =>
+        RedisClient[IO]
+          .to("127.0.0.1", port)
+          .use(client => (client.send(get[String]("foo")), client.send(get[String]("foo"))).tupled)
+          .map { case (one, other) =>
+            assert(one.exists(_.isDefined), s"$one")
+            assertEquals(one, other)
+          } >> (gotA.get, gotB.get).tupled.map { case (a, b) =>
+          assertEquals((a ++ b).count(_.take(2) == List("COMMAND", "INFO")), 1)
+        }
+      }
+    run("-NOPERM this user has no permissions to run the 'command|info' command\r\n") >> run("+OK\r\n")
+  }
+
+  test("a command meant for every node isn't sent, and what sets a connection goes to each, but tracking that sends its notices elsewhere") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { client =>
+          client.send(get[String]("b"), get[String]("foo")) >>
+            client.send(dbsize).map(refused => assertEquals(refused, Left(EveryNodeCommandRefused("DBSIZE")))) >>
+            client.send(raw("READONLY")) >> client.send(raw("READWRITE")) >> client.send(raw("CLIENT", "TRACKING", "OFF")) >>
+            client.send(raw("CLIENT", "TRACKING", "ON", "REDIRECT", "7"))
+        } >> (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+        List("READONLY", "READWRITE", "CLIENT TRACKING OFF").foreach { set =>
+          assert(a.contains(set) && b.contains(set), s"$set: $a $b")
+        }
+        assertEquals((a ++ b).count(_ == "CLIENT TRACKING ON REDIRECT 7"), 1)
+        assert(!(a ++ b).exists(_.startsWith("DBSIZE")), s"$a $b")
       }
     }
   }

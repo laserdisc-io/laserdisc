@@ -44,9 +44,10 @@ final class ValkeyGeoClientSpec extends GeoClientSpec(LiveServers.port(6381), "v
   }
 }
 
-final class DragonflyGeoClientSpec extends GeoClientSpec(LiveServers.port(6382), "dragonfly")
+final class DragonflyGeoClientSpec extends GeoClientSpec(LiveServers.port(6382), "dragonfly", laserdisc.dragonfly_2_0)
 
-abstract class GeoClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p) {
+// geoOf: the import of the server's geo commands, as Dragonfly replies differently to some
+abstract class GeoClientSpec(p: Port, dest: String, geoOf: laserdisc.protocol.GeoBaseP = laserdisc.redis_6_2) extends LaserdiscFs2Suite(p) {
   protected final def send[A](protocol: Protocol[A]): A =
     client.send(protocol).unsafeRunSync()(using runtime).fold(e => fail(s"$dest replied with an error: ${e.getMessage}", e), identity)
 
@@ -85,7 +86,7 @@ abstract class GeoClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p)
     assertEquals(send(geosearch("g:s", nearCatania, Direction.asc, GeoCount.closest(1))), Seq(Key("Catania")))
     assertEquals(send(geosearch("g:s", nearCatania, GeoCount.any(1))).size, 1)
     assertEquals(
-      send(geosearch("g:s", nearCatania, Direction.asc, GeoCount.closest(1), GeoRadiusMode.distance)).map(_.key),
+      send(geoOf.geosearch("g:s", nearCatania, Direction.asc, GeoCount.closest(1), GeoRadiusMode.distance)).map(_.key),
       Seq(Key("Catania"))
     )
 
@@ -102,9 +103,9 @@ abstract class GeoClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p)
     send(geoadd("g:h", OneOrMore.unsafeFrom(List(GeoPosition("Palermo", 38.115556, 13.361389)))))
     val nearPalermo = GeoArea.radius(GeoCenter.coordinates(GeoCoordinates(38.0, 13.0)), 200.0, GeoUnit.kilometers)
     val hash        = NonNegLong(3479099956230698L)
-    assertEquals(send(geosearch("g:h", nearPalermo, GeoRadiusMode.hash)), Seq(GeoKeyAndHash("Palermo", hash)))
-    assertEquals(send(geosearch("g:h", nearPalermo, GeoRadiusMode.coordinatesAndHash)).map(_.hash), Seq(hash))
-    assertEquals(send(geosearch("g:h", nearPalermo, GeoRadiusMode.distanceAndHash)).map(_.hash), Seq(hash))
-    assertEquals(send(geosearch("g:h", nearPalermo, GeoRadiusMode.all)).map(_.hash), Seq(hash))
+    assertEquals(send(geoOf.geosearch("g:h", nearPalermo, GeoRadiusMode.hash)), Seq(GeoKeyAndHash("Palermo", hash)))
+    assertEquals(send(geoOf.geosearch("g:h", nearPalermo, GeoRadiusMode.coordinatesAndHash)).map(_.hash), Seq(hash))
+    assertEquals(send(geoOf.geosearch("g:h", nearPalermo, GeoRadiusMode.distanceAndHash)).map(_.hash), Seq(hash))
+    assertEquals(send(geoOf.geosearch("g:h", nearPalermo, GeoRadiusMode.all)).map(_.hash), Seq(hash))
   }
 }

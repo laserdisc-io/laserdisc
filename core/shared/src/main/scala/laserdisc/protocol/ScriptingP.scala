@@ -76,44 +76,45 @@ object ScriptingP {
 
   private[protocol] final val sha1: Read[Bulk, Sha1] = Read.instancePF("Bulk(Sha1)") { case Bulk(Sha1(sha)) => sha }
 
-  private implicit final val function: Read[Record, Function] = Read.record("function") { f =>
+  private implicit final val function: RecordRead[Function] = Read.record("function") { f =>
     for {
       name        <- f.bulk[Key]("name")
-      description <- f[OrNullBulk[Bulk], Option[String]]("description")
-      flags       <- f[Arr.Of[Str], Seq[String]]("flags")
+      description <- f[OrNullBulk[Bulk], OrNull[Bulk], Option[String]]("description")
+      flags       <- f[Arr.Of[Str], Uniq.Of[Str], Seq[String]]("flags")
     } yield Function(name, description, flags)
   }
 
-  private implicit final val library: Read[Record, Library] = Read.record("function library") { f =>
+  private implicit final val library: RecordRead[Library] = Read.record("function library") { f =>
     for {
       name      <- f.bulk[Key]("library_name")
       engine    <- f.bulk[String]("engine")
-      functions <- f[Records, Seq[Function]]("functions")
+      functions <- f[Records, Records3, Seq[Function]]("functions")
       code      <- f.optionalBulk[String]("library_code")
     } yield Library(name, engine, functions, code)
   }
-  private[protocol] final val libraries: Read[Records, Seq[Library]] = Read[Records, Seq[Library]]
+  private[protocol] final val libraries: Read[Records, Seq[Library]]   = Read[Records, Seq[Library]]
+  private[protocol] final val libraries3: Read[Records3, Seq[Library]] = Read[Records3, Seq[Library]]
 
-  private implicit final val running: Read[Record, Running] = Read.record("running function") { f =>
+  private implicit final val running: RecordRead[Running] = Read.record("running function") { f =>
     for {
       name     <- f.bulk[Key]("name")
-      command  <- f[Texts, Seq[String]]("command")
+      command  <- f[Arr.Of[Bulk], Seq[String]]("command")
       duration <- f.num[NonNegLong]("duration_ms")
     } yield Running(name, command, duration)
   }
 
   // how many libraries and functions an engine has loaded, under its name
-  private implicit final val counts: Read[Record, (NonNegLong, NonNegLong)] = Read.record("engine") { f =>
+  private implicit final val counts: RecordRead[(NonNegLong, NonNegLong)] = Read.record("engine") { f =>
     for {
       libraries <- f.num[NonNegLong]("libraries_count")
       functions <- f.num[NonNegLong]("functions_count")
     } yield libraries -> functions
   }
 
-  private[protocol] final val stats: Read[Record, Stats] = Read.record("function stats") { f =>
+  private[protocol] final val stats: RecordRead[Stats] = Read.record("function stats") { f =>
     for {
-      running <- f[OrNullBulk[Record], Option[Running]]("running_script")
-      engines <- f[Arr.OfPairs[Bulk, Record], Seq[(String, (NonNegLong, NonNegLong))]]("engines")
+      running <- f[OrNullBulk[Record], OrNull[Record3], Option[Running]]("running_script")
+      engines <- f[Arr.OfPairs[Bulk, Record], Dict.Of[Bulk, Record3], Seq[(String, (NonNegLong, NonNegLong))]]("engines")
     } yield Stats(running, engines.map { case (name, (libraries, functions)) => Engine(name, libraries, functions) })
   }
 
@@ -169,7 +170,7 @@ trait ScriptCoreCommands extends Features {
   def flush(mode: FlushMode): Single[OK] = Protocol("SCRIPT", "FLUSH" *: mode *: EmptyTuple).as[Str, OK]
 
   /** Puts the script in the cache, without running it, and replies with its SHA1 digest, for EVALSHA */
-  def load(script: String): Single[Sha1] = Protocol("SCRIPT", "LOAD" :: script :: Nil).using(RESPRead.instance(ScriptingP.sha1))
+  def load(script: String): Single[Sha1] = Protocol("SCRIPT", "LOAD" :: script :: Nil).as(using RESPRead.instance(ScriptingP.sha1))
 }
 
 /** SCRIPT with KILL, under `script`. Redis 6.2 */
@@ -203,23 +204,23 @@ trait ScriptingCoreP extends Features {
 
   private[protocol] final def run[R, A](command: String, first: String, keys: List[Key], args: List[Value])(
       R: RESPRead.Aux[R, A]
-  ): Single[A] = Protocol(command, Bulk(first) :: keysAndArgs(keys, args)).using(R)
+  ): Single.Both[A] = Protocol(command, Bulk(first) :: keysAndArgs(keys, args)).as(using R)
 
-  final def eval[R, A](script: String)(implicit R: RESPRead.Aux[R, A]): Single[A]                      = run("EVAL", script, Nil, Nil)(R)
-  final def eval[R, A](script: String, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def eval[R, A](script: String)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] = run("EVAL", script, Nil, Nil)(R)
+  final def eval[R, A](script: String, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVAL", script, keys.value, Nil)(R)
-  final def evalargs[R, A](script: String, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def evalargs[R, A](script: String, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVAL", script, Nil, args.value)(R)
-  final def eval[R, A](script: String, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def eval[R, A](script: String, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVAL", script, keys.value, args.value)(R)
 
   /** EVAL of a script in the cache, by its SHA1 digest */
-  final def evalsha[R, A](sha: Sha1)(implicit R: RESPRead.Aux[R, A]): Single[A] = run("EVALSHA", sha.value, Nil, Nil)(R)
-  final def evalsha[R, A](sha: Sha1, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def evalsha[R, A](sha: Sha1)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] = run("EVALSHA", sha.value, Nil, Nil)(R)
+  final def evalsha[R, A](sha: Sha1, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVALSHA", sha.value, keys.value, Nil)(R)
-  final def evalshaargs[R, A](sha: Sha1, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def evalshaargs[R, A](sha: Sha1, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVALSHA", sha.value, Nil, args.value)(R)
-  final def evalsha[R, A](sha: Sha1, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def evalsha[R, A](sha: Sha1, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVALSHA", sha.value, keys.value, args.value)(R)
 }
 
@@ -262,15 +263,17 @@ trait FunctionCommands extends Features {
   /** Stops the function running, if it hasn't written anything */
   val kill: Single[OK] = Protocol("FUNCTION", "KILL").as[Str, OK]
 
-  private final val libraries = RESPRead.instance(ScriptingP.libraries)
+  private final val libraries  = RESPRead.instance(ScriptingP.libraries)
+  private final val libraries3 = RESPRead.instance(ScriptingP.libraries3)
 
   /** The libraries, or those whose name matches the pattern */
-  val list: Single[Seq[Library]]                       = Protocol("FUNCTION", "LIST").using(libraries)
+  val list: Single[Seq[Library]]                       = Protocol("FUNCTION", "LIST").as(using libraries).whenRESP3(using libraries3)
   def list(pattern: GlobPattern): Single[Seq[Library]] =
-    Protocol("FUNCTION", "LIST" *: "LIBRARYNAME" *: pattern *: EmptyTuple).using(libraries)
-  def list(withCode: WithCode): Single[Seq[Library]] = Protocol("FUNCTION", "LIST" *: withCode *: EmptyTuple).using(libraries)
+    Protocol("FUNCTION", "LIST" *: "LIBRARYNAME" *: pattern *: EmptyTuple).as(using libraries).whenRESP3(using libraries3)
+  def list(withCode: WithCode): Single[Seq[Library]] =
+    Protocol("FUNCTION", "LIST" *: withCode *: EmptyTuple).as(using libraries).whenRESP3(using libraries3)
   def list(pattern: GlobPattern, withCode: WithCode): Single[Seq[Library]] =
-    Protocol("FUNCTION", "LIST" *: "LIBRARYNAME" *: pattern *: withCode *: EmptyTuple).using(libraries)
+    Protocol("FUNCTION", "LIST" *: "LIBRARYNAME" *: pattern *: withCode *: EmptyTuple).as(using libraries).whenRESP3(using libraries3)
 
   /** Loads a library from its code, which starts with `#!lua name=<library>`, and replies with the library's name */
   def load(code: String): Single[Key]                   = Protocol("FUNCTION", "LOAD" :: code :: Nil).as[Bulk, Key]
@@ -281,7 +284,8 @@ trait FunctionCommands extends Features {
   def restore(payload: Bulk, policy: RestorePolicy): Single[OK] =
     Protocol("FUNCTION", "RESTORE" *: payload *: policy *: EmptyTuple).as[Str, OK]
 
-  val stats: Single[Stats] = Protocol("FUNCTION", "STATS").using(RESPRead.instance(ScriptingP.stats))
+  val stats: Single[Stats] =
+    Protocol("FUNCTION", "STATS").as(using RESPRead.instance(ScriptingP.stats)).whenRESP3(using RESPRead.instance(ScriptingP.stats.resp3))
 }
 
 /** EVAL_RO and EVALSHA_RO: Redis 7.0 */
@@ -289,21 +293,21 @@ trait ScriptingReadOnlyP extends ScriptingCoreP {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("EVAL_RO", "EVALSHA_RO")
 
   /** EVAL of a script that only reads, which may run on a replica */
-  final def evalro[R, A](script: String)(implicit R: RESPRead.Aux[R, A]): Single[A] = run("EVAL_RO", script, Nil, Nil)(R)
-  final def evalro[R, A](script: String, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def evalro[R, A](script: String)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] = run("EVAL_RO", script, Nil, Nil)(R)
+  final def evalro[R, A](script: String, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVAL_RO", script, keys.value, Nil)(R)
-  final def evalroargs[R, A](script: String, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def evalroargs[R, A](script: String, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVAL_RO", script, Nil, args.value)(R)
-  final def evalro[R, A](script: String, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def evalro[R, A](script: String, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVAL_RO", script, keys.value, args.value)(R)
 
   /** EVALSHA of a script that only reads, which may run on a replica */
-  final def evalsharo[R, A](sha: Sha1)(implicit R: RESPRead.Aux[R, A]): Single[A] = run("EVALSHA_RO", sha.value, Nil, Nil)(R)
-  final def evalsharo[R, A](sha: Sha1, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def evalsharo[R, A](sha: Sha1)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] = run("EVALSHA_RO", sha.value, Nil, Nil)(R)
+  final def evalsharo[R, A](sha: Sha1, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVALSHA_RO", sha.value, keys.value, Nil)(R)
-  final def evalsharoargs[R, A](sha: Sha1, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def evalsharoargs[R, A](sha: Sha1, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVALSHA_RO", sha.value, Nil, args.value)(R)
-  final def evalsharo[R, A](sha: Sha1, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def evalsharo[R, A](sha: Sha1, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("EVALSHA_RO", sha.value, keys.value, args.value)(R)
 }
 
@@ -314,21 +318,21 @@ trait ScriptingFunctionsP extends ScriptingBaseP with ScriptingReadOnlyP {
   lazy val function: FunctionCommands = new FunctionCommands {}
 
   /** Calls a function of a loaded library */
-  final def fcall[R, A](function: Key)(implicit R: RESPRead.Aux[R, A]): Single[A] = run("FCALL", function.value, Nil, Nil)(R)
-  final def fcall[R, A](function: Key, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def fcall[R, A](function: Key)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] = run("FCALL", function.value, Nil, Nil)(R)
+  final def fcall[R, A](function: Key, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("FCALL", function.value, keys.value, Nil)(R)
-  final def fcallargs[R, A](function: Key, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def fcallargs[R, A](function: Key, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("FCALL", function.value, Nil, args.value)(R)
-  final def fcall[R, A](function: Key, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def fcall[R, A](function: Key, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("FCALL", function.value, keys.value, args.value)(R)
 
   /** FCALL of a function flagged `no-writes`, which may run on a replica */
-  final def fcallro[R, A](function: Key)(implicit R: RESPRead.Aux[R, A]): Single[A] = run("FCALL_RO", function.value, Nil, Nil)(R)
-  final def fcallro[R, A](function: Key, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def fcallro[R, A](function: Key)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] = run("FCALL_RO", function.value, Nil, Nil)(R)
+  final def fcallro[R, A](function: Key, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("FCALL_RO", function.value, keys.value, Nil)(R)
-  final def fcallroargs[R, A](function: Key, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def fcallroargs[R, A](function: Key, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("FCALL_RO", function.value, Nil, args.value)(R)
-  final def fcallro[R, A](function: Key, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single[A] =
+  final def fcallro[R, A](function: Key, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
     run("FCALL_RO", function.value, keys.value, args.value)(R)
 }
 

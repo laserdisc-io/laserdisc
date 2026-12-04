@@ -51,24 +51,32 @@ object RedisSubscriber {
   private final val queueSize              = 1024
 
   /** What `RedisSubscriber[F]` gives, to open a subscription with `to` or `identified` */
-  // keepAlive: how often a subscribed connection is pinged, and how long the server has to say something before it's taken for gone
+  // keepAlive: how often a subscribed connection is pinged, and how long the server has to say something before it's taken for gone;
+  // resubscribe: whether a shard channel's subscription that a cluster ended, moving its slot, is opened again on the slot's new node
   final class RedisSubscriberConnector[F[_]: Async: Network: LogSelector] private[fs2] (
       keepAlive: FiniteDuration,
-      tls: Option[Tls[F]] = None
+      tls: Option[Tls[F]] = None,
+      resubscribe: Boolean = false
   ) {
 
     /** Opens each connection with TLS, checking the server's certificate */
-    final def withTls(tls: Tls[F]): RedisSubscriberConnector[F] = new RedisSubscriberConnector[F](keepAlive, Some(tls))
+    final def withTls(tls: Tls[F]): RedisSubscriberConnector[F] = new RedisSubscriberConnector[F](keepAlive, Some(tls), resubscribe)
+
+    /** When a cluster moves the slot of a shard channel subscribed to, which ends the subscription, subscribes again on the node it moved
+      * to, and the stream goes on, giving [[ShardChannelMoved]] as an `Unreadable` in place of the messages that may have been lost.
+      * Without it, the stream fails with [[ShardChannelMoved]]
+      */
+    final def resubscribing: RedisSubscriberConnector[F] = new RedisSubscriberConnector[F](keepAlive, tls, resubscribe = true)
 
     /** Opens a connection subscribed to `feed`: the resource is open once the server has confirmed the subscription, and closing it ends
       * the subscription
       */
     final def to[A](host: Host, port: Port, feed: Feed[A]): Resource[F, Stream[F, Either[Unreadable, A]]] =
-      open(RedisAddress(host, port), Nil, feed).map(_._2)
+      subscribed(RedisAddress(host, port), Nil, feed).map(_._2)
 
     /** Logs in first, as a new connection isn't logged in */
     final def to[A](host: Host, port: Port, credentials: Credentials, feed: Feed[A]): Resource[F, Stream[F, Either[Unreadable, A]]] =
-      open(RedisAddress(host, port), List(auth(credentials)), feed).map(_._2)
+      subscribed(RedisAddress(host, port), List(auth(credentials)), feed).map(_._2)
 
     /** Like `to`, also giving the connection's id, which CLIENT TRACKING's REDIRECT asks for */
     final def identified[A](host: Host, port: Port, feed: Feed[A]): Resource[F, (NonNegLong, Stream[F, Either[Unreadable, A]])] =
@@ -92,7 +100,7 @@ object RedisSubscriber {
         before: List[RESP],
         feed: Feed[A]
     ): Resource[F, (NonNegLong, Stream[F, Either[Unreadable, A]])] =
-      open(address, before :+ protocol.Arr(protocol.Bulk("CLIENT"), protocol.Bulk("ID")), feed).evalMap { case (answers, stream) =>
+      subscribed(address, before :+ protocol.Arr(protocol.Bulk("CLIENT"), protocol.Bulk("ID")), feed).evalMap { case (answers, stream) =>
         answers.lastOption match {
           case Some(protocol.Num(NonNegLong(id))) => (id -> stream).pure[F]
           case other                              =>
@@ -102,10 +110,53 @@ object RedisSubscriber {
         }
       }
 
-    private def open[A](
+    // with resubscribe, the subscription's connection is swapped for one where a shard channel's slot went when the cluster moves it: the
+    // old one is closed, and a run of the stream started after reads the new one. Closing the subscription closes the one it's on
+    private def subscribed[A](
         address: RedisAddress,
         before: List[RESP],
         feed: Feed[A]
+    ): Resource[F, (Vector[RESP], Stream[F, Either[Unreadable, A]])] =
+      if (!resubscribe) following(address, before, feed, None)
+      else
+        Resource
+          .make(Ref.of[F, (F[Unit], Stream[F, Either[Unreadable, A]])](Async[F].unit -> Stream.empty))(_.get.flatMap(_._1))
+          .flatMap { current =>
+            def moving(channel: String, reply: RESP): Stream[F, Either[Unreadable, A]] =
+              Stream.emit(Left(Unreadable(ShardChannelMoved(channel), reply))) ++ Stream.eval(opening).flatMap(_._2)
+            def opening: F[(Vector[RESP], Stream[F, Either[Unreadable, A]])] =
+              Async[F].uncancelable { poll =>
+                poll(following(address, before, feed, Some(moving(_, _))).allocated).flatMap { case (opened, release) =>
+                  current.getAndSet(release -> opened._2).flatMap(_._1).as(opened)
+                }
+              }
+            Resource.eval(opening).map { case (answers, _) => answers -> Stream.eval(current.get).flatMap(_._2) }
+          }
+
+    // a shard channel's subscription that a cluster node refuses with MOVED, as its slot is another's, is opened on that one. moving is
+    // what the stream goes on with when the cluster ends the subscription, moving the slot: without it, the stream fails
+    private def following[A](
+        address: RedisAddress,
+        before: List[RESP],
+        feed: Feed[A],
+        moving: Option[(String, RESP) => Stream[F, Either[Unreadable, A]]],
+        redirections: Int = 0
+    ): Resource[F, (Vector[RESP], Stream[F, Either[Unreadable, A]])] =
+      open(address, before, feed, moving).attempt.flatMap {
+        case Right(opened) => Resource.pure[F, (Vector[RESP], Stream[F, Either[Unreadable, A]])](opened)
+        case Left(moved: Err) if redirections < ClusterRouter.MaxRedirections =>
+          ClusterRouter.Redirection.of(moved, address.host) match {
+            case Some(ClusterRouter.Redirection.Moved(_, to)) => following(to, before, feed, moving, redirections + 1)
+            case _ => Resource.raiseError[F, (Vector[RESP], Stream[F, Either[Unreadable, A]]), Throwable](moved)
+          }
+        case Left(other) => Resource.raiseError[F, (Vector[RESP], Stream[F, Either[Unreadable, A]]), Throwable](other)
+      }
+
+    private def open[A](
+        address: RedisAddress,
+        before: List[RESP],
+        feed: Feed[A],
+        moving: Option[(String, RESP) => Stream[F, Either[Unreadable, A]]]
     ): Resource[F, (Vector[RESP], Stream[F, Either[Unreadable, A]])] =
       for {
         socketAddress <- Resource.eval(address.toSocketAddress[F])
@@ -156,11 +207,22 @@ object RedisSubscriber {
           case Right(Right(reply))  => reply.pure[F]
           case Left(failure)        => Async[F].raiseError[RESP](failure)
         }
+        // a shard channel's subscription the cluster ended, moving its slot, ends every run, unless the stream goes on with moving
+        messages = {
+          def from: Stream[F, Either[Unreadable, A]] =
+            Stream.eval(next).flatMap { reply =>
+              (feed.moved(reply), moving) match {
+                case (Some(channel), Some(goOn)) => goOn(channel, reply)
+                case (Some(channel), None)       =>
+                  Stream.eval(ended.complete(ShardChannelMoved(channel))) >> Stream.raiseError[F](ShardChannelMoved(channel))
+                case (None, _) => Stream.fromEither[F](feed.received(reply)).flatMap(Stream.fromOption[F](_)) ++ from
+              }
+            }
+          from
+        }
       } yield confirmed._1 -> Stream.eval(ended.tryGet).flatMap {
         case Some(failure) => Stream.raiseError[F](failure)
-        case None          =>
-          Stream.eval(early.getAndSet(Vector.empty)).flatMap(Stream.emits) ++
-            Stream.repeatEval(next).flatMap(reply => Stream.fromEither[F](feed.received(reply)).flatMap(Stream.fromOption[F](_)))
+        case None          => Stream.eval(early.getAndSet(Vector.empty)).flatMap(Stream.emits) ++ messages
       }
 
     // what arrives while the rest is being confirmed is kept for the stream. An error to what's sent before the feed's command, as to

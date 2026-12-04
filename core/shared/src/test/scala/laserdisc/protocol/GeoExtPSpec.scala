@@ -31,14 +31,14 @@ final class GeoExtPSpec extends GeoPSpec with ExtPArguments {
     forAll { (k: Key, p1: GeoPosition, nni: NonNegInt) =>
       val protocol = geoadd(k, p1)
       assertEquals(protocol.encode, Arr(Bulk("GEOADD") :: Bulk(k) :: List(p1).flatMap(geoPositionToBulkList)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
   property("The Geo extended protocol using geoadd roundtrips successfully given key and position1, position2") {
     forAll { (k: Key, p1: GeoPosition, p2: GeoPosition, nni: NonNegInt) =>
       val protocol = geoadd(k, p1, p2)
       assertEquals(protocol.encode, Arr(Bulk("GEOADD") :: Bulk(k) :: List(p1, p2).flatMap(geoPositionToBulkList)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
   property(
@@ -47,35 +47,35 @@ final class GeoExtPSpec extends GeoPSpec with ExtPArguments {
     forAll { (k: Key, p1: GeoPosition, p2: GeoPosition, p3: GeoPosition, p4: GeoPosition, p5: GeoPosition, nni: NonNegInt) =>
       val protocol = geoadd(k, p1, p2, p3, p4, p5)
       assertEquals(protocol.encode, Arr(Bulk("GEOADD") :: Bulk(k) :: List(p1, p2, p3, p4, p5).flatMap(geoPositionToBulkList)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
   property("The Geo extended protocol using geohash roundtrips successfully given key and member1") {
     forAll { (k: Key, m1: Key, oghs: OneOrMore[Option[GeoHash]]) =>
       val protocol = geohash(k, m1)
       assertEquals(protocol.encode, Arr(Bulk("GEOHASH") :: Bulk(k) :: List(Bulk(m1))))
-      assertEquals(protocol.decode(oneOrMoreGeoHashOptionToArr(oghs)), oghs.value)
+      assertEquals(protocol.decodeRESP2(oneOrMoreGeoHashOptionToArr(oghs)), oghs.value)
     }
   }
   property("The Geo extended protocol using geohash roundtrips successfully given key and member1, member2") {
     forAll { (k: Key, m1: Key, m2: Key, oghs: OneOrMore[Option[GeoHash]]) =>
       val protocol = geohash(k, m1, m2)
       assertEquals(protocol.encode, Arr(Bulk("GEOHASH") :: Bulk(k) :: List(Bulk(m1), Bulk(m2))))
-      assertEquals(protocol.decode(oneOrMoreGeoHashOptionToArr(oghs)), oghs.value)
+      assertEquals(protocol.decodeRESP2(oneOrMoreGeoHashOptionToArr(oghs)), oghs.value)
     }
   }
   property("The Geo extended protocol using geopos roundtrips successfully given key and member1") {
     forAll { (k: Key, m1: Key, ocs: OneOrMore[Option[GeoCoordinates]]) =>
       val protocol = geopos(k, m1)
       assertEquals(protocol.encode, Arr(Bulk("GEOPOS") :: Bulk(k) :: List(Bulk(m1))))
-      assertEquals(protocol.decode(oneOrMoreGeoCoordinatesOptionToArr(ocs)), ocs.value)
+      assertEquals(protocol.decodeRESP2(oneOrMoreGeoCoordinatesOptionToArr(ocs)), ocs.value)
     }
   }
   property("The Geo extended protocol using geopos roundtrips successfully given key and member1, member2") {
     forAll { (k: Key, m1: Key, m2: Key, ocs: OneOrMore[Option[GeoCoordinates]]) =>
       val protocol = geopos(k, m1, m2)
       assertEquals(protocol.encode, Arr(Bulk("GEOPOS") :: Bulk(k) :: List(Bulk(m1), Bulk(m2))))
-      assertEquals(protocol.decode(oneOrMoreGeoCoordinatesOptionToArr(ocs)), ocs.value)
+      assertEquals(protocol.decodeRESP2(oneOrMoreGeoCoordinatesOptionToArr(ocs)), ocs.value)
     }
   }
 

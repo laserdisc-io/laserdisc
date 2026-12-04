@@ -56,7 +56,7 @@ final class Fs2ProtocolHandlerSpec extends CatsEffectSuite {
       queue     <- Queue.unbounded[IO, Batch[IO]]
       out       <- handler((queue.offer(_)) -> 50.millis, num *: EmptyTuple).attempt
       batch     <- queue.take
-      canBeSent <- batch.claim.complete(())
+      canBeSent <- batch.claim.take
     } yield {
       assertEquals(out, Left(RequestTimedOut(num)))
       assert(!canBeSent, "a batch given up on should not be sent")
@@ -71,7 +71,7 @@ final class Fs2ProtocolHandlerSpec extends CatsEffectSuite {
       queue <- Queue.unbounded[IO, Batch[IO]]
       fiber <- handler((queue.offer(_)) -> 200.millis, num *: str *: EmptyTuple).attempt.start
       batch <- queue.take
-      _     <- batch.claim.complete(())
+      _     <- batch.claim.take
       first = batch.requests.head
       _   <- first.callback(first.protocol.decodeReplies(Seq(Num(42L))))
       out <- fiber.joinWithNever

@@ -14,10 +14,10 @@ val V = new {
   val decline                = "2.6.2"
   val `discipline-munit`     = "2.0.0"
   val circe                  = "0.14.17"
-  val fs2                    = "3.14.0"
+  val fs2                    = "3.16.0"
   val jedis                  = "3.10.0"
   val `log-effect`           = "0.20.0"
-  val logback                = "1.6.7"
+  val logback                = "1.6.8"
   val munit                  = "1.3.6"
   val `munit-cats-effect`    = "2.2.1"
   val `munit-scalacheck`     = "1.3.1"
@@ -84,6 +84,32 @@ def startUpCluster(name: String, image: String, server: String, firstPort: Int) 
   )
 }
 
+// three primaries sharing the slots, made a cluster as the container starts, for the tests of commands routed in a cluster, and a replica
+// of the third, for the test of a failover: the third is started again 15 seconds after it stops, as the test stops it and reads from the
+// replica meanwhile
+def startUpShardedCluster(name: String, image: String, server: String, cli: String, firstPort: Int) = {
+  val primaries       = (firstPort until firstPort + 3).toList
+  val replica         = firstPort + 3
+  val ports           = primaries :+ replica
+  def node(port: Int) = s"$server --port $port --cluster-enabled yes --cluster-config-file nodes-$port.conf --protected-mode no"
+  val published       = ports.map(p => s"-p $p:$p").mkString(" ")
+  val ready           = ports.map(p => s"$cli -p $p ping").mkString(" && ")
+  val create          = s"$cli --cluster create ${primaries.map(p => s"127.0.0.1:$p").mkString(" ")} --cluster-yes"
+  // the third's node id, the first 40 characters of its line in CLUSTER NODES
+  val third     = s"$$($cli -p ${primaries(2)} cluster nodes | grep myself | cut -c1-40)"
+  val replicate =
+    s"$cli --cluster add-node 127.0.0.1:$replica 127.0.0.1:${primaries(2)} --cluster-slave --cluster-master-id $third"
+  val daemons = List(primaries(0), primaries(1), replica).map(port => s"${node(port)} --daemonize yes")
+  // in the background, with no ; after its &, which sh refuses
+  val restarted = s"(while true; do ${node(primaries(2))}; sleep 15; done) &"
+  val then      = List(s"until $ready; do sleep 0.1; done", create, replicate, "exec tail -f /dev/null")
+  val script    = s"${daemons.mkString("; ")}; $restarted ${then.mkString("; ")}"
+  WorkflowStep.Run(
+    commands = List(s"docker run $published -d --entrypoint sh $image -c '$script'"),
+    name = Some(s"Start up a $name cluster of three primaries")
+  )
+}
+
 val startUpRedisServers = List(
   WorkflowStep.Run(commands = List(s"docker run -p 6379:6379 -d $redisImage"), name = Some("Start up Redis")),
   WorkflowStep.Run(commands = List(s"docker run -p 6380:6379 -d $keydbImage"), name = Some("Start up KeyDb")),
@@ -93,7 +119,10 @@ val startUpRedisServers = List(
     name = Some("Start up Dragonfly")
   ),
   WorkflowStep.Run(
-    commands = List(s"docker run -p 6383:6379 --ulimit memlock=-1 -d $dragonflyImage --cluster_mode=emulated"),
+    // on the same port inside and out, so that the address it announces, 127.0.0.1 and its port, is one the tests reach it at
+    commands = List(
+      s"docker run -p 6383:6383 --ulimit memlock=-1 -d $dragonflyImage --port 6383 --cluster_mode=emulated --cluster_announce_ip=127.0.0.1"
+    ),
     name = Some("Start up Dragonfly in cluster mode")
   ),
   // only TLS, for TlsSpec, with the certificate in test-setup/tls, which is for localhost and not for 127.0.0.1
@@ -107,7 +136,10 @@ val startUpRedisServers = List(
   ),
   startUpCluster("Redis", redisImage, "redis-server", 7100),
   startUpCluster("KeyDb", keydbImage, "keydb-server", 7110),
-  startUpCluster("Valkey", valkeyImage, "valkey-server", 7120)
+  startUpCluster("Valkey", valkeyImage, "valkey-server", 7120),
+  startUpShardedCluster("Redis", redisImage, "redis-server", "redis-cli", 7200),
+  startUpShardedCluster("KeyDb", keydbImage, "keydb-server", "keydb-cli", 7210),
+  startUpShardedCluster("Valkey", valkeyImage, "valkey-server", "valkey-cli", 7220)
 )
 
 // the jobs only read the code, except publishing the site and submitting the dependencies, which write to the repository
@@ -158,6 +190,16 @@ ThisBuild / githubWorkflowAddedJobs ++= List(
         name = Some("Check headers and formatting, and run the tests")
       )
   ),
+  // the live tests again with clients that speak RESP3, on the JVM, where they read LASERDISC_RESP
+  WorkflowJob(
+    id = "integration-resp3",
+    name = "Integration tests under RESP3",
+    scalas = List(scala_3),
+    javas = List(githubWorkflowJavaVersions.value.head),
+    env = Map("LASERDISC_RESP" -> "3"),
+    steps = githubWorkflowJobSetup.value.toList ++ startUpRedisServers :+
+      WorkflowStep.Sbt(List("integration/test"), name = Some("Run the tests"))
+  ),
   // each version's import against a server of that version: see test-setup/matrix.sh
   WorkflowJob(
     id = "server-versions",
@@ -203,7 +245,7 @@ ThisBuild / githubWorkflowAddedJobs ++= List(
     id = "ci-passed",
     name = "CI passed",
     cond = Some("always()"),
-    needs = List("build", "integration", "server-versions", "coverage", "site"),
+    needs = List("build", "integration", "integration-resp3", "server-versions", "coverage", "site"),
     scalas = List("2.13"),
     javas = List(JavaSpec.temurin("17")),
     env = Map("RESULTS" -> "${{ join(needs.*.result, ' ') }}"),

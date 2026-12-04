@@ -110,9 +110,10 @@ trait Lists8_10 extends Lists7_0 with ListMoveManyP {
   override val listtypes: ListP.ListTypes & ListP.ListMoveManyTypes = new ListP.ListTypes with ListP.ListMoveManyTypes {}
 }
 
-trait Sets6_2  extends SetBaseP with SetExtP
-trait Sets7_0  extends Sets6_2 with SetInterCardP
-trait Sets8_10 extends Sets7_0 with SetDiffCardP with SetUnionCardP {
+trait Sets6_2          extends SetBaseP with SetExtP
+trait Sets7_0          extends Sets6_2 with SetInterCardP
+trait SetsDragonfly2_0 extends Sets7_0 with SetRandMembersDragonflyP
+trait Sets8_10         extends Sets7_0 with SetDiffCardP with SetUnionCardP {
   override val settypes: SetP.SetTypes & SetP.SetUnionCardTypes = new SetP.SetTypes with SetP.SetUnionCardTypes {}
 }
 
@@ -121,8 +122,9 @@ trait SortedSets7_0 extends SortedSets6_2 with SortedSetInterCardP with SortedSe
   override val sortedsettypes: SortedSetP.SortedSetTypes & SortedSetP.SortedSetMPopTypes = new SortedSetP.SortedSetTypes
     with SortedSetP.SortedSetMPopTypes {}
 }
-trait SortedSets7_2 extends SortedSets7_0 with SortedSetRankWithScoreP
-trait SortedSets8_8 extends SortedSets7_2 with SortedSetAggregateCountP {
+trait SortedSets7_2          extends SortedSets7_0 with SortedSetRankWithScoreP
+trait SortedSetsDragonfly2_0 extends SortedSets7_2 with SortedSetDragonflyP
+trait SortedSets8_8          extends SortedSets7_2 with SortedSetAggregateCountP {
   override val sortedsettypes: SortedSetP.SortedSetAggregateCountTypes & SortedSetP.SortedSetMPopTypes =
     new SortedSetP.SortedSetAggregateCountTypes with SortedSetP.SortedSetMPopTypes {}
 }
@@ -198,6 +200,7 @@ trait ServerTypesValkey9_1 extends ServerTypesValkey9_0 with ServerP.AclDatabase
 trait ServerTypesDragonfly2_0
     extends ServerP.ServerTypes
     with ServerP.AclDragonflyTypes
+    with ServerP.DragonflyTrackingTypes
     with ServerP.DragonflyShutdownTypes
     with ServerP.InfoLatencyStatsTypes
 
@@ -226,8 +229,9 @@ trait ClientValkey9_0 extends ClientValkey8_1 with ClientValkeyFilterCommands
 trait Config7_0       extends ConfigCommands with ConfigManyCommands
 
 /** The LATENCY and COMMAND commands, under `latency` and `command` */
-trait Latency7_0 extends LatencyCommands with LatencyHistogramCommands
-trait Command7_0 extends CommandCommands with CommandListCommands with CommandInfo7_0Commands
+trait Latency7_0       extends LatencyCommands with LatencyHistogramCommands
+trait Command7_0       extends CommandCommands with CommandListCommands with CommandInfo7_0Commands
+trait CommandValkey8_0 extends Command7_0 with CommandInfoValkeyCommands
 
 /** The MODULE commands, under `module` */
 trait Module7_0 extends ModuleCommands with ModuleLoadExCommands with ModuleList7_0Commands
@@ -296,7 +300,8 @@ trait Server8_10 extends Server8_6 with ServerBackupP {
   override val slowlog: SlowLogCommands8_10 = new SlowLogCommands8_10 {}
 }
 trait ServerValkey8_0 extends Server7_2 {
-  override lazy val client: ClientValkey8_0 = new ClientValkey8_0 {}
+  override lazy val client: ClientValkey8_0   = new ClientValkey8_0 {}
+  override lazy val command: CommandValkey8_0 = new CommandValkey8_0 {}
 }
 trait ServerValkey8_1 extends ServerValkey8_0 with ServerBgSaveCancelP with ServerCommandLogP {
   override lazy val client: ClientValkey8_1 = new ClientValkey8_1 {}
@@ -485,14 +490,20 @@ trait Valkey9_1 extends Valkey9_0 with ClusterValkey9_1 with HashesValkey9_1 wit
 
 /** Dragonfly's commands by family */
 // made of the features Dragonfly accepts, checked one by one, as its COMMAND DOCS doesn't say
-trait ClusterDragonfly2_0 extends ClusterCoreP with ClusterShardsCoreP
-trait GeoDragonfly2_0     extends Geo6_2
-trait HashesDragonfly2_0  extends HashBaseP with HashExtP with HashScanNoValuesP with HashFieldExpiryCoreP with HashGetSetExpiryP {
+trait ClusterDragonfly2_0 extends ClusterDragonflyP
+trait GeoDragonfly2_0     extends Geo6_2 with GeoDragonflyP
+trait HashesDragonfly2_0
+    extends HashBaseP
+    with HashExtP
+    with HashScanNoValuesP
+    with HashFieldExpiryCoreP
+    with HashGetSetExpiryP
+    with HashIncrByFloatDragonflyP {
   override val hashtypes: HashP.HashTypes & HashP.HashExpiryTypes & HashP.HashFieldsConditionTypes = new HashP.HashTypes
     with HashP.HashExpiryTypes
     with HashP.HashFieldsConditionTypes {}
 }
-trait KeysDragonfly2_0 extends KeyBaseP with KeyExtP with KeyExpireConditionP with KeySortReadOnlyP {
+trait KeysDragonfly2_0 extends KeyBaseP with KeyExtP with KeyExpireConditionP with KeySortReadOnlyP with KeySortGetDragonflyP {
   override val keytypes: KeyP.KeyTypes & KeyP.KeyExpireTypes = new KeyP.KeyTypes with KeyP.KeyExpireTypes {}
 }
 trait StreamsDragonfly2_0
@@ -501,32 +512,43 @@ trait StreamsDragonfly2_0
     with StreamClaimAndInfoBaseP
     with StreamClaimDeletedP
     with StreamGroupEntriesReadP
-    with StreamIdAtP {
+    with StreamIdAtP
+    with StreamPendingDragonflyP {
   override val streamtypes: StreamP.StreamTypes & StreamP.StreamIdAtTypes = new StreamP.StreamTypes with StreamP.StreamIdAtTypes {}
 }
-trait StringsDragonfly2_0 extends Strings6_2 with StringSetGetFlagP with StringBitUnitP with StringDigestAndDelExP {
+trait StringsDragonfly2_0
+    extends Strings6_2
+    with StringSetGetFlagP
+    with StringBitUnitP
+    with StringDigestAndDelExP
+    with StringIncrByFloatDragonflyP {
   override val stringtypes: StringP.StringTypes & StringP.StringBitUnitTypes & StringP.StringCompareTypes & StringP.StringIfEqTypes =
     new StringP.StringTypes with StringP.StringBitUnitTypes with StringP.StringCompareTypes with StringP.StringIfEqTypes {}
 }
 trait HyperLogLogDragonfly2_0 extends HyperLogLogBaseP with HyperLogLogExtP
 
-trait ClientDragonfly2_0  extends ClientCoreCommands with ClientSetInfoCommands with ClientDragonflyKillCommands
-trait LatencyDragonfly2_0 extends LatencyLatestCommands with LatencyHistogramCommands
+trait ClientDragonfly2_0
+    extends ClientCoreCommands
+    with ClientSetInfoCommands
+    with ClientDragonflyKillCommands
+    with ClientDragonflyTrackingCommands
+    with ClientInfoDragonflyCommands
+trait LatencyDragonfly2_0 extends LatencyLatestCommands with LatencyHistogramDragonflyCommands
 
-trait ServerDragonfly2_0 extends ServerCoreP with ServerShutdownDragonflyP with ServerInfoManyP {
+trait ServerDragonfly2_0 extends ServerCoreP with ServerShutdownDragonflyP with ServerInfoManyP with ServerTimeDragonflyP {
   override val servertypes: ServerTypesDragonfly2_0 = new ServerTypesDragonfly2_0 {}
 
   override private[laserdisc] def supported: List[String] =
     super.supported ++ client.supported ++ config.supported ++ latency.supported ++ command.supported ++ acl.supported ++
       memory.supported ++ module.supported
 
-  lazy val client: ClientDragonfly2_0   = new ClientDragonfly2_0 {}
-  lazy val config: ConfigCommands       = new ConfigCommands {}
-  lazy val latency: LatencyDragonfly2_0 = new LatencyDragonfly2_0 {}
-  lazy val command: CommandCoreCommands = new CommandCoreCommands {}
-  lazy val acl: AclDragonflyCommands    = new AclDragonflyCommands {}
-  lazy val memory: MemoryCoreCommands   = new MemoryCoreCommands {}
-  lazy val module: ModuleListCommands   = new ModuleListCommands {}
+  lazy val client: ClientDragonfly2_0            = new ClientDragonfly2_0 {}
+  lazy val config: ConfigCommands                = new ConfigCommands {}
+  lazy val latency: LatencyDragonfly2_0          = new LatencyDragonfly2_0 {}
+  lazy val command: CommandInfoDragonflyCommands = new CommandInfoDragonflyCommands {}
+  lazy val acl: AclDragonflyCommands             = new AclDragonflyCommands {}
+  lazy val memory: MemoryCoreCommands            = new MemoryCoreCommands {}
+  lazy val module: ModuleListDragonflyCommands   = new ModuleListDragonflyCommands {}
 }
 
 trait ScriptingDragonfly2_0 extends ScriptingReadOnlyP {
@@ -547,8 +569,8 @@ trait Dragonfly2_0
     with PublishShardP
     with ScriptingDragonfly2_0
     with ServerDragonfly2_0
-    with Sets7_0
-    with SortedSets7_2
+    with SetsDragonfly2_0
+    with SortedSetsDragonfly2_0
     with StreamsDragonfly2_0
     with StringsDragonfly2_0
     with TransactionP {
@@ -565,8 +587,8 @@ trait Dragonfly2_0
   val publish: PublishShardP               = new PublishShardP {}
   val scripting: ScriptingDragonfly2_0     = new ScriptingDragonfly2_0 {}
   val server: ServerDragonfly2_0           = new ServerDragonfly2_0 {}
-  val sets: Sets7_0                        = new Sets7_0 {}
-  val sortedsets: SortedSets7_2            = new SortedSets7_2 {}
+  val sets: SetsDragonfly2_0               = new SetsDragonfly2_0 {}
+  val sortedsets: SortedSetsDragonfly2_0   = new SortedSetsDragonfly2_0 {}
   val streams: StreamsDragonfly2_0         = new StreamsDragonfly2_0 {}
   val strings: StringsDragonfly2_0         = new StringsDragonfly2_0 {}
   val transaction: TransactionP            = new TransactionP {}
@@ -698,11 +720,11 @@ trait ClusterReplies6_2 {
   object ClusterNode {
     def unapply(n: ClusterNode): Some[
       (NodeId, Option[ClusterAddress], Seq[ClusterP.Flag], Option[NodeId], NonNegLong, NonNegLong, NonNegLong, ClusterP.LinkState, Seq[ClusterP.SlotType])
-    ] = Some((n.id, n.address, n.flags, n.maybeMaster, n.ping, n.pong, n.configEpoch, n.link, n.slots))
+    ] = Some((n.id, n.address, n.flags, n.maybePrimary, n.ping, n.pong, n.configEpoch, n.link, n.slots))
   }
   object ClusterNodes    { def unapply(n: ClusterNodes): Some[Seq[ClusterNode]] = Some(n.nodes) }
   object ClusterSlotInfo {
-    def unapply(i: ClusterSlotInfo): Some[(ClusterSlotNode, Seq[ClusterSlotNode])] = Some((i.master, i.replicas))
+    def unapply(i: ClusterSlotInfo): Some[(ClusterSlotNode, Seq[ClusterSlotNode])] = Some((i.primary, i.replicas))
   }
   object ClusterSlots {
     def unapply(s: ClusterSlots): Some[Map[ClusterP.SlotType.Range, ClusterSlotInfo]] = Some(s.slots)
@@ -720,11 +742,11 @@ trait ClusterReplies7_0 {
   object ClusterNode {
     def unapply(n: ClusterNode): Some[
       (NodeId, Option[ClusterAddress], Seq[ClusterP.Flag], Option[NodeId], NonNegLong, NonNegLong, NonNegLong, ClusterP.LinkState, Seq[ClusterP.SlotType])
-    ] = Some((n.id, n.address, n.flags, n.maybeMaster, n.ping, n.pong, n.configEpoch, n.link, n.slots))
+    ] = Some((n.id, n.address, n.flags, n.maybePrimary, n.ping, n.pong, n.configEpoch, n.link, n.slots))
   }
   object ClusterNodes    { def unapply(n: ClusterNodes): Some[Seq[ClusterNode]] = Some(n.nodes) }
   object ClusterSlotInfo {
-    def unapply(i: ClusterSlotInfo): Some[(ClusterSlotNode, Seq[ClusterSlotNode])] = Some((i.master, i.replicas))
+    def unapply(i: ClusterSlotInfo): Some[(ClusterSlotNode, Seq[ClusterSlotNode])] = Some((i.primary, i.replicas))
   }
   object ClusterSlots {
     def unapply(s: ClusterSlots): Some[Map[ClusterP.SlotType.Range, ClusterSlotInfo]] = Some(s.slots)

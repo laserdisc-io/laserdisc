@@ -1,6 +1,6 @@
 # JSON with circe
 
-`laserdisc-circe` stores values as JSON and reads them back, using
+`laserdisc-circe` stores values as JSON, with
 [circe](https://circe.github.io/circe/).
 
 ```scala
@@ -9,8 +9,8 @@ libraryDependencies += "io.laserdisc" %% "laserdisc-circe" % "@VERSION@"
 
 In a Scala.js or Scala Native project, use `%%%` instead of `%%`.
 
-Import `laserdisc.interop.circe.*`. To store a value as JSON, turn it into a
-circe `Json` with `asJson`, and read it back as `Json`:
+Import `laserdisc.interop.circe.*`. Then store a circe `Json`, and read it back
+as one:
 
 ```scala mdoc:compile-only
 import io.circe.{Decoder, Encoder, Json}
@@ -33,8 +33,8 @@ val load = get[Json]("user")
 def user(json: Json): Decoder.Result[User] = json.as[User]
 ```
 
-To write and read a type as JSON without turning it into `Json` each time, give
-it a `Show` and a `Read` made from its `Encoder` and `Decoder`:
+To store a type as JSON directly, give it a `Show` and a `Read` made from its
+`Encoder` and `Decoder`:
 
 ```scala mdoc:compile-only
 import io.circe.{Decoder, Encoder}
@@ -56,14 +56,10 @@ val save = set("user", User("Ada", 36))
 val load = get[User]("user")
 ```
 
-Only `Json` and the types you choose are written as JSON. Other values, such as
-a `String` or an `Int`, are written and read as they are.
+Only `Json` and the types you choose are stored as JSON: a `String` or an `Int`
+is stored as it is. A stored value that isn't valid JSON, or doesn't match the
+`Decoder`, gives an error.
 
-Values are written as compact JSON, without spaces or line breaks. If a stored
-value isn't valid JSON, or doesn't match the `Decoder`, reading it gives an
-error.
-
-On Scala.js, circe reads JSON's numbers as JavaScript reads them, as a
-`Double`: a whole number above 9007199254740992, or one with more digits than a
-`Double` holds, comes back changed, and is stored changed if you write it back.
-Store such a number as a JSON string instead.
+On Scala.js, numbers in JSON are `Double`s, so whole numbers above
+9007199254740992, or with more digits than a `Double` holds, come back changed.
+Store such numbers as JSON strings.

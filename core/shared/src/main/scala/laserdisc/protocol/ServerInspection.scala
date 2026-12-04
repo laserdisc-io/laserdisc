@@ -129,30 +129,46 @@ object ServerInspection {
   /** A command's LATENCY HISTOGRAM: how many calls it had, and for each bucket the number of calls that took at most that many microseconds
     */
   final case class LatencyHistogram(calls: NonNegLong, buckets: Seq[(NonNegLong, NonNegLong)])
-  private implicit final val latencyHistogram: Read[Record, LatencyHistogram] = Read.record("latency histogram") { f =>
+  private implicit final val latencyHistogram: RecordRead[LatencyHistogram] = Read.record("latency histogram") { f =>
     for {
       calls   <- f.num[NonNegLong]("calls")
-      buckets <- f[Arr.OfPairs[Num, Num], Seq[(NonNegLong, NonNegLong)]]("histogram_usec")
+      buckets <- f[Arr.OfPairs[Num, Num], Dict.Of[Num, Num], Seq[(NonNegLong, NonNegLong)]]("histogram_usec")
     } yield LatencyHistogram(calls, buckets)
   }
   private[protocol] final val latencyHistograms: Read[Arr.OfPairs[Bulk, Record], Map[String, LatencyHistogram]] =
     Read[Arr.OfPairs[Bulk, Record], Map[String, LatencyHistogram]]
+  private[protocol] final val latencyHistogramsRESP3: Read[Dict.Of[Bulk, Record3], Map[String, LatencyHistogram]] =
+    Read[Dict.Of[Bulk, Record3], Map[String, LatencyHistogram]]
 
   /** MEMORY STATS: the figures for the whole server, and those of each database, as text since they mix whole and decimal numbers */
   final case class MemoryStats(values: Map[String, String], databases: Map[Int, Map[String, String]])
-  private[protocol] final val memoryStats: Read[Record, MemoryStats] = {
-    implicit val value: Read[RESP, String] = Read.instancePF("a number") { case Num(n) => n.toString; case Bulk(s) => s }
-    val database                           = Read[Record, Map[String, String]]
-    val Db                                 = raw"db\.(\d+)".r
-    Read.record("memory stats") {
-      _.others(Set.empty).foldLeft[Either[RESPDecErr, MemoryStats]](Right(MemoryStats(Map.empty, Map.empty))) {
-        case (Right(stats), (k @ Db(n), fs: Arr)) =>
-          database.read(new Arr.OfPairs(fs.elements)) match {
-            case Right(d) => Right(stats.copy(databases = stats.databases + (n.toInt -> d)))
-            case Left(e)  => Left(RESPDecErr(s"field $k: ${e.message}"))
+  private[protocol] final val memoryStats: RecordRead[MemoryStats] = {
+    // a figure is a number, or a percentage as text, which RESP3 sends as a double; a database's figures, an array of names and figures,
+    // which RESP3 sends as a map
+    def value(resp3: Boolean): Read[RESP, String] = Read.instancePF("a number") {
+      case Num(n)            => Show[Long].show(n)
+      case Bulk(s) if !resp3 => s
+      case Dbl(d) if resp3   => Dbl.text(d)
+    }
+    val Db                                                                                       = raw"db\.(\d+)".r
+    def database(resp3: Boolean, figures: RESP): Option[Either[RESPDecErr, Map[String, String]]] = {
+      implicit val figure: Read[RESP, String] = value(resp3)
+      (resp3, figures) match {
+        case (false, arr: Arr)     => Some(Read[Record, Map[String, String]].read(new Arr.OfPairs[Bulk, RESP](arr.elements)))
+        case (true, Dict(entries)) => Some(Read[Dict.Of[Bulk, RESP], Map[String, String]].read(new Dict.Of[Bulk, RESP](entries)))
+        case _                     => None
+      }
+    }
+    Read.record("memory stats") { f =>
+      f.others(Set.empty).foldLeft[Either[RESPDecErr, MemoryStats]](Right(MemoryStats(Map.empty, Map.empty))) {
+        case (Right(stats), (k @ Db(n), fs)) if database(f.isRESP3, fs).isDefined =>
+          database(f.isRESP3, fs) match {
+            case Some(Right(d)) => Right(stats.copy(databases = stats.databases + (n.toInt -> d)))
+            case Some(Left(e))  => Left(RESPDecErr(s"field $k: ${e.message}"))
+            case None           => Right(stats)
           }
         case (Right(stats), (k, v)) =>
-          value.read(v) match {
+          value(f.isRESP3).read(v) match {
             case Right(s) => Right(stats.copy(values = stats.values + (k -> s)))
             case Left(e)  => Left(RESPDecErr(s"field $k: ${e.message}"))
           }
@@ -202,7 +218,7 @@ object ServerInspection {
       subcommands: Seq[CommandDoc]
   )
 
-  private implicit lazy val commandArgument: Read[Record, CommandArgument] = Read.record("command argument") { f =>
+  private implicit lazy val commandArgument: RecordRead[CommandArgument] = Read.record("command argument") { f =>
     for {
       name            <- f.bulk[String]("name")
       argumentType    <- f.bulk[String]("type")
@@ -212,8 +228,8 @@ object ServerInspection {
       summary         <- f.optionalBulk[String]("summary")
       since           <- f.optionalBulk[String]("since")
       deprecatedSince <- f.optionalBulk[String]("deprecated_since")
-      flags           <- f.optional[Texts, Seq[String]]("flags")
-      arguments       <- f.optional[Records, Seq[CommandArgument]]("arguments")
+      flags           <- f.optional[Arr.Of[Str], Uniq.Of[Str], Seq[String]]("flags")
+      arguments       <- f.optional[Records, Records3, Seq[CommandArgument]]("arguments")
     } yield CommandArgument(
       name,
       argumentType,
@@ -228,20 +244,23 @@ object ServerInspection {
     )
   }
 
+  // a version and what changed in it
+  private type Change = Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]
+
   // a reply gives the name of a command next to the rest of it
-  private implicit lazy val unnamedCommandDoc: Read[Record, String => CommandDoc] = Read.record("command docs") { f =>
+  private implicit lazy val unnamedCommandDoc: RecordRead[String => CommandDoc] = Read.record("command docs") { f =>
     for {
       summary         <- f.optionalBulk[String]("summary")
       since           <- f.optionalBulk[String]("since")
       group           <- f.optionalBulk[String]("group")
       complexity      <- f.optionalBulk[String]("complexity")
       module          <- f.optionalBulk[String]("module")
-      flags           <- f.optional[Texts, Seq[String]]("doc_flags")
+      flags           <- f.optional[Arr.Of[Str], Uniq.Of[Str], Seq[String]]("doc_flags")
       deprecatedSince <- f.optionalBulk[String]("deprecated_since")
       replacedBy      <- f.optionalBulk[String]("replaced_by")
-      history         <- f.optional[Arr.Of[Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]], Seq[String *: String *: EmptyTuple]]("history")
-      arguments       <- f.optional[Records, Seq[CommandArgument]]("arguments")
-      subcommands     <- f.optional[Arr.OfPairs[Bulk, Record], Seq[(String, String => CommandDoc)]]("subcommands")
+      history         <- f.optional[Arr.Of[Change], Uniq.Of[Change], Seq[String *: String *: EmptyTuple]]("history")
+      arguments       <- f.optional[Records, Records3, Seq[CommandArgument]]("arguments")
+      subcommands     <- f.optional[Arr.OfPairs[Bulk, Record], Dict.Of[Bulk, Record3], Seq[(String, String => CommandDoc)]]("subcommands")
     } yield CommandDoc(
       _,
       summary,
@@ -260,6 +279,9 @@ object ServerInspection {
 
   private[protocol] final lazy val commandDocs: Read[Arr.OfPairs[Bulk, Record], Seq[CommandDoc]] =
     Read[Arr.OfPairs[Bulk, Record], Seq[(String, String => CommandDoc)]].map(_.map { case (name, doc) => doc(name) })
+  // as RESP3 sends them, as maps
+  private[protocol] final lazy val commandDocsRESP3: Read[Dict.Of[Bulk, Record3], Seq[CommandDoc]] =
+    Read[Dict.Of[Bulk, Record3], Seq[(String, String => CommandDoc)]].map(_.map { case (name, doc) => doc(name) })
 
   /** Where the search for a command's keys starts: at a position, or after a keyword looked for from a position. `Unknown` is for commands
     * whose keys can't be found this way, and for any other kind a server may add
@@ -270,17 +292,17 @@ object ServerInspection {
     final case class Keyword(keyword: String, startFrom: Int) extends BeginSearch
     case object Unknown                                       extends BeginSearch
 
-    private val index: Read[Record, BeginSearch]   = Read.record("index")(_.num[Int]("index").map(Index(_)))
-    private val keyword: Read[Record, BeginSearch] = Read.record("keyword") { f =>
+    private val index: RecordRead[BeginSearch]   = Read.record("index")(_.num[Int]("index").map(Index(_)))
+    private val keyword: RecordRead[BeginSearch] = Read.record("keyword") { f =>
       for {
         keyword   <- f.bulk[String]("keyword")
         startFrom <- f.num[Int]("startfrom")
       } yield Keyword(keyword, startFrom)
     }
-    private[ServerInspection] val read: Read[Record, BeginSearch] = Read.record("begin_search") { f =>
+    private[ServerInspection] val read: RecordRead[BeginSearch] = Read.record("begin_search") { f =>
       f.bulk[String]("type").flatMap {
-        case "index"   => f[Record, BeginSearch]("spec")(using implicitly, index)
-        case "keyword" => f[Record, BeginSearch]("spec")(using implicitly, keyword)
+        case "index"   => f[Record, Record3, BeginSearch]("spec")(using implicitly, index, implicitly, index.resp3)
+        case "keyword" => f[Record, Record3, BeginSearch]("spec")(using implicitly, keyword, implicitly, keyword.resp3)
         case _         => Right(Unknown)
       }
     }
@@ -295,24 +317,24 @@ object ServerInspection {
     final case class KeyNum(keyCountIndex: Int, firstKey: Int, keyStep: Int) extends FindKeys
     case object Unknown                                                      extends FindKeys
 
-    private val range: Read[Record, FindKeys] = Read.record("range") { f =>
+    private val range: RecordRead[FindKeys] = Read.record("range") { f =>
       for {
         lastKey <- f.num[Int]("lastkey")
         keyStep <- f.num[Int]("keystep")
         limit   <- f.num[Int]("limit")
       } yield Range(lastKey, keyStep, limit)
     }
-    private val keyNum: Read[Record, FindKeys] = Read.record("keynum") { f =>
+    private val keyNum: RecordRead[FindKeys] = Read.record("keynum") { f =>
       for {
         keyCountIndex <- f.num[Int]("keynumidx")
         firstKey      <- f.num[Int]("firstkey")
         keyStep       <- f.num[Int]("keystep")
       } yield KeyNum(keyCountIndex, firstKey, keyStep)
     }
-    private[ServerInspection] val read: Read[Record, FindKeys] = Read.record("find_keys") { f =>
+    private[ServerInspection] val read: RecordRead[FindKeys] = Read.record("find_keys") { f =>
       f.bulk[String]("type").flatMap {
-        case "range"  => f[Record, FindKeys]("spec")(using implicitly, range)
-        case "keynum" => f[Record, FindKeys]("spec")(using implicitly, keyNum)
+        case "range"  => f[Record, Record3, FindKeys]("spec")(using implicitly, range, implicitly, range.resp3)
+        case "keynum" => f[Record, Record3, FindKeys]("spec")(using implicitly, keyNum, implicitly, keyNum.resp3)
         case _        => Right(Unknown)
       }
     }
@@ -320,12 +342,12 @@ object ServerInspection {
 
   /** Where a command's keys are and what it does with them */
   final case class KeySpecification(notes: Option[String], flags: Seq[String], beginSearch: BeginSearch, findKeys: FindKeys)
-  private implicit final val keySpecification: Read[Record, KeySpecification] = Read.record("key specification") { f =>
+  private implicit final val keySpecification: RecordRead[KeySpecification] = Read.record("key specification") { f =>
     for {
       notes       <- f.optionalBulk[String]("notes")
-      flags       <- f[Arr.Of[Str], Seq[String]]("flags")
-      beginSearch <- f[Record, BeginSearch]("begin_search")(using implicitly, BeginSearch.read)
-      findKeys    <- f[Record, FindKeys]("find_keys")(using implicitly, FindKeys.read)
+      flags       <- f[Arr.Of[Str], Uniq.Of[Str], Seq[String]]("flags")
+      beginSearch <- f[Record, Record3, BeginSearch]("begin_search")(using implicitly, BeginSearch.read, implicitly, BeginSearch.read.resp3)
+      findKeys    <- f[Record, Record3, FindKeys]("find_keys")(using implicitly, FindKeys.read, implicitly, FindKeys.read.resp3)
     } yield KeySpecification(notes, flags, beginSearch, findKeys)
   }
 
@@ -371,29 +393,78 @@ object ServerInspection {
       subcommands: Seq[CommandInfo7_0]
   ) extends CommandInfo7_0
 
-  private type CommandInfoReply =
-    Arr.AsTupleThen[OneOf[Bulk *: Str *: EmptyTuple] *: Num *: Arr.Of[Str] *: Num *: Num *: Num *: Arr.Of[Str] *: EmptyTuple, RESP]
-  private final val commandStart =
-    Read[CommandInfoReply, (String *: Int *: Seq[String] *: Int *: Int *: Int *: Seq[String] *: EmptyTuple, Seq[RESP])]
+  // the first seven fields: the name, arity, flags, first key, last key, step and ACL categories, then what later versions add, which RESP3
+  // sends as sets; Dragonfly sends the name as a simple string, and arrays under either protocol
+  private type CommandInfoReply  = Arr.AsTupleThen[Bulk *: Num *: Arr.Of[Str] *: Num *: Num *: Num *: Arr.Of[Str] *: EmptyTuple, RESP]
+  private type CommandInfoReply3 =
+    Arr.AsTupleThen[Bulk *: Num *: Uniq.Of[Str] *: Num *: Num *: Num *: Uniq.Of[Str] *: EmptyTuple, RESP]
+  private type CommandInfoReplyDragonfly =
+    Arr.AsTupleThen[Str *: Num *: Arr.Of[Str] *: Num *: Num *: Num *: Arr.Of[Str] *: EmptyTuple, RESP]
+  private type CommandStart = (String *: Int *: Seq[String] *: Int *: Int *: Int *: Seq[String] *: EmptyTuple, Seq[RESP])
+
   // what follows the first seven fields is left alone, as later versions add to it
-  private implicit final val commandInfo6_2: Read[CommandInfoReply, CommandInfo6_2] = commandStart.map {
+  private final def commandInfo6_2[R](start: Read[R, CommandStart]): Read[R, CommandInfo6_2] = start.map {
     case (name *: arity *: flags *: first *: last *: step *: categories *: _, _) =>
       CommandInfoOf6_2(name, arity, flags, first, last, step, categories)
   }
-  private implicit final val commandInfo7_0: Read[CommandInfoReply, CommandInfo7_0] = Read.instance { reply =>
-    commandStart.read(reply).flatMap { case (name *: arity *: flags *: first *: last *: step *: categories *: _, rest) =>
-      val f = new Fields(List("tips", "key specifications", "subcommands").zip(rest).toMap)
+  private implicit final val commandInfo6_2: Read[CommandInfoReply, CommandInfo6_2] = commandInfo6_2(Read[CommandInfoReply, CommandStart])
+  private implicit final val commandInfo6_2RESP3: Read[CommandInfoReply3, CommandInfo6_2] = commandInfo6_2(
+    Read[CommandInfoReply3, CommandStart]
+  )
+  private implicit final val commandInfoDragonfly: Read[CommandInfoReplyDragonfly, CommandInfo6_2] =
+    commandInfo6_2(Read[CommandInfoReplyDragonfly, CommandStart])
+
+  private final def commandInfo7_0[R](start: Read[R, CommandStart])(
+      rest: Fields => Either[RESPDecErr, (Seq[String], Seq[KeySpecification], Seq[CommandInfo7_0])]
+  ): Read[R, CommandInfo7_0] = Read.instance { reply =>
+    start.read(reply).flatMap { case (name *: arity *: flags *: first *: last *: step *: categories *: _, fields) =>
+      rest(new Fields(List("tips", "key specifications", "subcommands").zip(fields).toMap)).map { case (tips, keySpecs, subcommands) =>
+        CommandInfoOf7_0(name, arity, flags, first, last, step, categories, tips, keySpecs, subcommands)
+      }
+    }
+  }
+  private implicit final val commandInfo7_0: Read[CommandInfoReply, CommandInfo7_0] =
+    commandInfo7_0(Read[CommandInfoReply, CommandStart]) { f =>
       for {
         tips        <- f[Arr.Of[Bulk], Seq[String]]("tips")
         keySpecs    <- f[Records, Seq[KeySpecification]]("key specifications")
         subcommands <- f[Arr.Of[CommandInfoReply], Seq[CommandInfo7_0]]("subcommands")
-      } yield CommandInfoOf7_0(name, arity, flags, first, last, step, categories, tips, keySpecs, subcommands)
+      } yield (tips, keySpecs, subcommands)
     }
+  // under RESP3, Redis sends no subcommands as an empty set, and Valkey as an empty array
+  private final def commandInfo7_0RESP3(emptyAsSet: Boolean): Read[CommandInfoReply3, CommandInfo7_0] = {
+    lazy val read: Read[CommandInfoReply3, CommandInfo7_0] = commandInfo7_0(Read[CommandInfoReply3, CommandStart]) { f =>
+      implicit val subcommand: Read[CommandInfoReply3, CommandInfo7_0] = read
+      for {
+        tips        <- f[Uniq.Of[Bulk], Seq[String]]("tips")
+        keySpecs    <- f[Uniq.Of[Record3], Seq[KeySpecification]]("key specifications")
+        subcommands <-
+          if (emptyAsSet)
+            f[OneOf[Uniq.Of[CommandInfoReply3] *: Arr.Of[CommandInfoReply3] *: EmptyTuple], Seq[CommandInfo7_0]]("subcommands")
+          else f[Arr.Of[CommandInfoReply3], Seq[CommandInfo7_0]]("subcommands")
+      } yield (tips, keySpecs, subcommands)
+    }
+    read
   }
+
   private[protocol] final val commandInfos6_2: Read[Arr.Of[OrNullBulk[CommandInfoReply]], Seq[Option[CommandInfo6_2]]] =
     Read[Arr.Of[OrNullBulk[CommandInfoReply]], Seq[Option[CommandInfo6_2]]]
+  private[protocol] final val commandInfos6_2RESP3: Read[Arr.Of[OrNull[CommandInfoReply3]], Seq[Option[CommandInfo6_2]]] =
+    Read[Arr.Of[OrNull[CommandInfoReply3]], Seq[Option[CommandInfo6_2]]]
+  private[protocol] final val commandInfosDragonfly: Read[Arr.Of[OrNullBulk[CommandInfoReplyDragonfly]], Seq[Option[CommandInfo6_2]]] =
+    Read[Arr.Of[OrNullBulk[CommandInfoReplyDragonfly]], Seq[Option[CommandInfo6_2]]]
+  private[protocol] final val commandInfosDragonflyRESP3: Read[Arr.Of[OrNull[CommandInfoReplyDragonfly]], Seq[Option[CommandInfo6_2]]] =
+    Read[Arr.Of[OrNull[CommandInfoReplyDragonfly]], Seq[Option[CommandInfo6_2]]]
   private[protocol] final val commandInfos7_0: Read[Arr.Of[OrNullBulk[CommandInfoReply]], Seq[Option[CommandInfo7_0]]] =
     Read[Arr.Of[OrNullBulk[CommandInfoReply]], Seq[Option[CommandInfo7_0]]]
+  private[protocol] final val commandInfos7_0RESP3: Read[Arr.Of[OrNull[CommandInfoReply3]], Seq[Option[CommandInfo7_0]]] = {
+    implicit val info: Read[CommandInfoReply3, CommandInfo7_0] = commandInfo7_0RESP3(emptyAsSet = true)
+    Read[Arr.Of[OrNull[CommandInfoReply3]], Seq[Option[CommandInfo7_0]]]
+  }
+  private[protocol] final val commandInfosValkeyRESP3: Read[Arr.Of[OrNull[CommandInfoReply3]], Seq[Option[CommandInfo7_0]]] = {
+    implicit val info: Read[CommandInfoReply3, CommandInfo7_0] = commandInfo7_0RESP3(emptyAsSet = false)
+    Read[Arr.Of[OrNull[CommandInfoReply3]], Seq[Option[CommandInfo7_0]]]
+  }
 
   /** A key of COMMAND GETKEYSANDFLAGS, with what the command does to it */
   final case class KeyAndFlags(key: Key, flags: Seq[String])
@@ -403,6 +474,13 @@ object ServerInspection {
     }
   private[protocol] final val keysAndFlags: Read[Arr.Of[Arr.AsTuple[Bulk *: Arr.Of[Str] *: EmptyTuple]], Seq[KeyAndFlags]] =
     Read[Arr.Of[Arr.AsTuple[Bulk *: Arr.Of[Str] *: EmptyTuple]], Seq[KeyAndFlags]]
+  // as RESP3 sends them, with each key's flags as a set
+  private implicit final val keyAndFlags3: Read[Arr.AsTuple[Bulk *: Uniq.Of[Str] *: EmptyTuple], KeyAndFlags] =
+    Read[Arr.AsTuple[Bulk *: Uniq.Of[Str] *: EmptyTuple], Key *: Seq[String] *: EmptyTuple].map { case key *: flags *: _ =>
+      KeyAndFlags(key, flags)
+    }
+  private[protocol] final val keysAndFlagsRESP3: Read[Arr.Of[Arr.AsTuple[Bulk *: Uniq.Of[Str] *: EmptyTuple]], Seq[KeyAndFlags]] =
+    Read[Arr.Of[Arr.AsTuple[Bulk *: Uniq.Of[Str] *: EmptyTuple]], Seq[KeyAndFlags]]
 
   /** FILTERBY, for COMMAND LIST: the commands of a module, of an ACL category, or whose names match a pattern */
   sealed trait CommandFilter  { def params: List[String] }
@@ -440,12 +518,12 @@ object ServerInspection {
       name    <- f.bulk[String]("name")
       version <- f.num[Long]("ver")
     } yield ModuleInfoOf6_2(name, version)
-  private implicit final val moduleInfo6_2: Read[Record, ModuleInfo6_2] = Read.record("module")(module)
-  private implicit final val moduleInfo7_0: Read[Record, ModuleInfo7_0] = Read.record("module") { f =>
+  private implicit final val moduleInfo6_2: RecordRead[ModuleInfo6_2] = Read.record("module")(module)
+  private implicit final val moduleInfo7_0: RecordRead[ModuleInfo7_0] = Read.record("module") { f =>
     for {
       m         <- module(f)
       path      <- f.bulk[String]("path")
-      arguments <- f[Texts, Seq[String]]("args")
+      arguments <- f[Arr.Of[Bulk], Seq[String]]("args")
     } yield ModuleInfoOf7_0(m.name, m.version, path, arguments)
   }
 
@@ -455,9 +533,22 @@ object ServerInspection {
     Read[DragonflyModuleReply, String *: String *: String *: Long *: EmptyTuple].map { case _ *: name *: _ *: version *: _ =>
       ModuleInfoOf6_2(name, version)
     }
-  private[protocol] final val moduleInfos6_2: Read[OneOf[Records *: Arr.Of[DragonflyModuleReply] *: EmptyTuple], Seq[ModuleInfo6_2]] =
-    Read[OneOf[Records *: Arr.Of[DragonflyModuleReply] *: EmptyTuple], Seq[ModuleInfo6_2]]
-  private[protocol] final val moduleInfos7_0: Read[Records, Seq[ModuleInfo7_0]] = Read[Records, Seq[ModuleInfo7_0]]
+  private[protocol] final val moduleInfos6_2: Read[Records, Seq[ModuleInfo6_2]]       = Read[Records, Seq[ModuleInfo6_2]]
+  private[protocol] final val moduleInfos6_2RESP3: Read[Records3, Seq[ModuleInfo6_2]] = Read[Records3, Seq[ModuleInfo6_2]]
+  private[protocol] final val moduleInfos7_0: Read[Records, Seq[ModuleInfo7_0]]       = Read[Records, Seq[ModuleInfo7_0]]
+  private[protocol] final val moduleInfos7_0RESP3: Read[Records3, Seq[ModuleInfo7_0]] = Read[Records3, Seq[ModuleInfo7_0]]
+  private[protocol] final val moduleInfosDragonfly: Read[Arr.Of[DragonflyModuleReply], Seq[ModuleInfo6_2]] =
+    Read[Arr.Of[DragonflyModuleReply], Seq[ModuleInfo6_2]]
+  // under RESP3, Dragonfly sends each module as a map of simple strings
+  private implicit final val dragonflyModuleInfo3: Read[Dict.Of[Str, RESP], ModuleInfo6_2] = Read.instance { dict =>
+    val fields = dict.entries.collect { case (Str(k), v) => k -> v }.toMap
+    (fields.get("name"), fields.get("ver")) match {
+      case (Some(Str(name)), Some(Num(version))) => Right(ModuleInfoOf6_2(name, version))
+      case _ => Left(RESPDecErr(s"Expected a module's name and ver, but was ${fields.keys.mkString(", ")}"))
+    }
+  }
+  private[protocol] final val moduleInfosDragonflyRESP3: Read[Arr.Of[Dict.Of[Str, RESP]], Seq[ModuleInfo6_2]] =
+    Read[Arr.Of[Dict.Of[Str, RESP]], Seq[ModuleInfo6_2]]
 
   /** HELLO's reply as Dragonfly sends it: the server's name and version, the protocol, this connection's id and how the server runs, with
     * anything else the server sends as text
@@ -525,17 +616,17 @@ object ServerInspection {
       val others = f.others(typed).collect { case (k, Bulk(v)) => k -> v }
       HelloOfCore(server, version, proto, id, mode, role, others)
     }
-  private[protocol] final val helloCore: Read[Record, HelloCore] = Read.record("hello")(helloOf)
-  private[protocol] final val hello6_2: Read[Record, Hello6_2]   = Read.record("hello") { f =>
+  private[protocol] final val helloCore: RecordRead[HelloCore] = Read.record("hello")(helloOf)
+  private[protocol] final val hello6_2: RecordRead[Hello6_2]   = Read.record("hello") { f =>
     for {
       h       <- helloOf(f)
-      modules <- f[Records, Seq[ModuleInfo6_2]]("modules")
+      modules <- f[Records, Records3, Seq[ModuleInfo6_2]]("modules")
     } yield HelloOf6_2(h.server, h.version, h.protocol, h.id, h.mode, h.role, modules, h.others)
   }
-  private[protocol] final val hello7_0: Read[Record, Hello7_0] = Read.record("hello") { f =>
+  private[protocol] final val hello7_0: RecordRead[Hello7_0] = Read.record("hello") { f =>
     for {
       h       <- helloOf(f)
-      modules <- f[Records, Seq[ModuleInfo7_0]]("modules")
+      modules <- f[Records, Records3, Seq[ModuleInfo7_0]]("modules")
     } yield HelloOf7_0(h.server, h.version, h.protocol, h.id, h.mode, h.role, modules, h.others)
   }
 
@@ -601,7 +692,7 @@ object ServerInspection {
     * other figures as text
     */
   final case class HotKeys(values: Map[String, String], byCpuTime: Seq[(Key, NonNegLong)], byNetBytes: Seq[(Key, NonNegLong)])
-  private implicit final val hotKeysReport: Read[Record, HotKeys] = Read.record("hot keys report") { f =>
+  private implicit final val hotKeysReport: RecordRead[HotKeys] = Read.record("hot keys report") { f =>
     val byCpuTime  = "by-cpu-time-us"
     val byNetBytes = "by-net-bytes"
     for {
@@ -616,7 +707,10 @@ object ServerInspection {
       }
     } yield HotKeys(values, cpu.getOrElse(Nil), net.getOrElse(Nil))
   }
-  private[protocol] final val maybeHotKeys: RESPRead[Option[Seq[HotKeys]]] = RESPRead[OrNullBulk[Records], Option[Seq[HotKeys]]]
+  private[protocol] final val maybeHotKeys: RESPRead.Aux[OrNullBulk[Records], Option[Seq[HotKeys]]] =
+    RESPRead[OrNullBulk[Records], Option[Seq[HotKeys]]]
+  private[protocol] final val maybeHotKeysRESP3: RESPRead.Aux[OrNull[Records3], Option[Seq[HotKeys]]] =
+    RESPRead[OrNull[Records3], Option[Seq[HotKeys]]]
 
   private[protocol] final def argumentsOf(protocol: Single[Any]): List[String] =
     protocol.command :: protocol.parameters.toList.collect { case Bulk(s) => s }
@@ -629,9 +723,9 @@ trait SlowLogCommands {
   val help: Single[Seq[String]] = Protocol.help("SLOWLOG")
 
   /** The 10 most recent entries */
-  val get: Single[Seq[LogEntry6_2]]                = Protocol("SLOWLOG", "GET").using(RESPRead.instance(ServerInspection.logEntries6_2))
+  val get: Single[Seq[LogEntry6_2]]                = Protocol("SLOWLOG", "GET").as(using RESPRead.instance(ServerInspection.logEntries6_2))
   def get(count: PosInt): Single[Seq[LogEntry6_2]] =
-    Protocol("SLOWLOG", "GET" *: count *: EmptyTuple).using(RESPRead.instance(ServerInspection.logEntries6_2))
+    Protocol("SLOWLOG", "GET" *: count *: EmptyTuple).as(using RESPRead.instance(ServerInspection.logEntries6_2))
   val len: Single[NonNegLong] = Protocol("SLOWLOG", "LEN").as[Num, NonNegLong]
   val reset: Single[OK]       = Protocol("SLOWLOG", "RESET").as[Str, OK]
 }
@@ -640,9 +734,9 @@ trait SlowLogCommands {
 trait SlowLogCommands8_10 extends SlowLogCommands {
   import ServerInspection.LogEntry8_10
 
-  override val get: Single[Seq[LogEntry8_10]] = Protocol("SLOWLOG", "GET").using(RESPRead.instance(ServerInspection.logEntries8_10))
+  override val get: Single[Seq[LogEntry8_10]] = Protocol("SLOWLOG", "GET").as(using RESPRead.instance(ServerInspection.logEntries8_10))
   override def get(count: PosInt): Single[Seq[LogEntry8_10]] =
-    Protocol("SLOWLOG", "GET" *: count *: EmptyTuple).using(RESPRead.instance(ServerInspection.logEntries8_10))
+    Protocol("SLOWLOG", "GET" *: count *: EmptyTuple).as(using RESPRead.instance(ServerInspection.logEntries8_10))
 }
 
 /** SLOWLOG: Redis 6.2 */
@@ -665,17 +759,19 @@ trait MemoryCoreCommands extends Features {
   val help: Single[Seq[String]] = Protocol.help("MEMORY")
 
   /** The memory allocator's own statistics, as text */
-  val mallocstats: Single[String] = Protocol("MEMORY", "MALLOC-STATS").as[Bulk, String]
+  val mallocstats: Single[String] = Protocol("MEMORY", "MALLOC-STATS").as[Bulk, String].whenRESP3[Verbatim]
 
-  val stats: Single[MemoryStats] = Protocol("MEMORY", "STATS").using(RESPRead.instance(ServerInspection.memoryStats))
+  val stats: Single[MemoryStats] = Protocol("MEMORY", "STATS")
+    .as(using RESPRead.instance(ServerInspection.memoryStats))
+    .whenRESP3(using RESPRead.instance(ServerInspection.memoryStats.resp3))
 
   /** How many bytes the key and its value use, or `None` when it doesn't exist */
   def usage(key: Key): Single[Option[NonNegLong]] =
-    Protocol("MEMORY", "USAGE" :: key.value :: Nil).as[OrNullBulk[Num], Option[NonNegLong]]
+    Protocol("MEMORY", "USAGE" :: key.value :: Nil).as[OrNullBulk[Num], Option[NonNegLong]].whenRESP3[OrNull[Num]]
 
   /** Like `usage`, estimating a collection from `samples` of its elements, or from all of them when 0 */
   def usage(key: Key, samples: NonNegInt): Single[Option[NonNegLong]] =
-    Protocol("MEMORY", "USAGE" *: key *: "SAMPLES" *: samples *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegLong]]
+    Protocol("MEMORY", "USAGE" *: key *: "SAMPLES" *: samples *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegLong]].whenRESP3[OrNull[Num]]
 }
 
 /** MEMORY, under `memory`. Redis 6.2 */
@@ -683,7 +779,7 @@ trait MemoryCommands extends MemoryCoreCommands {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("MEMORY DOCTOR", "MEMORY PURGE")
 
   /** The server's advice about its memory use, as text */
-  val doctor: Single[String] = Protocol("MEMORY", "DOCTOR").as[Bulk, String]
+  val doctor: Single[String] = Protocol("MEMORY", "DOCTOR").as[Bulk, String].whenRESP3[Verbatim]
 
   val purge: Single[OK] = Protocol("MEMORY", "PURGE").as[Str, OK]
 }
@@ -703,13 +799,26 @@ trait ModuleListCommands extends Features {
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("MODULE LIST")
 
-  val list: Single[Seq[ModuleInfo6_2]] = Protocol("MODULE", "LIST").using(RESPRead.instance(ServerInspection.moduleInfos6_2))
+  val list: Single[Seq[ModuleInfo6_2]] =
+    Protocol("MODULE", "LIST")
+      .as(using RESPRead.instance(ServerInspection.moduleInfos6_2))
+      .whenRESP3(using RESPRead.instance(ServerInspection.moduleInfos6_2RESP3))
+}
+
+/** MODULE LIST as Dragonfly replies: simple strings, and only a module's name and version */
+trait ModuleListDragonflyCommands extends ModuleListCommands {
+  override val list: Single[Seq[ServerInspection.ModuleInfo6_2]] =
+    Protocol("MODULE", "LIST")
+      .as(using RESPRead.instance(ServerInspection.moduleInfosDragonfly))
+      .whenRESP3(using RESPRead.instance(ServerInspection.moduleInfosDragonflyRESP3))
 }
 
 /** MODULE LIST with each module's path and arguments: Redis 7.0 */
 trait ModuleList7_0Commands extends ModuleListCommands {
   override val list: Single[Seq[ServerInspection.ModuleInfo7_0]] =
-    Protocol("MODULE", "LIST").using(RESPRead.instance(ServerInspection.moduleInfos7_0))
+    Protocol("MODULE", "LIST")
+      .as(using RESPRead.instance(ServerInspection.moduleInfos7_0))
+      .whenRESP3(using RESPRead.instance(ServerInspection.moduleInfos7_0RESP3))
 }
 
 /** MODULE: Redis 6.2. Servers refuse LOAD and UNLOAD unless they were started with `enable-module-command` */
@@ -752,7 +861,7 @@ trait LatencyLatestCommands extends Features {
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("LATENCY LATEST")
 
-  val latest: Single[Seq[LatencyEvent]] = Protocol("LATENCY", "LATEST").using(RESPRead.instance(ServerInspection.latencyEvents))
+  val latest: Single[Seq[LatencyEvent]] = Protocol("LATENCY", "LATEST").as(using RESPRead.instance(ServerInspection.latencyEvents))
 }
 
 /** LATENCY: Redis 6.2 */
@@ -765,13 +874,13 @@ trait LatencyCommands extends LatencyLatestCommands {
   val help: Single[Seq[String]] = Protocol.help("LATENCY")
 
   /** The server's advice about its latency, as text */
-  val doctor: Single[String] = Protocol("LATENCY", "DOCTOR").as[Bulk, String]
+  val doctor: Single[String] = Protocol("LATENCY", "DOCTOR").as[Bulk, String].whenRESP3[Verbatim]
 
   /** A graph of an event's latency, as text */
-  def graph(event: Key): Single[String] = Protocol("LATENCY", "GRAPH" :: event.value :: Nil).as[Bulk, String]
+  def graph(event: Key): Single[String] = Protocol("LATENCY", "GRAPH" :: event.value :: Nil).as[Bulk, String].whenRESP3[Verbatim]
 
   def history(event: Key): Single[Seq[LatencySample]] =
-    Protocol("LATENCY", "HISTORY" :: event.value :: Nil).using(RESPRead.instance(ServerInspection.latencySamples))
+    Protocol("LATENCY", "HISTORY" :: event.value :: Nil).as(using RESPRead.instance(ServerInspection.latencySamples))
 
   /** Forgets every event, or the given ones, and replies how many it forgot */
   val reset: Single[NonNegInt]                         = Protocol("LATENCY", "RESET").as[Num, NonNegInt]
@@ -786,9 +895,23 @@ trait LatencyHistogramCommands extends Features {
 
   /** The histogram of every command that ran, or of the given ones, by command name */
   val histogram: Single[Map[String, LatencyHistogram]] =
-    Protocol("LATENCY", "HISTOGRAM").using(RESPRead.instance(ServerInspection.latencyHistograms))
+    Protocol("LATENCY", "HISTOGRAM")
+      .as(using RESPRead.instance(ServerInspection.latencyHistograms))
+      .whenRESP3(using RESPRead.instance(ServerInspection.latencyHistogramsRESP3))
   def histogram(commands: OneOrMore[Key]): Single[Map[String, LatencyHistogram]] =
-    Protocol("LATENCY", "HISTOGRAM" :: commands.value.map(_.value)).using(RESPRead.instance(ServerInspection.latencyHistograms))
+    Protocol("LATENCY", "HISTOGRAM" :: commands.value.map(_.value))
+      .as(using RESPRead.instance(ServerInspection.latencyHistograms))
+      .whenRESP3(using RESPRead.instance(ServerInspection.latencyHistogramsRESP3))
+}
+
+/** LATENCY HISTOGRAM as Dragonfly replies: an array, under either protocol */
+trait LatencyHistogramDragonflyCommands extends LatencyHistogramCommands {
+  import ServerInspection.LatencyHistogram
+
+  override val histogram: Single[Map[String, LatencyHistogram]] =
+    Protocol("LATENCY", "HISTOGRAM").as(using RESPRead.instance(ServerInspection.latencyHistograms))
+  override def histogram(commands: OneOrMore[Key]): Single[Map[String, LatencyHistogram]] =
+    Protocol("LATENCY", "HISTOGRAM" :: commands.value.map(_.value)).as(using RESPRead.instance(ServerInspection.latencyHistograms))
 }
 
 /** COMMAND without GETKEYS: Redis 6.2 */
@@ -804,13 +927,35 @@ trait CommandCoreCommands extends Features {
 
   /** The information of each command, or `None` for a name the server doesn't know */
   def info(names: OneOrMore[Key]): Single[Seq[Option[CommandInfo6_2]]] =
-    Protocol("COMMAND", "INFO" :: names.value.map(_.value)).using(RESPRead.instance(ServerInspection.commandInfos6_2))
+    Protocol("COMMAND", "INFO" :: names.value.map(_.value))
+      .as(using RESPRead.instance(ServerInspection.commandInfos6_2))
+      .whenRESP3(using RESPRead.instance(ServerInspection.commandInfos6_2RESP3))
+}
+
+/** COMMAND INFO as Dragonfly replies: the name as a simple string, and arrays under either protocol */
+trait CommandInfoDragonflyCommands extends CommandCoreCommands {
+  override def info(names: OneOrMore[Key]): Single[Seq[Option[ServerInspection.CommandInfo6_2]]] =
+    Protocol("COMMAND", "INFO" :: names.value.map(_.value))
+      .as(using RESPRead.instance(ServerInspection.commandInfosDragonfly))
+      .whenRESP3(using RESPRead.instance(ServerInspection.commandInfosDragonflyRESP3))
 }
 
 /** COMMAND INFO with each command's tips, key specifications and subcommands: Redis 7.0 */
 trait CommandInfo7_0Commands extends CommandCoreCommands {
+  // under RESP3, Redis sends no subcommands as an empty set, and Valkey as an empty array
+  protected def commandInfosRESP3: RESPRead.Aux[RESP, Seq[Option[ServerInspection.CommandInfo7_0]]] =
+    RESPRead.anyReply(RESPRead.instance(ServerInspection.commandInfos7_0RESP3))
+
   override def info(names: OneOrMore[Key]): Single[Seq[Option[ServerInspection.CommandInfo7_0]]] =
-    Protocol("COMMAND", "INFO" :: names.value.map(_.value)).using(RESPRead.instance(ServerInspection.commandInfos7_0))
+    Protocol("COMMAND", "INFO" :: names.value.map(_.value))
+      .as(using RESPRead.instance(ServerInspection.commandInfos7_0))
+      .whenRESP3(using commandInfosRESP3)
+}
+
+/** COMMAND INFO as Valkey replies under RESP3, with no subcommands as an empty array */
+trait CommandInfoValkeyCommands extends CommandInfo7_0Commands {
+  override protected def commandInfosRESP3: RESPRead.Aux[RESP, Seq[Option[ServerInspection.CommandInfo7_0]]] =
+    RESPRead.anyReply(RESPRead.instance(ServerInspection.commandInfosValkeyRESP3))
 }
 
 /** COMMAND: Redis 6.2 */
@@ -830,13 +975,18 @@ trait CommandListCommands extends Features {
     super.supported ++ List("COMMAND DOCS", "COMMAND GETKEYSANDFLAGS", "COMMAND LIST: ACLCAT FILTERBY MODULE PATTERN")
 
   /** The documentation of every command, or of the given ones, leaving out names the server doesn't know */
-  lazy val docs: Single[Seq[CommandDoc]] = Protocol("COMMAND", "DOCS").using(RESPRead.instance(ServerInspection.commandDocs))
+  lazy val docs: Single[Seq[CommandDoc]]                   = Protocol("COMMAND", "DOCS").as(using docsRead).whenRESP3(using docsRead3)
   def docs(names: OneOrMore[Key]): Single[Seq[CommandDoc]] =
-    Protocol("COMMAND", "DOCS" :: names.value.map(_.value)).using(RESPRead.instance(ServerInspection.commandDocs))
+    Protocol("COMMAND", "DOCS" :: names.value.map(_.value)).as(using docsRead).whenRESP3(using docsRead3)
+
+  private def docsRead  = RESPRead.instance(ServerInspection.commandDocs)
+  private def docsRead3 = RESPRead.instance(ServerInspection.commandDocsRESP3)
 
   /** The keys a command would use, with what it would do to each, without running it */
   def getkeysandflags(command: Single[Any]): Single[Seq[KeyAndFlags]] =
-    Protocol("COMMAND", "GETKEYSANDFLAGS" :: ServerInspection.argumentsOf(command)).using(RESPRead.instance(ServerInspection.keysAndFlags))
+    Protocol("COMMAND", "GETKEYSANDFLAGS" :: ServerInspection.argumentsOf(command))
+      .as(using RESPRead.instance(ServerInspection.keysAndFlags))
+      .whenRESP3(using RESPRead.instance(ServerInspection.keysAndFlagsRESP3))
 
   /** The names of every command, or of those the filter keeps */
   val list: Single[Seq[String]]                        = Protocol("COMMAND", "LIST").as[Arr.Of[Bulk], Seq[String]]
@@ -866,7 +1016,8 @@ trait HotKeysCommands extends Features {
   val stop: Single[OK] = Protocol("HOTKEYS", "STOP").as[Str, OK]
 
   /** The reports of the tracking, or `None` when there's none to report */
-  val get: Single[Option[Seq[HotKeys]]] = Protocol("HOTKEYS", "GET").using(ServerInspection.maybeHotKeys)
+  val get: Single[Option[Seq[HotKeys]]] =
+    Protocol("HOTKEYS", "GET").as(using ServerInspection.maybeHotKeys).whenRESP3(using ServerInspection.maybeHotKeysRESP3)
 
   /** Frees what the tracking used */
   val reset: Single[OK] = Protocol("HOTKEYS", "RESET").as[Str, OK]
@@ -888,9 +1039,9 @@ trait CommandLogCommands extends Features {
 
   /** Every entry of the log, as its type says */
   def get[E](log: CommandLogType[E]): Single[Seq[E]] =
-    Protocol("COMMANDLOG", "GET" *: -1 *: log.name *: EmptyTuple).using(RESPRead.instance(log.entries))
+    Protocol("COMMANDLOG", "GET" *: -1 *: log.name *: EmptyTuple).as(using RESPRead.instance(log.entries))
   def get[E](log: CommandLogType[E], count: PosInt): Single[Seq[E]] =
-    Protocol("COMMANDLOG", "GET" *: count *: log.name *: EmptyTuple).using(RESPRead.instance(log.entries))
+    Protocol("COMMANDLOG", "GET" *: count *: log.name *: EmptyTuple).as(using RESPRead.instance(log.entries))
 
   def len(log: CommandLogType[?]): Single[NonNegLong] = Protocol("COMMANDLOG", "LEN" *: log.name *: EmptyTuple).as[Num, NonNegLong]
 

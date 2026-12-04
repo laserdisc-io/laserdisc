@@ -38,7 +38,7 @@ final class StringBitPSpec extends BaseSpec with StringP {
             List("INCRBY", s"i${s.value}", s"#${o.value}", v.toString, "GET", s"i${s.value}", o.value.toString)).map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(Arr(ols.map(_.fold[RESP](NullBulk)(Num(_))))), ols)
+      assertEquals(protocol.decodeRESP2(Arr(ols.map(_.fold[RESP](NullBulk)(Num(_))))), ols)
     }
   }
 
@@ -50,7 +50,7 @@ final class StringBitPSpec extends BaseSpec with StringP {
         protocol.encode,
         Arr(List("BITFIELD_RO", k.value, "GET", s"u${u.value}", o.value.toString, "GET", s"u${u.value}", s"#${o.value}").map(Bulk(_)))
       )
-      assertEquals(protocol.decode(Arr(ls.map(Num(_)))), ls)
+      assertEquals(protocol.decodeRESP2(Arr(ls.map(Num(_)))), ls)
     }
   }
 
@@ -61,27 +61,27 @@ final class StringBitPSpec extends BaseSpec with StringP {
         bitpos(k, stringtypes.bit.set, s, e, stringtypes.bitUnit.byte).encode,
         Arr(Bulk("BITPOS"), Bulk(k), Bulk("1"), Bulk(s), Bulk(e), Bulk("BYTE"))
       )
-      assertEquals(bitpos(k, stringtypes.bit.set, s, e, stringtypes.bitUnit.byte).decode(Num(-1L)), None)
-      assertEquals(bitcount(k, s, e, stringtypes.bitUnit.bit).decode(Num(n.value.toLong)), n)
+      assertEquals(bitpos(k, stringtypes.bit.set, s, e, stringtypes.bitUnit.byte).decodeRESP2(Num(-1L)), None)
+      assertEquals(bitcount(k, s, e, stringtypes.bitUnit.bit).decodeRESP2(Num(n.value.toLong)), n)
     }
   }
 
   test("The String protocol reads bit positions and counts past the largest Int, as a 512 MB string has 2^32 bits") {
     val k = Key("a")
-    assertEquals(bitcount(k).decode(Num(4294967296L)), NonNegLong(4294967296L))
-    assertEquals(bitpos(k, stringtypes.bit.set).decode(Num(4294967295L)), Option(NonNegLong(4294967295L)))
-    assertEquals(bitpos(k, stringtypes.bit.set).decode(Num(-1L)), None)
+    assertEquals(bitcount(k).decodeRESP2(Num(4294967296L)), NonNegLong(4294967296L))
+    assertEquals(bitpos(k, stringtypes.bit.set).decodeRESP2(Num(4294967295L)), Option(NonNegLong(4294967295L)))
+    assertEquals(bitpos(k, stringtypes.bit.set).decodeRESP2(Num(-1L)), None)
   }
 
   test("The String protocol fails reading a bit position that is neither -1 nor a position, instead of reading it as none") {
-    assert(bitpos(Key("a"), stringtypes.bit.set).decode(Num(-5L)).isLeft)
+    assert(bitpos(Key("a"), stringtypes.bit.set).decodeRESP2(Num(-5L)).isLeft)
   }
 
   property("The String protocol using bitop with DIFF sends it like AND and OR") {
     forAll { (ks: TwoOrMoreKeys, d: Key, n: NonNegInt) =>
       val protocol = bitop(stringtypes.bitwise.diff1, ks, d)
       assertEquals(protocol.encode, Arr(Bulk("BITOP") :: Bulk("DIFF1") :: Bulk(d) :: ks.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(n.value.toLong)), n)
+      assertEquals(protocol.decodeRESP2(Num(n.value.toLong)), n)
     }
   }
 
@@ -89,14 +89,14 @@ final class StringBitPSpec extends BaseSpec with StringP {
     forAll { (k: Key, d: Key, n: NonNegInt) =>
       val protocol = bitopone(k, d)
       assertEquals(protocol.encode, Arr(Bulk("BITOP"), Bulk("ONE"), Bulk(d), Bulk(k)))
-      assertEquals(protocol.decode(Num(n.value.toLong)), n)
+      assertEquals(protocol.decodeRESP2(Num(n.value.toLong)), n)
     }
   }
 
   property("The String protocol using lcs, lcslen and lcsidx read the substring, its length and where the matches are") {
     forAll { (k1: Key, k2: Key, s: String, m: PosInt) =>
       assertEquals(lcs[String](k1, k2).encode, Arr(Bulk("LCS"), Bulk(k1), Bulk(k2)))
-      assertEquals(lcs[String](k1, k2).decode(Bulk(s)), s)
+      assertEquals(lcs[String](k1, k2).decodeRESP2(Bulk(s)), s)
       assertEquals(lcslen(k1, k2).encode, Arr(Bulk("LCS"), Bulk(k1), Bulk(k2), Bulk("LEN")))
       assertEquals(
         lcsidx(k1, k2, m).encode,
@@ -116,7 +116,7 @@ final class StringBitPSpec extends BaseSpec with StringP {
       Num(6L)
     )
     assertEquals(
-      lcsidx(Key("a"), Key("b")).decode(reply),
+      lcsidx(Key("a"), Key("b")).decodeRESP2(reply),
       LcsMatches(
         Seq(
           LcsMatch(LcsRange(NonNegInt(4), NonNegInt(7)), LcsRange(NonNegInt(5), NonNegInt(8)), NonNegInt(4)),
@@ -125,7 +125,10 @@ final class StringBitPSpec extends BaseSpec with StringP {
         NonNegInt(6)
       )
     )
-    assertEquals(lcsidx(Key("a"), Key("b")).decode(Arr(Bulk("matches"), Arr(Nil), Bulk("len"), Num(0L))), LcsMatches(Nil, NonNegInt(0)))
+    assertEquals(
+      lcsidx(Key("a"), Key("b")).decodeRESP2(Arr(Bulk("matches"), Arr(Nil), Bulk("len"), Num(0L))),
+      LcsMatches(Nil, NonNegInt(0))
+    )
   }
 
   test("The String protocol using stralgolcs sends the keys or the strings, then the option, and reads what it asked for") {
@@ -134,9 +137,9 @@ final class StringBitPSpec extends BaseSpec with StringP {
     val strings                 = StringP.StrAlgoInput.strings(1, 2)
     assertEquals(stralgolcs[String](keys).encode, words("STRALGO", "LCS", "KEYS", "a", "b"))
     assertEquals(stralgolcs[String](strings).encode, words("STRALGO", "LCS", "STRINGS", "1", "2"))
-    assertEquals(stralgolcs[String](keys).decode(Bulk("mytext")), "mytext")
+    assertEquals(stralgolcs[String](keys).decodeRESP2(Bulk("mytext")), "mytext")
     assertEquals(stralgolcslen(keys).encode, words("STRALGO", "LCS", "KEYS", "a", "b", "LEN"))
-    assertEquals(stralgolcslen(keys).decode(Num(6L)), NonNegInt(6))
+    assertEquals(stralgolcslen(keys).decodeRESP2(Num(6L)), NonNegInt(6))
     assertEquals(stralgolcsidx(strings).encode, words("STRALGO", "LCS", "STRINGS", "1", "2", "IDX", "WITHMATCHLEN"))
     assertEquals(
       stralgolcsidx(keys, PosInt(4)).encode,
@@ -145,11 +148,30 @@ final class StringBitPSpec extends BaseSpec with StringP {
     // as Redis 6.2 and KeyDB reply
     val reply = Arr(Bulk("matches"), Arr(Arr(Arr(Num(4L), Num(7L)), Arr(Num(5L), Num(8L)), Num(4L))), Bulk("len"), Num(6L))
     assertEquals(
-      stralgolcsidx(keys).decode(reply),
+      stralgolcsidx(keys).decodeRESP2(reply),
       StringP.LcsMatches(
         Seq(StringP.LcsMatch(StringP.LcsRange(NonNegInt(4), NonNegInt(7)), StringP.LcsRange(NonNegInt(5), NonNegInt(8)), NonNegInt(4))),
         NonNegInt(6)
       )
+    )
+  }
+
+  test("The String protocol reads LCS's matches as a map, and BITFIELD's nils, as RESP3 sends them") {
+    val reply = Dict(
+      List(
+        Bulk("matches") -> Arr(Arr(Arr(Num(4L), Num(7L)), Arr(Num(5L), Num(8L)), Num(4L))),
+        Bulk("len")     -> Num(6L)
+      )
+    )
+    assertEquals(
+      lcsidx(Key("a"), Key("b")).decode(reply, RESPVersion.RESP3),
+      LcsMatches(Seq(LcsMatch(LcsRange(NonNegInt(4), NonNegInt(7)), LcsRange(NonNegInt(5), NonNegInt(8)), NonNegInt(4))), NonNegInt(6))
+    )
+    val bf = stringtypes.bitfield
+    assertEquals(
+      bitfield(Key("b"), bf.overflow(bf.fail).incrBy(bf.u(UnsignedBitWidth(2)), bf.bit(NonNegLong(0L)), 5L))
+        .decode(Arr(NullReply), RESPVersion.RESP3),
+      Seq(None)
     )
   }
 }

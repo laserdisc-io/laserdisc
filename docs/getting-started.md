@@ -2,27 +2,24 @@
 
 ## Add LaserDisc to your build
 
-To talk to a server, add the client. On the JVM:
+Add the client. On the JVM:
 
 ```scala
 libraryDependencies += "io.laserdisc" %% "laserdisc-fs2" % "@VERSION@"
 ```
 
-In a Scala.js or Scala Native project, use `%%%` instead of `%%`, so that sbt
-picks the artifact for your platform.
+On Scala.js or Scala Native, use `%%%` instead of `%%`.
 
-If you only need the commands, for example to write your own client, add
-`laserdisc-core` instead. The other modules are listed on the
-[home page](index.md).
+For the commands alone, as to write your own client, add `laserdisc-core`
+instead. The other modules are on the [home page](index.md).
 
-The examples in these pages use Scala 3's `*` imports, such as
-`import laserdisc.*`. On Scala 2, add `scalacOptions += "-Xsource:3"` to your
-build to use them as they are, or write `_` in their place. On Scala 2.12,
-also add `"-Ypartial-unification"`, which cats needs there too.
+The examples use `*` imports, such as `import laserdisc.*`. On Scala 2, add
+`scalacOptions += "-Xsource:3"`, or write `_` instead. On Scala 2.12, also add
+`"-Ypartial-unification"`.
 
 ## Run a server
 
-If you don't have one at hand, start Redis with Docker:
+If you don't have one, start Redis with Docker:
 
 ```sh
 docker run --rm -p 6379:6379 redis
@@ -56,37 +53,31 @@ object Main extends IOApp.Simple {
 }
 ```
 
-What each import gives you:
+The imports:
 
-- `laserdisc.*` is the argument and reply types, such as `Key` and `PosInt`.
-- `laserdisc.redis_8_10.*` is the commands of Redis 8.10. Import the version of
-  your server, or the oldest one you run: see
+- `laserdisc.*`: the types of arguments and replies, such as `Key` and `PosInt`.
+- `laserdisc.redis_8_10.*`: the commands of Redis 8.10. Import your server's
+  version, or the oldest one you run: see
   [The version of your server](commands.md#the-version-of-your-server).
-- `laserdisc.auto.*` turns literals into argument types, checked when your code
-  compiles: `"localhost"` is passed as a `Host`, `6379` as a `Port` and `"a"` as
-  a `Key`.
-- `laserdisc.fs2.*` is the client.
+- `laserdisc.auto.*`: literals as arguments, checked when your code compiles,
+  such as `"a"` as a `Key` and `6379` as a `Port`.
+- `laserdisc.fs2.*`: the client.
 
-The `LogWriter` comes from [log-effect](https://github.com/laserdisc-io/log-effect),
-which `laserdisc-fs2` depends on. See [Logging](client.md#logging).
+`LogWriter` comes from [log-effect](https://github.com/laserdisc-io/log-effect):
+see [Logging](client.md#logging).
 
 ## Versioning
 
-LaserDisc follows early semantic versioning.
-
-Upgrades within a series keep binary compatibility: code built against `0.8.0`
-runs against `0.8.1` without recompiling.
-
-Upgrades across a series, from `0.8.x` to `0.9.0`, may need recompiling and
-changes to your code.
+Versions within a series, such as `0.8.0` and `0.8.1`, are binary compatible:
+code built against one runs with the other. Moving to another series, such as
+`0.9.0`, may need changes to your code.
 
 ## Next steps
 
-- [Commands](commands.md) shows how to build commands and read their replies.
-- [Client](client.md) shows how to connect, send commands and handle errors.
-- [Subscribing](subscribing.md) shows how to receive messages from channels, and
-  to know when keys change.
-- [JSON with circe](circe.md) shows how to store and read JSON.
-- [Command line](cli.md) shows how to send commands from a prompt.
-- [Platform notes](platform-notes.md) says what differs between Scala versions,
-  and on Scala.js and Scala Native.
+- [Commands](commands.md): building commands and reading their replies.
+- [Client](client.md): connecting, sending commands and handling errors.
+- [Subscribing](subscribing.md): channels, and knowing when keys change.
+- [JSON with circe](circe.md): storing JSON.
+- [Command line](cli.md): sending commands from a prompt.
+- [Platform notes](platform-notes.md): what differs between Scala versions and
+  platforms.

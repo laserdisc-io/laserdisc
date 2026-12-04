@@ -36,10 +36,65 @@ private[protocol] trait ValueWithoutShow {
   inline implicit final def withoutShow[A](@unused a: A): Value = ${ CompileErrors.withoutShow[A] }
 }
 
+// found for every send: a macro, so that when a command needs RESP3 and the client doesn't speak it, the error names the command
+private[laserdisc] trait SupportedInstances {
+  inline implicit final def supported[S, In]: Supported[S, In] = ${ CompileErrors.supported[S, In] }
+}
+
 object CompileErrors {
   private def name[A: Type](using q: Quotes): String = {
     import q.reflect.*
     TypeRepr.of[A].show(using Printer.TypeReprShortCode)
+  }
+
+  // the shared proof, or, when a command needs RESP3 and the client doesn't speak it, an error naming the command as it's written, from
+  // the call's text when it has one argument for each command
+  def supported[S: Type, In: Type](using q: Quotes): Expr[Supported[S, In]] = {
+    import q.reflect.*
+    val only3                                 = TypeRepr.of[Protocol[Any] { type Needs = RESPVersion.RESP3 }]
+    val cons                                  = TypeRepr.of[Any *: EmptyTuple].typeSymbol
+    def elements(t: TypeRepr): List[TypeRepr] = t.dealias match {
+      case AppliedType(tc, List(h, rest)) if tc.typeSymbol == cons => h :: elements(rest)
+      case _                                                       => Nil
+    }
+    // the arguments of the call the proof is put in, which ends where it is, split where they're separated
+    def arguments: List[String] = {
+      val pos = Position.ofMacroExpansion
+      pos.sourceFile.content.toList.flatMap { text =>
+        val end   = text.lastIndexOf(')', pos.end)
+        var depth = 0
+        var start = end
+        while (start > 0 && !(depth == 1 && text(start) == '(')) {
+          if (text(start) == ')') depth += 1 else if (text(start) == '(') depth -= 1
+          start -= 1
+        }
+        val args = List.newBuilder[String]
+        var d    = 0
+        var from = start + 1
+        for (j <- start + 1 until end.max(start + 1)) text(j) match {
+          case '(' | '[' | '{' => d += 1
+          case ')' | ']' | '}' => d -= 1
+          case ',' if d == 0   =>
+            args += text.substring(from, j).trim
+            from = j + 1
+          case _ => ()
+        }
+        if (end > start) args += text.substring(from, end).trim
+        args.result()
+      }
+    }
+    val all = elements(TypeRepr.of[In])
+    if (TypeRepr.of[S].dealias =:= TypeRepr.of[RESPVersion.RESP3]) '{ Supported.proof.asInstanceOf[Supported[S, In]] }
+    else
+      all.zipWithIndex.find { case (h, _) => h.widen <:< only3 } match {
+        case Some((_, i)) =>
+          val args = arguments
+          // one argument for each command, as with send's own overloads, rather than a tuple of them
+          val written =
+            if (args.size >= all.size && !args.take(all.size).exists(a => a.startsWith("(") || a.contains("*:"))) args.lift(i) else None
+          report.errorAndAbort(NeedsRESP3.message(written, i, all.size))
+        case None => '{ Supported.proof.asInstanceOf[Supported[S, In]] }
+      }
   }
 
   def listedTwice[H: Type, R: Type](using q: Quotes): Expr[R] =

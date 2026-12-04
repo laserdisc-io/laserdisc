@@ -100,6 +100,14 @@ object RedisChannel {
       case Num(_)                          => "an integer"
       case Str(_)                          => "a simple string"
       case Err(message)                    => s"the error $message"
+      case Dict(entries)                   => s"a map of ${entries.size}"
+      case Uniq(elements)                  => s"a set of ${elements.size}"
+      case Push(elements)                  => s"a push of ${elements.size}"
+      case Dbl(_)                          => "a double"
+      case Bool(_)                         => "a boolean"
+      case BigNum(_)                       => "a big number"
+      case NullReply                       => "a null"
+      case Verbatim(_, text)               => s"a verbatim string of ${text.length} characters"
     }
 
     def send[F[_]: MonadThrow](socketWrite: Chunk[Byte] => F[Unit])(

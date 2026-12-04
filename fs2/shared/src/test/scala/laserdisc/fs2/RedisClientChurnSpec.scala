@@ -32,8 +32,6 @@ import munit.CatsEffectSuite
 
 import scala.concurrent.duration.*
 
-// Not on Scala.js: on Node.js 26, fs2 socket reads can stall when several replies arrive at once
-// (https://github.com/typelevel/fs2/issues/3793). The fix is in fs2's main branch, not yet in a release
 // connections ending while sends are queued: a send taken off the queue just as its connection ends, or waiting for a connection closed
 // while idle, must still be answered, with a reply or a failure, and never be left waiting for its timeout
 final class RedisClientChurnSpec extends CatsEffectSuite {
@@ -60,9 +58,10 @@ final class RedisClientChurnSpec extends CatsEffectSuite {
     closing.use { port =>
       (1 to 10).toList
         .traverse { _ =>
-          RedisClient[IO].to("127.0.0.1", port).use(client => outcomes(client, 200, None).timed).map { case (took, results) =>
-            check(results, took)
-            results
+          RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use(client => outcomes(client, 200, None).timed).map {
+            case (took, results) =>
+              check(results, took)
+              results
           }
         }
         .map(all => assert(all.flatten.contains(Right(Some("v"))), "no send was answered"))
@@ -81,10 +80,13 @@ final class RedisClientChurnSpec extends CatsEffectSuite {
       (1 to 10).toList
         .traverse { _ =>
           // groups of sends 33ms apart, so that each comes just as the connection is closed for having been idle for 30ms
-          RedisClient[IO].to("127.0.0.1", port).use(client => outcomes(client, 100, Some(33.millis)).timed).map { case (took, results) =>
-            check(results, took)
-            results
-          }
+          RedisClient[IO]
+            .to("127.0.0.1", port, cluster = ClusterMode.Standalone)
+            .use(client => outcomes(client, 100, Some(33.millis)).timed)
+            .map { case (took, results) =>
+              check(results, took)
+              results
+            }
         }
         .map(all => assert(all.flatten.contains(Right(Some("v"))), "no send was answered"))
     }

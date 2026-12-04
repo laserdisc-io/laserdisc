@@ -95,9 +95,50 @@ final case class WatchCleanupRefused(redisAddress: RedisAddress, command: String
 final case class ConnectionSetupRefused(redisAddress: RedisAddress, reason: Throwable)
     extends RuntimeException(s"Server $redisAddress refused to set up the connection: ${Reason.of(reason)}", reason, true, false)
 
+/** `command`, such as SUBSCRIBE or MONITOR, starts a feed of messages, which a client's connection can't carry, so it wasn't sent: open a
+  * [[RedisSubscriber]] for it
+  */
+final case class FeedCommandRefused(command: String)
+    extends RuntimeException(s"$command isn't sent on a client: use RedisSubscriber", null, true, false)
+
 /** No server could be reached, or each closed the connection before answering: `cause` is why the last attempt failed */
 final case class ServerUnavailable(cause: Throwable)
     extends RuntimeException(s"No server available: ${Reason.of(cause)}", cause, true, false)
+
+/** The keys of `command` are in different slots of the cluster, `slots`, so it wasn't sent: a cluster runs a command only when its keys are
+  * in one slot, as keys with the same tag are, like `{user1}:name` and `{user1}:email`
+  */
+final case class CrossSlotRefused(command: String, slots: Seq[Int])
+    extends RuntimeException(
+      s"$command wasn't sent, as its keys are in different slots of the cluster, ${slots.mkString(", ")}: give them the same {tag}",
+      null,
+      true,
+      false
+    )
+
+/** `command`, as DBSIZE or SCRIPT LOAD, is meant for every node of the cluster, as the server says, so it wasn't sent to one: send it to
+  * each of `client.primaries` with `client.node(address)`
+  */
+final case class EveryNodeCommandRefused(command: String)
+    extends RuntimeException(
+      s"$command is meant for every node of the cluster, so it wasn't sent to one: send it to each of client.primaries with client.node",
+      null,
+      true,
+      false
+    )
+
+/** The subscription to the shard channel `channel` ended, as the cluster moved the channel's slot to another node: messages published since
+  * may be lost. Opening the subscription again follows the cluster to that node, and a subscriber opened with `resubscribing` does it on
+  * its own, giving this in its stream in place of what may have been lost
+  */
+final case class ShardChannelMoved(channel: String)
+    extends RuntimeException(s"The subscription to $channel ended, as the cluster moved its slot to another node", null, true, false)
+
+/** The client was opened with `ClusterMode.Cluster`, and the server refused CLUSTER SLOTS, as one that doesn't run as a cluster does, with
+  * `reason`
+  */
+final case class NotACluster(reason: String)
+    extends RuntimeException(s"The server doesn't run as a cluster: ${protocol.RESPDecErr.capped(reason)}", null, true, false)
 
 /** The client was closed: what's sent to it after, or was waiting for its reply, fails with this */
 object ClientTerminated extends RuntimeException("Client terminated connection", null, true, false)

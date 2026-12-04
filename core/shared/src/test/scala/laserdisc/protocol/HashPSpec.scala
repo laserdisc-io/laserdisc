@@ -38,7 +38,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, fs: OneOrMoreKeys, nni: NonNegInt) =>
       val protocol = hdel(k, fs)
       assertEquals(protocol.encode, Arr(Bulk("HDEL") :: Bulk(k) :: fs.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -46,7 +46,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f: Key, b: Boolean) =>
       val protocol = hexists(k, f)
       assertEquals(protocol.encode, Arr(Bulk("HEXISTS"), Bulk(k), Bulk(f)))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -75,7 +75,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f: Key, s: String) =>
       val protocol = hget(k, f)
       assertEquals(protocol.encode, Arr(Bulk("HGET"), Bulk(k), Bulk(f)))
-      assertEquals(protocol.decode(Bulk(s)), Some(Bulk(s)))
+      assertEquals(protocol.decodeRESP2(Bulk(s)), Some(Bulk(s)))
     }
   }
 
@@ -83,7 +83,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f: Key, i: Int) =>
       val protocol = hget[Foo](k, f)
       assertEquals(protocol.encode, Arr(Bulk("HGET"), Bulk(k), Bulk(f)))
-      assertEquals(protocol.decode(Bulk(i)), Some(Foo(i)))
+      assertEquals(protocol.decodeRESP2(Bulk(i)), Some(Foo(i)))
     }
   }
 
@@ -103,7 +103,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f: Key, v: String) =>
       val protocol = hgetall[Map[Key, String]](k)
       assertEquals(protocol.encode, Arr(Bulk("HGETALL"), Bulk(k)))
-      assertEquals(protocol.decode(Arr(Bulk(f), Bulk(v))), Map(f -> v))
+      assertEquals(protocol.decodeRESP2(Arr(Bulk(f), Bulk(v))), Map(f -> v))
     }
   }
 
@@ -111,27 +111,30 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f: Key, v: String) =>
       val protocol = hgetall[Seq[(Key, String)]](k)
       assertEquals(protocol.encode, Arr(Bulk("HGETALL"), Bulk(k)))
-      assertEquals(protocol.decode(Arr(Bulk(f), Bulk(v))), Seq(f -> v))
+      assertEquals(protocol.decodeRESP2(Arr(Bulk(f), Bulk(v))), Seq(f -> v))
     }
   }
 
   test("The Hash protocol using hgetall reads a case class by field name, in any order, leaving out other fields") {
     val protocol = hgetall[HashPSpecUser](Key("u"))
     assertEquals(
-      protocol.decode(Arr(Bulk("age"), Bulk("36"), Bulk("extra"), Bulk("x"), Bulk("name"), Bulk("ada"))),
+      protocol.decodeRESP2(Arr(Bulk("age"), Bulk("36"), Bulk("extra"), Bulk("x"), Bulk("name"), Bulk("ada"))),
       HashPSpecUser("ada", 36, None)
     )
     assertEquals(
-      protocol.decode(Arr(Bulk("name"), Bulk("ada"), Bulk("email"), Bulk("ada@example.com"), Bulk("age"), Bulk("36"))),
+      protocol.decodeRESP2(Arr(Bulk("name"), Bulk("ada"), Bulk("email"), Bulk("ada@example.com"), Bulk("age"), Bulk("36"))),
       HashPSpecUser("ada", 36, Some("ada@example.com"))
     )
   }
 
   test("The Hash protocol using hgetall names the case class field that's missing or doesn't read") {
     val protocol = hgetall[HashPSpecUser](Key("u"))
-    assertLeftEquals(protocol.decode(Arr(Bulk("name"), Bulk("ada"))).leftMap(_.getMessage.contains("missing field age, reading ")), true)
     assertLeftEquals(
-      protocol.decode(Arr(Bulk("name"), Bulk("ada"), Bulk("age"), Bulk("x"))).leftMap(_.getMessage),
+      protocol.decodeRESP2(Arr(Bulk("name"), Bulk("ada"))).leftMap(_.getMessage.contains("missing field age, reading ")),
+      true
+    )
+    assertLeftEquals(
+      protocol.decodeRESP2(Arr(Bulk("name"), Bulk("ada"), Bulk("age"), Bulk("x"))).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error field age: Read Error: expected Bulk(Int) but was Bulk(x), reading Arr(Bulk(name),Bulk(ada),Bulk(age),Bulk(x))"
     )
   }
@@ -145,14 +148,14 @@ abstract class HashPSpec extends BaseSpec with HashP {
       hset(Key("u"), HashPSpecUser("ada", 36, Some("ada@example.com"))).encode,
       Arr(Bulk("HSET"), Bulk("u"), Bulk("name"), Bulk("ada"), Bulk("age"), Bulk("36"), Bulk("email"), Bulk("ada@example.com"))
     )
-    assertEquals(hset(Key("u"), HashPSpecUser("ada", 36, None)).decode(Num(2L)).map(_.value), 2)
+    assertEquals(hset(Key("u"), HashPSpecUser("ada", 36, None)).decodeRESP2(Num(2L)).map(_.value), 2)
   }
 
   property("The Hash protocol using hincrby roundtrips successfully given key, field and long increment") {
     forAll { (k: Key, f: Key, nzl: NonZeroLong, l: Long) =>
       val protocol = hincrby(k, f, nzl)
       assertEquals(protocol.encode, Arr(Bulk("HINCRBY"), Bulk(k), Bulk(f), Bulk(nzl)))
-      assertEquals(protocol.decode(Num(l)), l)
+      assertEquals(protocol.decodeRESP2(Num(l)), l)
     }
   }
 
@@ -160,7 +163,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f: Key, nzd: NonZeroDouble, d: Double) =>
       val protocol = hincrby(k, f, nzd)
       assertEquals(protocol.encode, Arr(Bulk("HINCRBYFLOAT"), Bulk(k), Bulk(f), Bulk(nzd)))
-      assertEquals(protocol.decode(Bulk(d)), d)
+      assertEquals(protocol.decodeRESP2(Bulk(d)), d)
     }
   }
 
@@ -168,7 +171,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, ks: List[Key]) =>
       val protocol = hkeys(k)
       assertEquals(protocol.encode, Arr(Bulk("HKEYS"), Bulk(k)))
-      assertEquals(protocol.decode(Arr(ks.map(Bulk(_)))), ks)
+      assertEquals(protocol.decodeRESP2(Arr(ks.map(Bulk(_)))), ks)
     }
   }
 
@@ -176,7 +179,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, nni: NonNegInt) =>
       val protocol = hlen(k)
       assertEquals(protocol.encode, Arr(Bulk("HLEN"), Bulk(k)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -184,7 +187,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f: Key, i: Int) =>
       val protocol = hmget[Int](k, f)
       assertEquals(protocol.encode, Arr(Bulk("HMGET"), Bulk(k), Bulk(f)))
-      assertEquals(protocol.decode(Arr(Bulk(i))), i)
+      assertEquals(protocol.decodeRESP2(Arr(Bulk(i))), i)
     }
   }
 
@@ -192,7 +195,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f1: Key, f2: Key, i: Int, s: String) =>
       val protocol = hmget[Int, String](k, f1, f2)
       assertEquals(protocol.encode, Arr(Bulk("HMGET"), Bulk(k), Bulk(f1), Bulk(f2)))
-      assertEquals(protocol.decode(Arr(Bulk(i), Bulk(s))), i -> s)
+      assertEquals(protocol.decodeRESP2(Arr(Bulk(i), Bulk(s))), i -> s)
     }
   }
 
@@ -208,7 +211,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f1: Key, i: Int, f2: Key, s: String) =>
       val protocol = hmset(k, (f1 -> i) *: (f2 -> s) *: EmptyTuple)
       assertEquals(protocol.encode, Arr(Bulk("HMSET"), Bulk(k), Bulk(f1), Bulk(i), Bulk(f2), Bulk(s)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -216,7 +219,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, baz: Baz) =>
       val protocol = hmset(k, baz)
       assertEquals(protocol.encode, Arr(Bulk("HMSET"), Bulk(k), Bulk("f1"), Bulk(baz.f1), Bulk("f2"), Bulk(baz.f2)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 
@@ -224,7 +227,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, nnl: NonNegLong, skv: ScanKV) =>
       val protocol = hscan(k, nnl)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl)))
-      assertEquals(protocol.decode(scanKVToArr(skv)), skv)
+      assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
     }
   }
 
@@ -232,7 +235,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, nnl: NonNegLong, g: GlobPattern, skv: ScanKV) =>
       val protocol = hscan(k, nnl, g)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl), Bulk("MATCH"), Bulk(g)))
-      assertEquals(protocol.decode(scanKVToArr(skv)), skv)
+      assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
     }
   }
 
@@ -240,7 +243,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, nnl: NonNegLong, pi: PosInt, skv: ScanKV) =>
       val protocol = hscan(k, nnl, pi)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl), Bulk("COUNT"), Bulk(pi)))
-      assertEquals(protocol.decode(scanKVToArr(skv)), skv)
+      assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
     }
   }
 
@@ -248,7 +251,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, nnl: NonNegLong, g: GlobPattern, pi: PosInt, skv: ScanKV) =>
       val protocol = hscan(k, nnl, g, pi)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl), Bulk("MATCH"), Bulk(g), Bulk("COUNT"), Bulk(pi)))
-      assertEquals(protocol.decode(scanKVToArr(skv)), skv)
+      assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
     }
   }
 
@@ -256,7 +259,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f: Key, v: Int, b: Boolean) =>
       val protocol = hset(k, f, v)
       assertEquals(protocol.encode, Arr(Bulk("HSET"), Bulk(k), Bulk(f), Bulk(v)))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -264,7 +267,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f: Key, v: Int, b: Boolean) =>
       val protocol = hsetnx(k, f, v)
       assertEquals(protocol.encode, Arr(Bulk("HSETNX"), Bulk(k), Bulk(f), Bulk(v)))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -272,7 +275,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, f: Key, nni: NonNegInt) =>
       val protocol = hstrlen(k, f)
       assertEquals(protocol.encode, Arr(Bulk("HSTRLEN"), Bulk(k), Bulk(f)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -280,7 +283,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, is: List[Int]) =>
       val protocol = hvals[Int](k)
       assertEquals(protocol.encode, Arr(Bulk("HVALS"), Bulk(k)))
-      assertEquals(protocol.decode(Arr(is.map(Bulk(_)))), is)
+      assertEquals(protocol.decodeRESP2(Arr(is.map(Bulk(_)))), is)
     }
   }
 
@@ -290,7 +293,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, fvs: OneOrMore[(Key, Int)], nni: NonNegInt) =>
       val protocol = hset(k, fvs)
       assertEquals(protocol.encode, Arr(Bulk("HSET") :: Bulk(k) :: fvs.value.flatMap { case (f, v) => List(Bulk(f), Bulk(v)) }))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 
@@ -298,8 +301,8 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, c: NonZeroInt, fvs: List[(Key, Int)]) =>
       val protocol = hrandfieldswithvalues[Int](k, c)
       assertEquals(protocol.encode, Arr(Bulk("HRANDFIELD"), Bulk(k), Bulk(c), Bulk("WITHVALUES")))
-      assertEquals(protocol.decode(Arr(fvs.flatMap { case (f, v) => List(Bulk(f), Bulk(v)) })), fvs)
-      assertEquals(hrandfield(k).decode(NullBulk), None)
+      assertEquals(protocol.decodeRESP2(Arr(fvs.flatMap { case (f, v) => List(Bulk(f), Bulk(v)) })), fvs)
+      assertEquals(hrandfield(k).decodeRESP2(NullBulk), None)
     }
   }
 
@@ -309,7 +312,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
       val protocol = hexpire(k, s, HashExpireCondition.gt, fs)
       assertEquals(protocol.encode, Arr(Bulk("HEXPIRE") :: Bulk(k) :: Bulk(s) :: Bulk("GT") :: fields(fs)))
       assertEquals(
-        protocol.decode(Arr(Num(-2L), Num(0L), Num(1L), Num(2L))),
+        protocol.decodeRESP2(Arr(Num(-2L), Num(0L), Num(1L), Num(2L))),
         Seq(HashNoField, HashFieldNotSet, HashFieldSet, HashFieldDeleted)
       )
     }
@@ -319,9 +322,9 @@ abstract class HashPSpec extends BaseSpec with HashP {
     import hashtypes.*
     forAll { (k: Key, fs: OneOrMoreKeys, n: NonNegLong) =>
       assertEquals(httl(k, fs).encode, Arr(Bulk("HTTL") :: Bulk(k) :: fields(fs)))
-      assertEquals(httl(k, fs).decode(Arr(Num(-2L), Num(-1L), Num(n.value))), Seq(HashNoField, HashNoExpire, HashFieldExpireAfter(n)))
-      assertEquals(hpexpiretime(k, fs).decode(Arr(Num(-1L), Num(n.value))), Seq(HashNoExpire, HashFieldExpireAt(n)))
-      assertEquals(hpersist(k, fs).decode(Arr(Num(-2L), Num(-1L), Num(1L))), Seq(HashNoField, HashNoExpire, HashFieldPersisted))
+      assertEquals(httl(k, fs).decodeRESP2(Arr(Num(-2L), Num(-1L), Num(n.value))), Seq(HashNoField, HashNoExpire, HashFieldExpireAfter(n)))
+      assertEquals(hpexpiretime(k, fs).decodeRESP2(Arr(Num(-1L), Num(n.value))), Seq(HashNoExpire, HashFieldExpireAt(n)))
+      assertEquals(hpersist(k, fs).decodeRESP2(Arr(Num(-2L), Num(-1L), Num(1L))), Seq(HashNoField, HashNoExpire, HashFieldPersisted))
     }
   }
 
@@ -329,7 +332,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, fs: OneOrMoreKeys, s: PosLong, ovs: List[Option[Int]]) =>
       val protocol = hgetex[Int](k, StringP.Expiry.seconds(s), fs)
       assertEquals(protocol.encode, Arr(Bulk("HGETEX") :: Bulk(k) :: Bulk("EX") :: Bulk(s) :: fields(fs)))
-      assertEquals(protocol.decode(Arr(ovs.map(_.fold(NullBulk: GenBulk)(Bulk(_))))), ovs)
+      assertEquals(protocol.decodeRESP2(Arr(ovs.map(_.fold(NullBulk: GenBulk)(Bulk(_))))), ovs)
       assertEquals(hgetdel[Int](k, fs).encode, Arr(Bulk("HGETDEL") :: Bulk(k) :: fields(fs)))
     }
   }
@@ -345,7 +348,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
             fvs.value.flatMap { case (f, v) => List(Bulk(f), Bulk(v)) }
         )
       )
-      assertEquals(protocol.decode(Num(if (b) 1L else 0L)), b)
+      assertEquals(protocol.decodeRESP2(Num(if (b) 1L else 0L)), b)
     }
   }
 
@@ -361,7 +364,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
     forAll { (k: Key, c: NonNegLong, fs: List[Key]) =>
       val protocol = hscannovalues(k, c)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(c), Bulk("NOVALUES")))
-      assertEquals(protocol.decode(Arr(Bulk(0L), Arr(fs.map(Bulk(_))))), Scan(NonNegLong(0L), Some(fs)))
+      assertEquals(protocol.decodeRESP2(Arr(Bulk(0L), Arr(fs.map(Bulk(_))))), Scan(NonNegLong(0L), Some(fs)))
     }
   }
 
@@ -371,19 +374,19 @@ abstract class HashPSpec extends BaseSpec with HashP {
       val reply    = Arr(Num(1L))
       val expected = Seq(HashFieldSet)
       assertEquals(hexpireat(k, t, fs).encode, Arr(Bulk("HEXPIREAT") :: Bulk(k) :: Bulk(t) :: fields(fs)))
-      assertEquals(hexpireat(k, t, fs).decode(reply), expected)
+      assertEquals(hexpireat(k, t, fs).decodeRESP2(reply), expected)
       assertEquals(
         hexpireat(k, t, HashExpireCondition.nx, fs).encode,
         Arr(Bulk("HEXPIREAT") :: Bulk(k) :: Bulk(t) :: Bulk("NX") :: fields(fs))
       )
-      assertEquals(hexpireat(k, t, HashExpireCondition.nx, fs).decode(reply), expected)
+      assertEquals(hexpireat(k, t, HashExpireCondition.nx, fs).decodeRESP2(reply), expected)
       assertEquals(hpexpire(k, t, fs).encode, Arr(Bulk("HPEXPIRE") :: Bulk(k) :: Bulk(t) :: fields(fs)))
-      assertEquals(hpexpire(k, t, fs).decode(reply), expected)
+      assertEquals(hpexpire(k, t, fs).decodeRESP2(reply), expected)
       assertEquals(
         hpexpire(k, t, HashExpireCondition.xx, fs).encode,
         Arr(Bulk("HPEXPIRE") :: Bulk(k) :: Bulk(t) :: Bulk("XX") :: fields(fs))
       )
-      assertEquals(hpexpire(k, t, HashExpireCondition.xx, fs).decode(reply), expected)
+      assertEquals(hpexpire(k, t, HashExpireCondition.xx, fs).decodeRESP2(reply), expected)
     }
   }
 
@@ -395,7 +398,31 @@ abstract class HashPSpec extends BaseSpec with HashP {
     assertEquals(hscannovalues(k, c, g).encode, bulks("HSCAN", "k", "5", "MATCH", "a*", "NOVALUES"))
     assertEquals(hscannovalues(k, c, n).encode, bulks("HSCAN", "k", "5", "COUNT", "2", "NOVALUES"))
     assertEquals(hscannovalues(k, c, g, n).encode, bulks("HSCAN", "k", "5", "MATCH", "a*", "COUNT", "2", "NOVALUES"))
-    assertEquals(hscannovalues(k, c, g).decode(reply), scan)
-    assertEquals(hscannovalues(k, c, g, n).decode(reply), scan)
+    assertEquals(hscannovalues(k, c, g).decodeRESP2(reply), scan)
+    assertEquals(hscannovalues(k, c, g, n).decodeRESP2(reply), scan)
+  }
+
+  test("The Hash protocol reads the replies RESP3 sends, which only it sends") {
+    val k = Key("k")
+    val f = Key("f")
+    val v = RESPVersion.RESP3
+    assertEquals(hget[String](k, f).decode(NullReply, v), None)
+    assertEquals(
+      hgetall[Map[Key, String]](k).decode(Dict(List(Bulk("a") -> Bulk("1"), Bulk("b") -> Bulk("2"))), v),
+      Map(Key("a") -> "1", Key("b") -> "2")
+    )
+    assertEquals(
+      hgetall[HashPSpecUser](k).decode(Dict(List(Bulk("name") -> Bulk("ada"), Bulk("age") -> Bulk("36"))), v),
+      HashPSpecUser("ada", 36, None)
+    )
+    assertEquals(
+      hmget[Int *: Option[String] *: EmptyTuple](k, OneOrMoreKeys.unsafeFrom(List(f, k))).decode(Arr(Bulk("1"), NullReply), v),
+      1 *: None *: EmptyTuple
+    )
+    assertEquals(hrandfield(k).decode(NullReply, v), None)
+    assertEquals(
+      hrandfieldswithvalues[Int](k, NonZeroInt(2)).decode(Arr(Arr(Bulk("a"), Bulk("1")), Arr(Bulk("b"), Bulk("2"))), v),
+      Seq(Key("a") -> 1, Key("b") -> 2)
+    )
   }
 }

@@ -42,7 +42,7 @@ final class RedisClientReleaseSpec extends CatsEffectSuite {
     val slow = FakeRedisServer((_, requests) => requests.evalMap(_ => IO.sleep(1.milli).as(bulk("v"))))
     slow.use { port =>
       (1 to 30).toList.traverse_ { round =>
-        RedisClient[IO].to("127.0.0.1", port).allocated.flatMap { case (client, close) =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).allocated.flatMap { case (client, close) =>
           val sends = (1 to 200).toList.parTraverse(_ => client.send(get[String]("k"), 20.seconds).attempt.map(_.flatten))
           (sends, IO.sleep((round % 10).millis) >> close).parTupled.timed.map { case (took, (results, _)) =>
             val timedOut = results.count(_.left.exists(_.isInstanceOf[RequestTimedOut[?]]))
@@ -59,7 +59,7 @@ final class RedisClientReleaseSpec extends CatsEffectSuite {
     val silent = FakeRedisServer((_, requests) => requests.drain ++ Stream.never[IO])
     silent.use { port =>
       (1 to 30).toList.traverse_ { round =>
-        RedisClient[IO].dedicated("127.0.0.1", port).allocated.flatMap { case (client, close) =>
+        RedisClient[IO].dedicated("127.0.0.1", port, cluster = ClusterMode.Standalone).allocated.flatMap { case (client, close) =>
           val keys = OneOrMoreKeys.unsafeFrom(List(Key("k")))
           client.send(blocking.forever.blpop[String](keys)).start.flatMap { waiting =>
             IO.sleep(50.millis) >> (waiting.cancel, IO.sleep((round % 5).millis) >> close).parTupled.void

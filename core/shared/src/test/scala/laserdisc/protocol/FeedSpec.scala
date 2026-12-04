@@ -115,6 +115,54 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
     assert(feed.message(Arr(Bulk("message"), Bulk("__redis__:invalidate"), Arr(Num(1L)))).isLeft)
   }
 
+  test("Each feed skips its own confirmations, and the invalidations feed what's on another channel") {
+    assertEquals(
+      psubscribe[String](OneOrMore.unsafeFrom(List(GlobPattern("a*")))).message(Arr(Bulk("psubscribe"), Bulk("a*"), Num(1L))),
+      None
+    )
+    val shard = ssubscribe[String](keys)
+    assertEquals(shard.message(Arr(Bulk("ssubscribe"), Bulk("a"), Num(1L))), None)
+    assert(shard.message(bulks("message", "a", "m")).isLeft)
+    val invalidations = redis_6_2.client.invalidations
+    assertEquals(invalidations.message(Arr(Bulk("subscribe"), Bulk("__redis__:invalidate"), Num(1L))), None)
+    assertEquals(monitor.confirmed(Str("QUEUED")), None)
+    assertEquals(monitor.message(Str("OK")), None)
+  }
+
+  test("A reader that throws makes the message unreadable, not the stream fail") {
+    val boom                               = new IllegalStateException("boom")
+    implicit val throwing: Read[Bulk, Int] = Read.infallible(_ => throw boom)
+    val message                            = bulks("message", "a", "1")
+    assertEquals(subscribe[Int](keys).received(message), Some(Left(Feed.Unreadable(boom, message))))
+  }
+
+  test("A PONG on a subscribed connection is told apart from a message") {
+    assert(Feed.isPong(bulks("pong", "")))
+    assert(!Feed.isPong(bulks("pong", "x")))
+    assert(!Feed.isPong(Str("PONG")))
+  }
+
+  test("A tracking notice under RESP3 reads its keys, or that all of them changed, and leaves other pushes alone") {
+    val everything: Option[Either[Feed.Unreadable, Feed.Invalidation]] = Some(Right(Feed.Invalidation.Everything))
+    assertEquals(Feed.invalidation(Push(List(Bulk("invalidate"), NullReply))), everything)
+    assertEquals(Feed.invalidation(Push(List(Bulk("invalidate"), NullBulk))), everything)
+    assertEquals(Feed.invalidation(Push(List(Bulk("invalidate"), NilArr))), everything)
+    assertEquals(
+      Feed.invalidation(Push(List(Bulk("invalidate"), bulks("a", "b")))),
+      Some(Right(Feed.Invalidation.Keys(Seq(Key("a"), Key("b")))))
+    )
+    val numberKey = Push(List(Bulk("invalidate"), Arr(Num(1L))))
+    assertEquals(Feed.invalidation(numberKey).flatMap(_.left.toOption).map(_.message), Some(numberKey))
+    val noKeys = Push(List(Bulk("invalidate"), Num(1L)))
+    assertEquals(Feed.invalidation(noKeys).flatMap(_.left.toOption).map(_.message), Some(noKeys))
+    assertEquals(Feed.invalidation(Push(List(Bulk("message"), Bulk("c"), Bulk("m")))), None)
+  }
+
+  test("The monitor feed reads a bell and a backspace in an argument, and refuses a line whose arguments aren't quoted") {
+    assertEquals(Feed.monitorArguments("\"\\a\\b\""), Some(List("\u0007\b")))
+    assert(monitor.message(Str("""1793945914.511813 [0 172.17.0.1:52012] SET k 1""")).isLeft)
+  }
+
   test("CLIENT TRACKING sends its options, and CLIENT TRACKINGINFO and GETREDIR read where the notices go") {
     val c  = redis_6_2.client
     val o  = redis_6_2.servertypes.trackingOptions
@@ -129,15 +177,15 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
     assertEquals(c.trackingoff.encode, bulks("CLIENT", "TRACKING", "OFF"))
     assertEquals(c.caching(true).encode, bulks("CLIENT", "CACHING", "YES"))
     assertEquals(c.caching(false).encode, bulks("CLIENT", "CACHING", "NO"))
-    assertEquals(c.getredir.decode(Num(-1L)), None)
-    assertEquals(c.getredir.decode(Num(0L)), None)
-    assertEquals(c.getredir.decode(Num(5L)), Some(id))
+    assertEquals(c.getredir.decodeRESP2(Num(-1L)), None)
+    assertEquals(c.getredir.decodeRESP2(Num(0L)), None)
+    assertEquals(c.getredir.decodeRESP2(Num(5L)), Some(id))
     assertEquals(
-      c.trackinginfo.decode(Arr(Bulk("flags"), bulks("on", "bcast"), Bulk("redirect"), Num(5L), Bulk("prefixes"), bulks("a"))),
+      c.trackinginfo.decodeRESP2(Arr(Bulk("flags"), bulks("on", "bcast"), Bulk("redirect"), Num(5L), Bulk("prefixes"), bulks("a"))),
       ServerP.TrackingInfo(Seq("on", "bcast"), Some(id), Seq("a"))
     )
     assertEquals(
-      c.trackinginfo.decode(Arr(Bulk("flags"), bulks("off"), Bulk("redirect"), Num(-1L), Bulk("prefixes"), Arr(Nil))).map(_.redirect),
+      c.trackinginfo.decodeRESP2(Arr(Bulk("flags"), bulks("off"), Bulk("redirect"), Num(-1L), Bulk("prefixes"), Arr(Nil))).map(_.redirect),
       None
     )
   }
@@ -153,17 +201,17 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
       )
     // Dragonfly sends no modules, and Redis and Valkey always do, with each module's path and arguments from Redis 7.0
     assertEquals(
-      dragonfly_2_0.hello.decode(fields(Bulk("dragonfly_version"), Bulk("df-v2.0.2"))),
+      dragonfly_2_0.hello.decodeRESP2(fields(Bulk("dragonfly_version"), Bulk("df-v2.0.2"))),
       ServerInspection.HelloOfCore("redis", "7.4.0", 2L, NonNegLong(1L), "standalone", "master", Map("dragonfly_version" -> "df-v2.0.2"))
     )
-    assert(h.hello.decode(fields(Bulk("dragonfly_version"), Bulk("df-v2.0.2"))).isLeft)
+    assert(h.hello.decodeRESP2(fields(Bulk("dragonfly_version"), Bulk("df-v2.0.2"))).isLeft)
     val module = Arr(Bulk("name"), Bulk("m"), Bulk("ver"), Num(1L), Bulk("path"), Bulk("/m"), Bulk("args"), Arr(Nil))
-    assertEquals(h.hello.decode(fields(Bulk("modules"), Arr(module))).map(_.modules), Seq(ServerInspection.ModuleInfoOf6_2("m", 1L)))
+    assertEquals(h.hello.decodeRESP2(fields(Bulk("modules"), Arr(module))).map(_.modules), Seq(ServerInspection.ModuleInfoOf6_2("m", 1L)))
     assertEquals(
-      redis_7_0.hello.decode(fields(Bulk("modules"), Arr(module))).map(_.modules),
+      redis_7_0.hello.decodeRESP2(fields(Bulk("modules"), Arr(module))).map(_.modules),
       Seq(ServerInspection.ModuleInfoOf7_0("m", 1L, "/m", Nil))
     )
-    assertEquals(redis_7_0.connection.hello.decode(fields(Bulk("modules"), Arr(Nil))).map(_.modules), Nil)
-    assert(compileErrors("dragonfly_2_0.hello.decode(fields()).map(_.modules)").nonEmpty)
+    assertEquals(redis_7_0.connection.hello.decodeRESP2(fields(Bulk("modules"), Arr(Nil))).map(_.modules), Nil)
+    assert(compileErrors("dragonfly_2_0.hello.decodeRESP2(fields()).map(_.modules)").nonEmpty)
   }
 }

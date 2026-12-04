@@ -32,5 +32,5 @@ class ProtocolBenchStr {
   private final val response = Str("OK")
 
   @Benchmark def encode(): RESP      = protocol(request).encode
-  @Benchmark def decode(): Maybe[OK] = protocol(request).decode(response)
+  @Benchmark def decode(): Maybe[OK] = protocol(request).decodeRESP2(response)
 }

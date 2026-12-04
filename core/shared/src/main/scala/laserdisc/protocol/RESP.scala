@@ -134,12 +134,75 @@ object Arr {
   final class AsTuple[T <: Tuple] private[protocol] (private[protocol] val elements: List[RESP])
 
   /** An array that starts like an [[AsTuple]] and goes on with any number of `E`s, to say how to read a reply like CLUSTER SLOTS' ranges,
-    * with a first and last slot and a master, then the replicas: `Arr.AsTupleThen[Num *: Num *: Node *: EmptyTuple, Node]`. It's read as
+    * with a first and last slot and a primary, then the replicas: `Arr.AsTupleThen[Num *: Num *: Node *: EmptyTuple, Node]`. It's read as
     * what's at the positions and a `Seq` of the rest. With `RESP` as `E`, it can also be read as what's at the positions alone, leaving out
     * what follows, for replies that newer versions add to, like SLOWLOG's entries
     */
   final class AsTupleThen[T <: Tuple, E] private[protocol] (private[protocol] val elements: List[RESP])
 }
+
+/** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#maps Maps]]: pairs of keys and values, in the order the server
+  * sent them. Protocol 2 sends the same as an [[Arr]] of keys and values one after the other
+  */
+final case class Dict(entries: List[(RESP, RESP)]) extends RESP
+
+object Dict {
+
+  /** A map whose keys are `K`s and whose values are `V`s, as for HGETALL under RESP3: `Dict.Of[Bulk, Bulk]`. It's read into what
+    * [[Arr.OfPairs]] of the same is, which is how RESP2 sends it
+    */
+  final class Of[K, V] private[protocol] (private[protocol] val entries: List[(RESP, RESP)])
+}
+
+/** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#sets Sets]]: elements that are all different, in the order the
+  * server sent them. Protocol 2 sends the same as an [[Arr]]
+  */
+final case class Uniq(elements: List[RESP]) extends RESP
+
+object Uniq {
+
+  /** A set whose elements are all `A`s, as for SMEMBERS under RESP3: `Uniq.Of[Bulk]`. It's read into a `Seq`, as [[Arr.Of]] is, which is
+    * how RESP2 sends it
+    */
+  final class Of[A] private[protocol] (private[protocol] val elements: List[RESP])
+}
+
+/** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#pushes Pushes]]: what the server sends without being asked, like a
+  * message of a channel subscribed to or a notice that a tracked key changed. It isn't the reply to any command
+  */
+final case class Push(elements: List[RESP]) extends RESP
+
+/** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#doubles Doubles]], which can be infinite or not a number. Protocol
+  * 2 sends a [[Bulk]] of its text instead
+  */
+final case class Dbl(value: Double) extends RESP
+object Dbl {
+
+  /** A double as Redis writes it: infinite ones as inf and -inf, and whole ones without a fraction, the same on every platform */
+  private[laserdisc] final def text(d: Double): String =
+    if (d.isNaN) "nan"
+    else if (d.isPosInfinity) "inf"
+    else if (d.isNegInfinity) "-inf"
+    else Numbers.show(d)
+}
+
+/** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#booleans Booleans]] */
+final case class Bool(value: Boolean) extends RESP
+
+/** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#big-numbers Big numbers]], for integers that don't fit in a
+  * [[Num]]
+  */
+final case class BigNum(value: BigInt) extends RESP
+
+/** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#nulls Null]], the one null of protocol 3, where protocol 2 sends a
+  * [[NullBulk]] or a [[NilArr]]
+  */
+case object NullReply extends RESP
+
+/** RESP3 [[https://redis.io/docs/latest/develop/reference/protocol-spec/#verbatim-strings Verbatim strings]]: text, with what kind of text
+  * it is, like `txt` or `mkd`. Protocol 2 sends a [[Bulk]] of the text instead
+  */
+final case class Verbatim(format: String, value: String) extends RESP
 
 sealed trait RESPCodecs extends BitVectorSyntax {
   protected final val utf8Codec           = new LenientStringCodec(UTF_8)
@@ -149,6 +212,16 @@ sealed trait RESPCodecs extends BitVectorSyntax {
   protected final val colon: BitVector    = hex"3a".bits
   protected final val dollar: BitVector   = hex"24".bits
   protected final val star: BitVector     = hex"2a".bits
+  protected final val percent: BitVector  = hex"25".bits
+  protected final val tilde: BitVector    = hex"7e".bits
+  protected final val greater: BitVector  = hex"3e".bits
+  protected final val pipe: BitVector     = hex"7c".bits
+  protected final val comma: BitVector    = hex"2c".bits
+  protected final val hash: BitVector     = hex"23".bits
+  protected final val paren: BitVector    = hex"28".bits
+  protected final val under: BitVector    = hex"5f".bits
+  protected final val bang: BitVector     = hex"21".bits
+  protected final val equal: BitVector    = hex"3d".bits
   protected final val crlf: BitVector     = ByteVector(CR_CH.toByte, LF_CH.toByte).bits
   protected final val minusOne: BitVector = hex"2d31".bits
   protected final val zero: BitVector     = hex"30".bits
@@ -175,11 +248,13 @@ sealed trait RESPCodecs extends BitVectorSyntax {
   // overflow the arithmetic that finds where the reply ends
   private[protocol] final val MaxSize: Long = Int.MaxValue.toLong
 
-  // the most bytes a line can have, from the byte that starts it: a size or a number has at most 20 digits and a sign, while a status or
-  // an error can be as long as a script makes it, so it has a bulk string's limit
-  private[protocol] final val MaxNumberLine: Long        = 32L
-  private[protocol] final def maxLine(first: Byte): Long =
-    if (first == dollar.toByte() || first == star.toByte() || first == colon.toByte()) MaxNumberLine else MaxSize
+  // the most bytes a line can have, from the byte that starts it: a size or a number has at most 20 digits and a sign, and a double, a
+  // boolean or a null fewer characters still, while a status, an error or a big number can be as long as the server makes it, so it has a
+  // bulk string's limit
+  private[protocol] final val MaxNumberLine: Long = 32L
+  private final val numberLines: Set[Byte]        =
+    List(dollar, star, colon, percent, tilde, greater, pipe, bang, equal, comma, hash, under).map(_.toByte()).toSet
+  private[protocol] final def maxLine(first: Byte): Long = if (numberLines(first)) MaxNumberLine else MaxSize
 
   // the most arrays a reply can nest: decoding goes one level deeper on the stack for each, and no reply nests more than a handful
   private[protocol] final val MaxDepth: Int = 128
@@ -188,7 +263,7 @@ sealed trait RESPCodecs extends BitVectorSyntax {
   private final val crlfTerminatedLongCodec: Codec[Long]     = {
     @inline def parseLong(s: String) =
       Numbers.toLong(s).fold[Attempt[Long]](Attempt.failure(SErr(s"Expected long but found $s")))(Attempt.successful)
-    crlfTerminatedStringCodec.narrow(parseLong(_), _.toString)
+    crlfTerminatedStringCodec.narrow(parseLong(_), Show[Long].show)
   }
   private final val strCodec: Codec[Str]      = crlfTerminatedStringCodec.xmap[Str](Str.apply, _.value)
   private final val errCodec: Codec[Err]      = crlfTerminatedStringCodec.xmap[Err](Err.apply, _.message)
@@ -245,6 +320,82 @@ sealed trait RESPCodecs extends BitVectorSyntax {
     override final def decode(bits: BitVector): Attempt[DecodeResult[GenArr]] = decoder.decode(bits)
   }
 
+  // protocol 3: the size of what follows, which is never missing, or the bytes of a blob error or of a verbatim string
+  private final def sizeOf(what: String): Codec[Long] =
+    crlfTerminatedLongCodec.exmap(
+      size => if (size >= 0) Attempt.successful(size) else Attempt.failure(General(s"failed to decode $what of size $size", List("size"))),
+      size => Attempt.successful(size)
+    )
+  private final def sizedBytesCodec(what: String): Codec[ByteVector] = new Codec[ByteVector] {
+    private final val size                                                        = sizeOf(what)
+    override final def sizeBound: SizeBound                                       = SizeBound.unknown
+    override final def encode(bytes: ByteVector): Attempt[BitVector]              = size.encode(bytes.size).map(_ ++ bytes.bits ++ crlf)
+    override final def decode(bits: BitVector): Attempt[DecodeResult[ByteVector]] =
+      size.decode(bits).flatMap(r => fixedSizeBytes(r.value + crlfBytesSize, crlfTerminatedCodec(bytes, r.value)).decode(r.remainder))
+  }
+  private final def elementsCodec(what: String, perElement: Int): Codec[List[RESP]] = new Codec[List[RESP]] {
+    private final val size                                       = sizeOf(what)
+    override final def sizeBound: SizeBound                      = SizeBound.unknown
+    override final def encode(v: List[RESP]): Attempt[BitVector] =
+      size.encode(v.size.toLong / perElement).flatMap(s => ScodecCompat.encodeList(respCodec)(v).map(s ++ _))
+    override final def decode(bits: BitVector): Attempt[DecodeResult[List[RESP]]] =
+      size.decode(bits).flatMap { r =>
+        val count = r.value * perElement
+        if (count == 0L) Attempt.successful(DecodeResult(Nil, r.remainder))
+        else
+          ScodecCompat.decodeList(respCodec, Some(count.toInt))(r.remainder).flatMap { decoded =>
+            if (decoded.value.size == count) Attempt.successful(decoded)
+            else Attempt.failure(SErr(s"Insufficient number of elements: decoded ${decoded.value.size} instead of $count"))
+          }
+      }
+  }
+  private final val dictCodec: Codec[Dict] = elementsCodec("map", 2).xmap[Dict](
+    elements => Dict(elements.grouped(2).collect { case k :: v :: Nil => k -> v }.toList),
+    _.entries.flatMap { case (k, v) => List(k, v) }
+  )
+  private final val uniqCodec: Codec[Uniq] = elementsCodec("set", 1).xmap[Uniq](Uniq.apply, _.elements)
+  private final val pushCodec: Codec[Push] = elementsCodec("push", 1).xmap[Push](Push.apply, _.elements)
+  private final val dblCodec: Codec[Dbl]   = crlfTerminatedStringCodec.narrow(
+    s => Numbers.toDouble(s).fold[Attempt[Dbl]](Attempt.failure(SErr(s"Expected double but found $s")))(d => Attempt.successful(Dbl(d))),
+    dbl => Dbl.text(dbl.value)
+  )
+  private final val boolCodec: Codec[Bool] = crlfTerminatedStringCodec.narrow(
+    {
+      case "t"   => Attempt.successful(Bool(true))
+      case "f"   => Attempt.successful(Bool(false))
+      case other => Attempt.failure(SErr(s"Expected t or f but found $other"))
+    },
+    b => if (b.value) "t" else "f"
+  )
+  private final val bigNumCodec: Codec[BigNum] = {
+    def parseBigNum(s: String): Attempt[BigNum] =
+      try Attempt.successful(BigNum(BigInt(s)))
+      catch { case _: NumberFormatException => Attempt.failure(SErr(s"Expected big number but found $s")) }
+    crlfTerminatedStringCodec.narrow(parseBigNum(_), n => Show[BigInt].show(n.value))
+  }
+  private final val nullCodec: Codec[NullReply.type] = crlfTerminatedStringCodec.narrow(
+    s => if (s.isEmpty) Attempt.successful(NullReply) else Attempt.failure(SErr(s"Expected nothing after _ but found $s")),
+    _ => ""
+  )
+  private final val blobErrCodec: Codec[Err] =
+    sizedBytesCodec("blob error").xmap[Err](b => Err(new String(b.toArray, UTF_8)), e => ByteVector.view(e.message.getBytes(UTF_8)))
+  private final val verbatimCodec: Codec[Verbatim] = sizedBytesCodec("verbatim string").exmap[Verbatim](
+    b => {
+      val text = new String(b.toArray, UTF_8)
+      if (text.length >= 4 && text.charAt(3) == ':') Attempt.successful(Verbatim(text.take(3), text.drop(4)))
+      else Attempt.failure(SErr(s"Expected a verbatim string to start with its format, like txt:, but found $text"))
+    },
+    v => Attempt.successful(ByteVector.view(s"${v.format}:${v.value}".getBytes(UTF_8)))
+  )
+  // attributes describe the value that follows them: they're read and left out, as no server sends them yet
+  private final val attributedCodec: Codec[RESP] = new Codec[RESP] {
+    private final val attributes                                            = elementsCodec("attribute", 2)
+    override final def sizeBound: SizeBound                                 = SizeBound.unknown
+    override final def encode(value: RESP): Attempt[BitVector]              = respCodec.encode(value)
+    override final def decode(bits: BitVector): Attempt[DecodeResult[RESP]] =
+      attributes.decode(bits).flatMap(r => respCodec.decode(r.remainder))
+  }
+
   implicit final val respCodec: Codec[RESP] = new Codec[RESP] {
     override final val sizeBound: SizeBound                    = SizeBound.unknown
     override final def encode(value: RESP): Attempt[BitVector] =
@@ -254,17 +405,35 @@ sealed trait RESPCodecs extends BitVectorSyntax {
         case num: Num      => numCodec.encode(num).map(colon ++ _)
         case bulk: GenBulk => bulkCodec.encode(bulk).map(dollar ++ _)
         case arr: GenArr   => arrCodec.encode(arr).map(star ++ _)
+        case dict: Dict    => dictCodec.encode(dict).map(percent ++ _)
+        case uniq: Uniq    => uniqCodec.encode(uniq).map(tilde ++ _)
+        case push: Push    => pushCodec.encode(push).map(greater ++ _)
+        case dbl: Dbl      => dblCodec.encode(dbl).map(comma ++ _)
+        case bool: Bool    => boolCodec.encode(bool).map(hash ++ _)
+        case big: BigNum   => bigNumCodec.encode(big).map(paren ++ _)
+        case NullReply     => nullCodec.encode(NullReply).map(under ++ _)
+        case v: Verbatim   => verbatimCodec.encode(v).map(equal ++ _)
       }
     override final def decode(bits: BitVector): Attempt[DecodeResult[RESP]] =
       bits.consumeThen(BitsInByte)(
         s => Attempt.failure(SErr(s)),
         {
-          case (`plus`, remainder)   => strCodec.decode(remainder)
-          case (`minus`, remainder)  => errCodec.decode(remainder)
-          case (`colon`, remainder)  => numCodec.decode(remainder)
-          case (`dollar`, remainder) => bulkCodec.decode(remainder)
-          case (`star`, remainder)   => arrCodec.decode(remainder)
-          case (other, _)            => Attempt.failure(SErr(s"unidentified RESP type (Hex: ${other.toHex})"))
+          case (`plus`, remainder)    => strCodec.decode(remainder)
+          case (`minus`, remainder)   => errCodec.decode(remainder)
+          case (`colon`, remainder)   => numCodec.decode(remainder)
+          case (`dollar`, remainder)  => bulkCodec.decode(remainder)
+          case (`star`, remainder)    => arrCodec.decode(remainder)
+          case (`percent`, remainder) => dictCodec.decode(remainder)
+          case (`tilde`, remainder)   => uniqCodec.decode(remainder)
+          case (`greater`, remainder) => pushCodec.decode(remainder)
+          case (`comma`, remainder)   => dblCodec.decode(remainder)
+          case (`hash`, remainder)    => boolCodec.decode(remainder)
+          case (`paren`, remainder)   => bigNumCodec.decode(remainder)
+          case (`under`, remainder)   => nullCodec.decode(remainder)
+          case (`bang`, remainder)    => blobErrCodec.decode(remainder)
+          case (`equal`, remainder)   => verbatimCodec.decode(remainder)
+          case (`pipe`, remainder)    => attributedCodec.decode(remainder)
+          case (other, _)             => Attempt.failure(SErr(s"unidentified RESP type (Hex: ${other.toHex})"))
         }
       )
     override final val toString: String = "RESP"
@@ -286,29 +455,52 @@ object RESPDecErr {
     * the rest, however big the reply is
     */
   private[laserdisc] final def shown(a: Any): String = {
-    val out                                        = new java.lang.StringBuilder
-    def full: Boolean                              = out.length > MaxLength
-    def add(s: String): Unit                       = if (!full) { out.append(s, 0, math.min(s.length, MaxLength + 1 - out.length)); () }
-    def wrapped(name: String, inner: =>Unit): Unit = { add(s"$name("); inner; add(")") }
-    def go(a: Any): Unit                           =
+    val out                  = new java.lang.StringBuilder
+    def full: Boolean        = out.length > MaxLength
+    def add(s: String): Unit =
+      if (!full) {
+        out.append(s, 0, math.min(s.length, MaxLength + 1 - out.length))
+        ()
+      }
+    def wrapped(name: String, inner: =>Unit): Unit = {
+      add(s"$name(")
+      inner
+      add(")")
+    }
+    def all[A](elements: List[A])(one: A => Unit): Unit = {
+      val each = elements.iterator
+      if (each.hasNext) one(each.next())
+      while (!full && each.hasNext) {
+        add(COMMA)
+        one(each.next())
+      }
+    }
+    def entry(pair: (RESP, RESP)): Unit = {
+      val (key, value) = pair
+      go(key)
+      add(" -> ")
+      go(value)
+    }
+    def go(a: Any): Unit =
       if (!full) a match {
-        case bulk: Bulk    => wrapped("Bulk", add(new String(bulk.bytes.take(MaxLength.toLong + 1L).toArray, UTF_8)))
-        case Arr(elements) =>
-          wrapped(
-            "Arr", {
-              val each = elements.iterator
-              if (each.hasNext) go(each.next())
-              while (!full && each.hasNext) { add(COMMA); go(each.next()) }
-            }
-          )
-        case Str(value)    => wrapped("Str", add(value))
-        case Err(message)  => wrapped("Err", add(message))
-        case one: OneOf[?] => go(one.value)
-        case text: String  => add(text)
-        case other         => add(other.toString)
+        case bulk: Bulk             => wrapped("Bulk", add(new String(bulk.bytes.take(MaxLength.toLong + 1L).toArray, UTF_8)))
+        case Arr(elements)          => wrapped("Arr", all(elements)(go))
+        case Uniq(elements)         => wrapped("Uniq", all(elements)(go))
+        case Push(elements)         => wrapped("Push", all(elements)(go))
+        case Dict(pairs)            => wrapped("Dict", all(pairs)(entry))
+        case Verbatim(format, text) => wrapped("Verbatim", all(List(format, text))(add))
+        case Str(value)             => wrapped("Str", add(value))
+        case Err(message)           => wrapped("Err", add(message))
+        case one: OneOf[?]          => go(one.value)
+        case text: String           => add(text)
+        case other                  => add(other.toString)
       }
     go(a)
-    if (full) { out.setLength(MaxLength); out.append('…'); () }
+    if (full) {
+      out.setLength(MaxLength)
+      out.append('…')
+      ()
+    }
     out.toString
   }
 }
@@ -325,6 +517,17 @@ sealed trait RESPFunctions { this: RESPCodecs =>
   private final val colonByte  = colon.toByte()
   private final val dollarByte = dollar.toByte()
   private final val starByte   = star.toByte()
+  // protocol 3
+  private final val percentByte = percent.toByte()
+  private final val tildeByte   = tilde.toByte()
+  private final val greaterByte = greater.toByte()
+  private final val pipeByte    = pipe.toByte()
+  private final val commaByte   = comma.toByte()
+  private final val hashByte    = hash.toByte()
+  private final val parenByte   = paren.toByte()
+  private final val underByte   = under.toByte()
+  private final val bangByte    = bang.toByte()
+  private final val equalByte   = equal.toByte()
 
   final val stateOf: BitVector => Either[String, State] = bits =>
     readDiscriminator(bits) { (_, _) =>
@@ -371,11 +574,12 @@ sealed trait RESPFunctions { this: RESPCodecs =>
       case _ if eol == -1L && isDiscriminator(buffer(from))                       => Right(Short(0L))
       case first if eol - from > MaxNumberLine && maxLine(first) == MaxNumberLine =>
         Left(s"Expected a line of at most $MaxNumberLine bytes")
-      case `plusByte` | `minusByte` | `colonByte` => Right(Finished(eol + crlfBytes.size))
-      case `dollarByte`                           =>
+      case `plusByte` | `minusByte` | `colonByte` | `commaByte` | `hashByte` | `parenByte` | `underByte` =>
+        Right(Finished(eol + crlfBytes.size))
+      case `dollarByte` | `bangByte` | `equalByte` =>
         sizeBetween(buffer, from + 1L, eol).flatMap {
-          case -1L              => Right(Finished(eol + crlfBytes.size))
-          case n if n < -1L     => Left(s"Expected a size of at least -1 but found $n")
+          case -1L if buffer(from) == dollarByte => Right(Finished(eol + crlfBytes.size))
+          case n if n < 0L      => Left(s"Expected a size of at least ${if (buffer(from) == dollarByte) -1 else 0} but found $n")
           case n if n > MaxSize => Left(s"Expected a size of at most $MaxSize but found $n")
           case n                =>
             val end = eol + crlfBytes.size + n + crlfBytes.size
@@ -388,6 +592,19 @@ sealed trait RESPFunctions { this: RESPCodecs =>
           case n if n > MaxSize => Left(s"Expected a size of at most $MaxSize but found $n")
           case n                => Right(Opened(eol + crlfBytes.size, n))
         }
+      // a map has a key and a value for each of its entries, and attributes come before the value they describe
+      case `tildeByte` | `greaterByte` | `percentByte` | `pipeByte` =>
+        sizeBetween(buffer, from + 1L, eol).flatMap {
+          case n if n < 0L      => Left(s"Expected a size of at least 0 but found $n")
+          case n if n > MaxSize => Left(s"Expected a size of at most $MaxSize but found $n")
+          case n                =>
+            val elements = buffer(from) match {
+              case `percentByte` => n * 2L
+              case `pipeByte`    => n * 2L + 1L
+              case _             => n
+            }
+            Right(if (elements == 0L) Finished(eol + crlfBytes.size) else Opened(eol + crlfBytes.size, elements))
+        }
       case _ =>
         val other = buffer.slice(from, from + 1L).bits
         Left(s"unidentified RESP type when checking the state: ${other.toUtf8} (${other.toHex})")
@@ -397,12 +614,16 @@ sealed trait RESPFunctions { this: RESPCodecs =>
   private final def isDiscriminator(byte: Byte): Boolean =
     byte match {
       case `plusByte` | `minusByte` | `colonByte` | `dollarByte` | `starByte` => true
-      case _                                                                  => false
+      case `percentByte` | `tildeByte` | `greaterByte` | `pipeByte` | `commaByte` | `hashByte` | `parenByte` | `underByte` | `bangByte` |
+          `equalByte` =>
+        true
+      case _ => false
     }
 
   private final def sizeBetween(buffer: ByteVector, from: Long, until: Long): Either[String, Long] = {
     val size = buffer.slice(from, until).decodeUtf8.fold(_ => "", identity)
-    Numbers.toLong(size).toRight(s"Expected long but found $size")
+    if (size == "?") Left("Found a streamed aggregate or string, of a size not given in advance, which LaserDisc doesn't read")
+    else Numbers.toLong(size).toRight(s"Expected long but found $size")
   }
 }
 

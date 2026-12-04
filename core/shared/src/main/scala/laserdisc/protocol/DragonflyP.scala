@@ -164,10 +164,10 @@ trait DragonflyP extends Features {
     * to `maxBurst` more, and each action counting as `quantity` of them (1 when not given)
     */
   final def clthrottle(key: Key, maxBurst: NonNegLong, count: PosLong, periodSeconds: PosLong): Single[Throttle] =
-    Protocol("CL.THROTTLE", key *: maxBurst *: count *: periodSeconds *: EmptyTuple).using(RESPRead.instance(DragonflyP.throttle))
+    Protocol("CL.THROTTLE", key *: maxBurst *: count *: periodSeconds *: EmptyTuple).as(using RESPRead.instance(DragonflyP.throttle))
   final def clthrottle(key: Key, maxBurst: NonNegLong, count: PosLong, periodSeconds: PosLong, quantity: NonNegLong): Single[Throttle] =
     Protocol("CL.THROTTLE", key *: maxBurst *: count *: periodSeconds *: quantity *: EmptyTuple)
-      .using(RESPRead.instance(DragonflyP.throttle))
+      .as(using RESPRead.instance(DragonflyP.throttle))
 
   /** Sets the expiry of fields of a hash, or members of a set */
   final def fieldexpire(key: Key, seconds: PosLong, fields: OneOrMoreKeys): Single[Seq[FieldExpireResult]] =
@@ -182,16 +182,16 @@ trait DragonflyP extends Features {
   final def prepend[A: Show](key: Key, value: A): Single[NonNegLong] =
     Protocol("PREPEND", key *: value *: EmptyTuple).as[Num, NonNegLong]
 
-  final val role: Single[Role] = Protocol("ROLE", EmptyTuple).using(RESPRead.instance(Role.roleRead))
+  final val role: Single[Role] = Protocol("ROLE", EmptyTuple).as(using RESPRead.instance(Role.roleRead))
 
   /** Takes over from the primary this server replicates, waiting for it up to `timeoutSeconds`. It isn't in Dragonfly's command reference
     */
   final def repltakeover(timeoutSeconds: PosInt): Single[OK] = Protocol("REPLTAKEOVER", timeoutSeconds).as[Str, OK]
 
   /** Deletes keys while going through them like SCAN, from cursor 0 until it replies 0 */
-  final def rm(cursor: NonNegLong): Single[Rm]                     = Protocol("RM", cursor).using(RESPRead.instance(DragonflyP.rm))
+  final def rm(cursor: NonNegLong): Single[Rm]                     = Protocol("RM", cursor).as(using RESPRead.instance(DragonflyP.rm))
   final def rm(cursor: NonNegLong, options: RmOptions): Single[Rm] =
-    Protocol("RM", cursor *: options.params *: EmptyTuple).using(RESPRead.instance(DragonflyP.rm))
+    Protocol("RM", cursor *: options.params *: EmptyTuple).as(using RESPRead.instance(DragonflyP.rm))
 
   /** Adds members to a set that each expire after `seconds`, and replies how many were added */
   final def saddex[A: Show](key: Key, seconds: PosLong, members: OneOrMore[A]): Single[NonNegLong] =

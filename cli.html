@@ -100,11 +100,42 @@
         <h1 id="command-line" class="title">Command line</h1>
         <p><code>laserdisc-cli</code> is an interactive prompt for sending commands to a server, like
         <code>redis-cli</code>.</p>
-        <p>From a checkout of this repository, start it with the server&#39;s host and port:</p>
+        <p>Start it with the server&#39;s host and port. With
+        <a href="https://get-coursier.io/">coursier</a>, it runs straight from its published
+        artifact:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span>cs launch io.laserdisc:laserdisc-cli_</span><span class="number-literal">3</span><span>:</span><span class="number-literal">0.7.5</span><span> -M laserdisc.cli.CLI -- localhost </span><span class="number-literal">6379</span></code></pre>
+        <p>From a checkout of this repository, run it with sbt:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span>sbt </span><span class="string-literal">&quot;cli/run localhost 6379&quot;</span></code></pre>
-        <p>On Scala.js, build it first, then start it with Node.js:</p>
+        <p>On Scala Native, run <code>cliNative/run</code> the same way. It needs
+        <a href="https://github.com/aws/s2n-tls">s2n-tls</a> installed, as with <code>brew install s2n</code>,
+        even without <code>--tls</code>: see <a href="platform-notes.html">Platform notes</a>. On Scala.js,
+        build it first, then start it with Node.js:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span>sbt </span><span class="string-literal">&quot;++3.9.0&quot;</span><span> cliJS/fastLinkJS
-node cli/.js/target/scala-</span><span class="number-literal">3.9.0</span><span>/laserdisc-cli-fastopt/main.js localhost </span><span class="number-literal">6379</span></code></pre>
+node cli/js/target/scala-</span><span class="number-literal">3.9.0</span><span>/laserdisc-cli-fastopt/main.js localhost </span><span class="number-literal">6379</span></code></pre>
+        <p>If the server needs a password, add <code>-a</code> (or <code>--password</code>) and the password
+        after the port, and <code>--user</code> and the user if there&#39;s one: <code>--user</code> needs a
+        password too. To use a database
+        other than 0, add <code>-n</code> (or <code>--database</code>) and its number:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span>sbt </span><span class="string-literal">&quot;cli/run localhost 6379 --user app -a secret -n 2&quot;</span></code></pre>
+        <p>Anyone on the same machine can see a password given this way in the list of
+        running programs. To keep it out of that list, set it in the <code>REDISCLI_AUTH</code>
+        environment variable instead, as with <code>redis-cli</code>:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="identifier">export</span><span> REDISCLI_AUTH=secret
+sbt </span><span class="string-literal">&quot;cli/run localhost 6379 --user app -n 2&quot;</span></code></pre>
+        <p>A password given with <code>-a</code> is used instead of <code>REDISCLI_AUTH</code>. A password or a
+        user can&#39;t start with <code>-</code> after <code>-a</code> or <code>--user</code>, so that a forgotten value
+        isn&#39;t taken from the next option; use <code>REDISCLI_AUTH</code> for a password that does.</p>
+        <p>If the server refuses the password or the database, the prompt shows why and
+        stops.</p>
+        <p>To connect with TLS, add <code>--tls</code>. The server&#39;s certificate then has to be
+        signed by an authority your system trusts, and be for the host you typed. If
+        your server&#39;s certificate comes from an authority of your own, add <code>--cacert</code>
+        and the file holding that authority&#39;s certificate, in PEM:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span>sbt </span><span class="string-literal">&quot;cli/run redis.internal 6380 --tls --cacert ca.pem&quot;</span></code></pre>
+        <p><code>--insecure</code> connects without checking the server&#39;s certificate at all. Use it
+        only to try things out: anyone between you and the server could pose as it.</p>
+        <p><code>--help</code> lists the options. A mistake in them shows what&#39;s wrong, followed by
+        the same list.</p>
         <p>Type a command and its arguments, separated by spaces, and press Enter:</p>
         <pre><code>localhost:6379&gt; SET greeting &quot;hello world&quot;
 &lt;&lt;&lt; OK - [1.20ms]
@@ -113,6 +144,33 @@ localhost:6379&gt; GET greeting
         <p>Each reply is shown the way <code>redis-cli</code> shows it, followed by how long it took.</p>
         <p>Arguments with spaces go in quotes. Double quotes understand escapes such as
         <code>\n</code>, <code>\t</code> and <code>\x41</code>. Single quotes take everything literally, except <code>\&#39;</code>.</p>
+        <p>Each command waits for its reply for as long as it takes, as with <code>redis-cli</code>.
+        Commands that block, such as <code>BLPOP</code>, wait on the server for as long as you
+        give them, and with a wait of 0, for as long as it takes:</p>
+        <pre><code>localhost:6379&gt; BLPOP jobs 0</code></pre>
+        <p>To stop waiting, press Ctrl-C. This also leaves the prompt.</p>
+        <p>Each command gets one reply on the same connection, so the prompt refuses the
+        commands that would break that:</p>
+        <ul>
+          <li><code>SUBSCRIBE</code>, <code>PSUBSCRIBE</code>, <code>SSUBSCRIBE</code> and <code>MONITOR</code>, as their messages keep
+          coming after the reply. To receive them, see <a href="subscribing.html">Subscribing</a>.</li>
+          <li><code>UNSUBSCRIBE</code>, <code>PUNSUBSCRIBE</code> and <code>SUNSUBSCRIBE</code>, as they reply once for each
+          channel.</li>
+          <li><code>SYNC</code>, <code>PSYNC</code> and <code>REPLCONF</code>, which are for replicas.</li>
+          <li><code>CLIENT REPLY OFF</code> and <code>CLIENT REPLY SKIP</code>, as the server would stop replying.</li>
+          <li><code>HELLO 3</code>, as the prompt reads replies in <a href="commands.html#replies">RESP2</a>, and
+          <code>HELLO 3</code> would switch to RESP3.</li>
+          <li><code>RESET</code>, as it would log out and go back to database 0.</li>
+          <li><code>QUIT</code>, as the server would close the connection.</li>
+          <li><code>AUTH</code>, <code>HELLO</code> with <code>AUTH</code>, and <code>SELECT</code>, as the prompt opens a new
+          connection if the server closes this one, and the new one wouldn&#39;t have them.
+          Use <code>-a</code>, <code>--user</code> and <code>-n</code> instead.</li>
+        </ul>
+        <p><code>MULTI</code>, <code>EXEC</code> and <code>WATCH</code> work as with <code>redis-cli</code>. If the connection is
+        replaced while a transaction or a watch is open, as when the server closes idle
+        clients, the server has dropped them. The commands you type next then fail
+        with <code>TransactionLost</code>, or <code>MULTI</code> with <code>WatchLost</code>, without being sent, until
+        <code>EXEC</code> or <code>DISCARD</code> ends the transaction, so that nothing runs outside it.</p>
         <p>To leave, press Ctrl-D.</p>
 
         

@@ -106,7 +106,8 @@
         can&#39;t be empty and a port can&#39;t be out of range. Mistakes in literal values are
         caught when your code compiles, and you choose the type each reply is read
         into.</p>
-        <p>LaserDisc works with Scala 2.12, 2.13 and 3.9 or newer, on Java 17 or newer.</p>
+        <p>LaserDisc works with Scala 2.12, 2.13 and 3.9 or newer, and on the JVM with Java
+        17 or newer.</p>
         <table>
           <thead>
             <tr>
@@ -120,7 +121,7 @@
           <tbody>
             <tr>
               <td><code>laserdisc-core</code></td>
-              <td>Commands and the Redis wire format</td>
+              <td>The commands, and how they&#39;re written and their replies read</td>
               <td>✓</td>
               <td>✓</td>
               <td>✓</td>
@@ -148,9 +149,11 @@
             </tr>
           </tbody>
         </table>
-        <p>With Redis running on <code>localhost:6379</code>:</p>
+        <p>To add LaserDisc to your build and connect for the first time, see
+        <a href="getting-started.html">Getting started</a>. With Redis running on <code>localhost:6379</code>,
+        this sets a key and reads it back:</p>
         <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">IOApp</span><span>}
-</span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">LogWriter</span><span>
+</span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">LogLevels</span><span>, </span><span class="type-name">LogWriter</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="identifier">fs2</span><span>.</span><span class="type-name">SyncLogWriter</span><span>
 
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
@@ -159,17 +162,19 @@
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">object</span><span> </span><span class="type-name">Main</span><span> </span><span class="keyword">extends</span><span> </span><span class="type-name">IOApp</span><span>.</span><span class="type-name">Simple</span><span> {
-  </span><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">logWriter</span><span>: </span><span class="type-name">LogWriter</span><span>[</span><span class="type-name">IO</span><span>] = </span><span class="type-name">SyncLogWriter</span><span>.</span><span class="identifier">consoleLog</span><span>[</span><span class="type-name">IO</span><span>]
+  </span><span class="comment">// logs the client&#39;s connections to the console: leave it out to log nothing
+</span><span>  </span><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">logWriter</span><span>: </span><span class="type-name">LogWriter</span><span>[</span><span class="type-name">IO</span><span>] = </span><span class="type-name">SyncLogWriter</span><span>.</span><span class="identifier">consoleLogUpToLevel</span><span>(</span><span class="type-name">LogLevels</span><span>.</span><span class="type-name">Info</span><span>)
 
   </span><span class="keyword">override</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">run</span><span>: </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>] =
     </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>).</span><span class="identifier">use</span><span> { </span><span class="identifier">client</span><span> =&gt;
-      </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">23</span><span>), </span><span class="identifier">get</span><span>[</span><span class="type-name">PosInt</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>)).</span><span class="identifier">flatMap</span><span> {
-        </span><span class="keyword">case</span><span> (</span><span class="type-name">Right</span><span>(</span><span class="type-name">OK</span><span>), </span><span class="type-name">Right</span><span>(</span><span class="type-name">Some</span><span>(</span><span class="identifier">a</span><span>))) =&gt; </span><span class="type-name">IO</span><span>.</span><span class="identifier">println</span><span>(</span><span class="string-literal">s&quot;a is </span><span class="substitution">${a.value}</span><span class="string-literal">&quot;</span><span>)
+      </span><span class="comment">// both commands go to the server together, and each reply comes back as a Right, or a Left if that command failed
+</span><span>      </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">23</span><span>), </span><span class="identifier">get</span><span>[</span><span class="type-name">PosInt</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>)).</span><span class="identifier">flatMap</span><span> {
+        </span><span class="comment">// get gives None when the key doesn&#39;t exist, and .value turns the PosInt back into an Int
+</span><span>        </span><span class="keyword">case</span><span> (</span><span class="type-name">Right</span><span>(</span><span class="type-name">OK</span><span>), </span><span class="type-name">Right</span><span>(</span><span class="type-name">Some</span><span>(</span><span class="identifier">a</span><span>))) =&gt; </span><span class="type-name">IO</span><span>.</span><span class="identifier">println</span><span>(</span><span class="string-literal">s&quot;a is </span><span class="substitution">${a.value}</span><span class="string-literal">&quot;</span><span>)
         </span><span class="keyword">case</span><span> </span><span class="identifier">other</span><span>                       =&gt; </span><span class="type-name">IO</span><span>.</span><span class="identifier">raiseError</span><span>(</span><span class="keyword">new</span><span> </span><span class="type-name">RuntimeException</span><span>(</span><span class="string-literal">s&quot;unexpected reply: </span><span class="substitution">$other</span><span class="string-literal">&quot;</span><span>))
       }
     }
 }</span></code></pre>
-        <p>To add LaserDisc to your build, see <a href="getting-started.html">Getting started</a>.</p>
         
         <h2 id="why-the-name" class="section"><a class="anchor-link left" href="#why-the-name"><i class="icofont-laika link">&#xef71;</i></a>Why the name</h2>
         <p>&quot;A LaserDisc&quot; is an anagram of &quot;Scala Redis&quot;. LaserDiscs were also the first

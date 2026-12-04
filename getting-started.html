@@ -89,8 +89,9 @@
   <p class="header"><a href="#">Getting started</a></p>
 
   <ul class="nav-list">
-    <li class="level1 nav-leaf"><a href="#dependency">Dependency</a></li>
-    <li class="level1 nav-leaf"><a href="#modules">Modules</a></li>
+    <li class="level1 nav-leaf"><a href="#add-laserdisc-to-your-build">Add LaserDisc to your build</a></li>
+    <li class="level1 nav-leaf"><a href="#run-a-server">Run a server</a></li>
+    <li class="level1 nav-leaf"><a href="#connect-and-send-commands">Connect and send commands</a></li>
     <li class="level1 nav-leaf"><a href="#versioning">Versioning</a></li>
     <li class="level1 nav-leaf"><a href="#next-steps">Next steps</a></li>
   </ul>
@@ -103,24 +104,60 @@
 
         <h1 id="getting-started" class="title">Getting started</h1>
         
-        <h2 id="dependency" class="section"><a class="anchor-link left" href="#dependency"><i class="icofont-laika link">&#xef71;</i></a>Dependency</h2>
-        <p>To talk to a server, add the fs2 client:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="identifier">libraryDependencies</span><span> += </span><span class="string-literal">&quot;io.laserdisc&quot;</span><span> %%% </span><span class="string-literal">&quot;laserdisc-fs2&quot;</span><span> % </span><span class="string-literal">&quot;0.7.5&quot;</span></code></pre>
-        <p>If you only need the commands and the wire format, for example to write your
-        own client, add the core module instead:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="identifier">libraryDependencies</span><span> += </span><span class="string-literal">&quot;io.laserdisc&quot;</span><span> %%% </span><span class="string-literal">&quot;laserdisc-core&quot;</span><span> % </span><span class="string-literal">&quot;0.7.5&quot;</span></code></pre>
-        <p><code>%%%</code> picks the right artifact for the JVM, Scala.js or Scala Native. On the
-        JVM alone, <code>%%</code> works too.</p>
+        <h2 id="add-laserdisc-to-your-build" class="section"><a class="anchor-link left" href="#add-laserdisc-to-your-build"><i class="icofont-laika link">&#xef71;</i></a>Add LaserDisc to your build</h2>
+        <p>To talk to a server, add the client. On the JVM:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="identifier">libraryDependencies</span><span> += </span><span class="string-literal">&quot;io.laserdisc&quot;</span><span> %% </span><span class="string-literal">&quot;laserdisc-fs2&quot;</span><span> % </span><span class="string-literal">&quot;0.7.5&quot;</span></code></pre>
+        <p>In a Scala.js or Scala Native project, use <code>%%%</code> instead of <code>%%</code>, so that sbt
+        picks the artifact for your platform.</p>
+        <p>If you only need the commands, for example to write your own client, add
+        <code>laserdisc-core</code> instead. The other modules are listed on the
+        <a href="index.html">home page</a>.</p>
+        <p>The examples in these pages use Scala 3&#39;s <code>*</code> imports, such as
+        <code>import laserdisc.*</code>. On Scala 2, add <code>scalacOptions += &quot;-Xsource:3&quot;</code> to your
+        build to use them as they are, or write <code>_</code> in their place. On Scala 2.12,
+        also add <code>&quot;-Ypartial-unification&quot;</code>, which cats needs there too.</p>
         
-        <h2 id="modules" class="section"><a class="anchor-link left" href="#modules"><i class="icofont-laika link">&#xef71;</i></a>Modules</h2>
+        <h2 id="run-a-server" class="section"><a class="anchor-link left" href="#run-a-server"><i class="icofont-laika link">&#xef71;</i></a>Run a server</h2>
+        <p>If you don&#39;t have one at hand, start Redis with Docker:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span>docker run --rm -p </span><span class="number-literal">6379</span><span>:</span><span class="number-literal">6379</span><span> redis</span></code></pre>
+        
+        <h2 id="connect-and-send-commands" class="section"><a class="anchor-link left" href="#connect-and-send-commands"><i class="icofont-laika link">&#xef71;</i></a>Connect and send commands</h2>
+        <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">IOApp</span><span>}
+</span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">LogLevels</span><span>, </span><span class="type-name">LogWriter</span><span>}
+</span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="identifier">fs2</span><span>.</span><span class="type-name">SyncLogWriter</span><span>
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+
+</span><span class="keyword">object</span><span> </span><span class="type-name">Main</span><span> </span><span class="keyword">extends</span><span> </span><span class="type-name">IOApp</span><span>.</span><span class="type-name">Simple</span><span> {
+  </span><span class="comment">// logs the client&#39;s connections to the console: leave it out to log nothing
+</span><span>  </span><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">logWriter</span><span>: </span><span class="type-name">LogWriter</span><span>[</span><span class="type-name">IO</span><span>] = </span><span class="type-name">SyncLogWriter</span><span>.</span><span class="identifier">consoleLogUpToLevel</span><span>(</span><span class="type-name">LogLevels</span><span>.</span><span class="type-name">Info</span><span>)
+
+  </span><span class="keyword">override</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">run</span><span>: </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>] =
+    </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>).</span><span class="identifier">use</span><span> { </span><span class="identifier">client</span><span> =&gt;
+      </span><span class="comment">// both commands go to the server together, and each reply comes back as a Right, or a Left if that command failed
+</span><span>      </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">23</span><span>), </span><span class="identifier">get</span><span>[</span><span class="type-name">PosInt</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>)).</span><span class="identifier">flatMap</span><span> {
+        </span><span class="comment">// get gives None when the key doesn&#39;t exist, and .value turns the PosInt back into an Int
+</span><span>        </span><span class="keyword">case</span><span> (</span><span class="type-name">Right</span><span>(</span><span class="type-name">OK</span><span>), </span><span class="type-name">Right</span><span>(</span><span class="type-name">Some</span><span>(</span><span class="identifier">a</span><span>))) =&gt; </span><span class="type-name">IO</span><span>.</span><span class="identifier">println</span><span>(</span><span class="string-literal">s&quot;a is </span><span class="substitution">${a.value}</span><span class="string-literal">&quot;</span><span>)
+        </span><span class="keyword">case</span><span> </span><span class="identifier">other</span><span>                       =&gt; </span><span class="type-name">IO</span><span>.</span><span class="identifier">raiseError</span><span>(</span><span class="keyword">new</span><span> </span><span class="type-name">RuntimeException</span><span>(</span><span class="string-literal">s&quot;unexpected reply: </span><span class="substitution">$other</span><span class="string-literal">&quot;</span><span>))
+      }
+    }
+}</span></code></pre>
+        <p>What each import gives you:</p>
         <ul>
-          <li><code>laserdisc-core</code> holds the commands, the types of their arguments and
-          replies, and the Redis wire format.</li>
-          <li><code>laserdisc-fs2</code> holds <code>RedisClient</code>, which sends commands to a server. It
-          depends on <code>laserdisc-core</code>.</li>
-          <li><code>laserdisc-circe</code> reads and writes values as JSON. See <a href="circe.html">JSON with circe</a>.</li>
-          <li><code>laserdisc-cli</code> is an interactive prompt. See <a href="cli.html">Command line</a>.</li>
+          <li><code>laserdisc.*</code> is the argument and reply types, such as <code>Key</code> and <code>PosInt</code>.</li>
+          <li><code>laserdisc.redis_8_10.*</code> is the commands of Redis 8.10. Import the version of
+          your server, or the oldest one you run: see
+          <a href="commands.html#the-version-of-your-server">The version of your server</a>.</li>
+          <li><code>laserdisc.auto.*</code> turns literals into argument types, checked when your code
+          compiles: <code>&quot;localhost&quot;</code> is passed as a <code>Host</code>, <code>6379</code> as a <code>Port</code> and <code>&quot;a&quot;</code> as
+          a <code>Key</code>.</li>
+          <li><code>laserdisc.fs2.*</code> is the client.</li>
         </ul>
+        <p>The <code>LogWriter</code> comes from <a href="https://github.com/laserdisc-io/log-effect">log-effect</a>,
+        which <code>laserdisc-fs2</code> depends on. See <a href="client.html#logging">Logging</a>.</p>
         
         <h2 id="versioning" class="section"><a class="anchor-link left" href="#versioning"><i class="icofont-laika link">&#xef71;</i></a>Versioning</h2>
         <p>LaserDisc follows early semantic versioning.</p>
@@ -128,12 +165,17 @@
         runs against <code>0.8.1</code> without recompiling.</p>
         <p>Upgrades across a series, from <code>0.8.x</code> to <code>0.9.0</code>, may need recompiling and
         changes to your code.</p>
-        <p>While the major version is <code>0</code>, expect the API to change between series.</p>
         
         <h2 id="next-steps" class="section"><a class="anchor-link left" href="#next-steps"><i class="icofont-laika link">&#xef71;</i></a>Next steps</h2>
         <ul>
           <li><a href="commands.html">Commands</a> shows how to build commands and read their replies.</li>
-          <li><a href="client.html">Client</a> shows how to connect and send commands.</li>
+          <li><a href="client.html">Client</a> shows how to connect, send commands and handle errors.</li>
+          <li><a href="subscribing.html">Subscribing</a> shows how to receive messages from channels, and
+          to know when keys change.</li>
+          <li><a href="circe.html">JSON with circe</a> shows how to store and read JSON.</li>
+          <li><a href="cli.html">Command line</a> shows how to send commands from a prompt.</li>
+          <li><a href="platform-notes.html">Platform notes</a> says what differs between Scala versions,
+          and on Scala.js and Scala Native.</li>
         </ul>
 
         

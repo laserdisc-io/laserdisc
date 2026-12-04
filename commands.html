@@ -89,15 +89,16 @@
   <p class="header"><a href="#">Commands</a></p>
 
   <ul class="nav-list">
-    <li class="level1 nav-leaf"><a href="#the-version-of-your-server">The version of your server</a></li>
-    <li class="level1 nav-leaf"><a href="#dragonfly">Dragonfly</a></li>
-    <li class="level1 nav-leaf"><a href="#commands-laserdisc-doesn-t-send">Commands laserdisc doesn&#39;t send</a></li>
     <li class="level1 nav-leaf"><a href="#arguments">Arguments</a></li>
     <li class="level1 nav-leaf"><a href="#replies">Replies</a></li>
+    <li class="level1 nav-leaf"><a href="#your-own-types">Your own types</a></li>
+    <li class="level1 nav-leaf"><a href="#commands-of-your-own">Commands of your own</a></li>
     <li class="level1 nav-leaf"><a href="#hashes">Hashes</a></li>
     <li class="level1 nav-leaf"><a href="#scripts">Scripts</a></li>
     <li class="level1 nav-leaf"><a href="#transactions">Transactions</a></li>
-    <li class="level1 nav-leaf"><a href="#your-own-types">Your own types</a></li>
+    <li class="level1 nav-leaf"><a href="#the-version-of-your-server">The version of your server</a></li>
+    <li class="level1 nav-leaf"><a href="#dragonfly">Dragonfly</a></li>
+    <li class="level1 nav-leaf"><a href="#commands-laserdisc-doesn-t-send">Commands LaserDisc doesn&#39;t send</a></li>
   </ul>
 
   <p class="footer"></p>
@@ -119,7 +120,8 @@
         <p><code>laserdisc.redis_8_10.*</code> brings every command of Redis 8.10 into scope. Use the
         import for your server: see
         <a href="#the-version-of-your-server">The version of your server</a>.</p>
-        <p>To import a single family instead, add its name:</p>
+        <p>To import a single family, the commands for one kind of data or one part of the
+        server, add its name:</p>
         <table>
           <thead>
             <tr>
@@ -145,7 +147,7 @@
               <td><code>laserdisc.redis_8_10.hashmaps.*</code></td>
             </tr>
             <tr>
-              <td>Arrays</td>
+              <td>Arrays, from Redis 8.8</td>
               <td><code>laserdisc.redis_8_10.arrays.*</code></td>
             </tr>
             <tr>
@@ -196,14 +198,313 @@
               <td>Blocking commands of lists, sorted sets and streams</td>
               <td><code>laserdisc.redis_8_10.blocking.*</code></td>
             </tr>
+            <tr>
+              <td>Blocking commands with no time limit: see <a href="client.html#waiting-for-as-long-as-it-takes">Client</a></td>
+              <td><code>laserdisc.redis_8_10.blocking.forever.*</code></td>
+            </tr>
+            <tr>
+              <td>Dragonfly&#39;s own commands: see <a href="#dragonfly">Dragonfly</a></td>
+              <td><code>laserdisc.dragonfly_2_0.dragonfly.*</code></td>
+            </tr>
           </tbody>
         </table>
+        <p>Within an import, commands that share their first word, such as <code>CLIENT LIST</code>
+        and <code>ACL SETUSER</code>, are in a group named after it: <code>client.list</code>,
+        <code>acl.setuser(user, rules)</code>. In <code>redis_8_10</code>, the groups are <code>acl</code>, <code>backup</code>,
+        <code>client</code>, <code>command</code>, <code>config</code>, <code>function</code>, <code>hotkeys</code>, <code>latency</code>, <code>memory</code>,
+        <code>migration</code>, <code>module</code>, <code>obj</code>, <code>pubsub</code>, <code>ro</code>, <code>script</code> and <code>slowlog</code>. <code>obj</code> is
+        for <code>OBJECT</code>, as <code>object</code> is a Scala keyword, <code>migration</code> for
+        <code>CLUSTER MIGRATION</code>, and <code>ro</code> for the read-only <code>GEORADIUS_RO</code> and
+        <code>GEORADIUSBYMEMBER_RO</code>. The Valkey imports from 8.1 also have <code>commandlog</code>. An
+        import for an older version has only the groups whose commands that version
+        has.</p>
+        <p>The other commands of <code>CLUSTER</code>, <code>XGROUP</code> and <code>XINFO</code> aren&#39;t in a group: each
+        is one word, such as <code>clusterinfo</code>, <code>keyslot</code>, <code>xgroupcreate</code> and
+        <code>xinfostream</code>.</p>
+        <p>To find a command&#39;s name and arguments, browse the
+        <a href="https://javadoc.io/doc/io.laserdisc/laserdisc-core_3/latest/index.html">API documentation</a>:
+        the commands of <code>redis_8_10</code>, for example, are the members of
+        <code>laserdisc.redis_8_10</code>. The client&#39;s is under
+        <a href="https://javadoc.io/doc/io.laserdisc/laserdisc-fs2_3/latest/index.html">laserdisc-fs2</a>.</p>
+        
+        <h2 id="arguments" class="section"><a class="anchor-link left" href="#arguments"><i class="icofont-laika link">&#xef71;</i></a>Arguments</h2>
+        <p>Arguments use types that only accept valid values. For example, a <code>Key</code> is a
+        non-empty string, a <code>PosInt</code> is an <code>Int</code> greater than zero, and a <code>Port</code> is an
+        <code>Int</code> between 1 and 65535.</p>
+        <p>Keys, like other names, are text, sent as UTF-8, so a <code>Key</code> can&#39;t hold half of
+        a character, as an emoji cut in two does. A name another client wrote
+        that isn&#39;t valid UTF-8 is read with those bytes replaced, as in a <code>scan</code>&#39;s
+        keys, and so can&#39;t be used to reach that key again.</p>
+        <p>With <code>laserdisc.auto.*</code> imported, you can pass literal values directly. They&#39;re
+        checked when your code compiles, so this doesn&#39;t compile:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;&quot;</span><span>, </span><span class="number-literal">23</span><span>) </span><span class="comment">// doesn&#39;t compile: a key can&#39;t be empty</span></code></pre>
+        <p>Values that are only known at runtime go through <code>from</code>, which returns an
+        <code>Either</code> with an error message on the left:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+
+</span><span class="keyword">def</span><span> </span><span class="declaration-name">keyOf</span><span>(</span><span class="identifier">name</span><span>: </span><span class="type-name">String</span><span>): </span><span class="type-name">Either</span><span>[</span><span class="type-name">String</span><span>, </span><span class="type-name">Key</span><span>] = </span><span class="type-name">Key</span><span>.</span><span class="identifier">from</span><span>(</span><span class="identifier">name</span><span>)</span></code></pre>
+        <p><code>unsafeFrom</code> returns the value directly and throws an
+        <code>IllegalArgumentException</code> if it isn&#39;t valid. To get the plain value back, use
+        <code>.value</code>.</p>
+        <p>A command&#39;s options are in the <code>types</code> object of its family, such as
+        <code>stringtypes</code> for strings or <code>servertypes</code> for the server&#39;s commands:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+
+</span><span class="comment">// SET a 2 IFEQ 1: set a to 2 only if its value is 1
+</span><span class="keyword">val</span><span> </span><span class="identifier">setIfOne</span><span> = </span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">2</span><span>, </span><span class="identifier">stringtypes</span><span>.</span><span class="identifier">ifEq</span><span>(</span><span class="number-literal">1</span><span>))</span></code></pre>
+        <p>The rules of <code>ACL SETUSER</code> start from <code>servertypes</code> too. You add them one after
+        the other, and the server applies them in that order. Where they start depends
+        on the import:</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Import</th>
+              <th>Start from</th>
+              <th>Which adds</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Redis 6.2</td>
+              <td><code>aclRules</code></td>
+              <td></td>
+            </tr>
+            <tr>
+              <td>Redis 7.0 and later, Valkey up to 9.0</td>
+              <td><code>aclSelectorRules</code></td>
+              <td><code>selector</code>, more permissions built from <code>aclSelector</code></td>
+            </tr>
+            <tr>
+              <td>Valkey 9.1</td>
+              <td><code>aclDatabaseRules</code></td>
+              <td>the databases a user may use, and selectors built from <code>aclDatabaseSelector</code></td>
+            </tr>
+            <tr>
+              <td>Dragonfly</td>
+              <td><code>aclDragonflyRules</code></td>
+              <td></td>
+            </tr>
+          </tbody>
+        </table>
+        <p>For example, with a selector:</p>
+        <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+
+</span><span class="comment">// ACL SETUSER app on &gt;secret ~app:* +get +set (&quot;~logs:*&quot; &quot;+xadd&quot;): app reads and writes its keys, and may also add to its logs
+</span><span class="keyword">val</span><span> </span><span class="identifier">app</span><span> = </span><span class="identifier">acl</span><span>.</span><span class="identifier">setuser</span><span>(
+  </span><span class="string-literal">&quot;app&quot;</span><span>,
+  </span><span class="identifier">servertypes</span><span>.</span><span class="identifier">aclSelectorRules</span><span>.</span><span class="identifier">on</span><span>
+    .</span><span class="identifier">password</span><span>(</span><span class="string-literal">&quot;secret&quot;</span><span>)
+    .</span><span class="identifier">keys</span><span>(</span><span class="string-literal">&quot;app:*&quot;</span><span>)
+    .</span><span class="identifier">allow</span><span>(</span><span class="string-literal">&quot;get&quot;</span><span>)
+    .</span><span class="identifier">allow</span><span>(</span><span class="string-literal">&quot;set&quot;</span><span>)
+    .</span><span class="identifier">selector</span><span>(</span><span class="identifier">servertypes</span><span>.</span><span class="identifier">aclSelector</span><span>.</span><span class="identifier">keys</span><span>(</span><span class="string-literal">&quot;logs:*&quot;</span><span>).</span><span class="identifier">allow</span><span>(</span><span class="string-literal">&quot;xadd&quot;</span><span>))
+)</span></code></pre>
+        
+        <h2 id="replies" class="section"><a class="anchor-link left" href="#replies"><i class="icofont-laika link">&#xef71;</i></a>Replies</h2>
+        <p>Commands that return a value let you choose its type. <code>get[PosInt](&quot;a&quot;)</code> reads
+        the value at <code>a</code> as a <code>PosInt</code>; <code>get[String](&quot;a&quot;)</code> reads it as a <code>String</code>.</p>
+        <p>If the reply can&#39;t be read as that type, the result is an error rather than a
+        wrong value. If the key doesn&#39;t exist, <code>get</code> gives <code>None</code>.</p>
+        <p>The server&#39;s replies come in a few kinds, which LaserDisc names after the Redis
+        protocol, RESP: <code>Str</code> is a short status such as <code>OK</code>, <code>Bulk</code> a string, <code>Num</code> an
+        integer, <code>Arr</code> an array, <code>Err</code> an error, and <code>NullBulk</code> and <code>NilArr</code> stand for
+        nil. The kinds matter when you read a type of your own, and for scripts.</p>
+        <p>LaserDisc reads replies in RESP2, version 2 of that protocol, which every server
+        speaks. It doesn&#39;t read RESP3, version 3, which some features need.</p>
+        
+        <h2 id="your-own-types" class="section"><a class="anchor-link left" href="#your-own-types"><i class="icofont-laika link">&#xef71;</i></a>Your own types</h2>
+        <p>To store values of your own types, give LaserDisc a <code>Show</code> to write them and a
+        <code>Read</code> to read them back:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+
+</span><span class="keyword">final</span><span> </span><span class="keyword">case</span><span> </span><span class="keyword">class</span><span> </span><span class="type-name">UserId</span><span>(</span><span class="identifier">value</span><span>: </span><span class="type-name">Long</span><span>)
+
+</span><span class="comment">// written as the Long it holds, and read back from one
+</span><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">userIdShow</span><span>: </span><span class="type-name">Show</span><span>[</span><span class="type-name">UserId</span><span>]       = </span><span class="type-name">Show</span><span>[</span><span class="type-name">Long</span><span>].</span><span class="identifier">contramap</span><span>(</span><span class="identifier">_</span><span>.</span><span class="identifier">value</span><span>)
+</span><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">userIdRead</span><span>: </span><span class="type-name">Read</span><span>[</span><span class="type-name">Bulk</span><span>, </span><span class="type-name">UserId</span><span>] = </span><span class="type-name">Read</span><span>[</span><span class="type-name">Bulk</span><span>, </span><span class="type-name">Long</span><span>].</span><span class="identifier">map</span><span>(</span><span class="type-name">UserId</span><span>(</span><span class="identifier">_</span><span>))
+
+</span><span class="keyword">val</span><span> </span><span class="identifier">save</span><span> = </span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;user&quot;</span><span>, </span><span class="type-name">UserId</span><span>(</span><span class="number-literal">42L</span><span>))
+</span><span class="keyword">val</span><span> </span><span class="identifier">load</span><span> = </span><span class="identifier">get</span><span>[</span><span class="type-name">UserId</span><span>](</span><span class="string-literal">&quot;user&quot;</span><span>)</span></code></pre>
+        <p><code>contramap</code> writes a value as one of another type is written, and <code>map</code> reads it
+        from one. For a value that isn&#39;t like any other, <code>Show.instance</code> turns it into
+        the text Redis stores. <code>Read.instance</code> lets you read a reply yourself, and fail
+        with a <code>RESPDecErr</code> when a value doesn&#39;t fit:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+
+</span><span class="keyword">final</span><span> </span><span class="keyword">case</span><span> </span><span class="keyword">class</span><span> </span><span class="type-name">Score</span><span>(</span><span class="identifier">points</span><span>: </span><span class="type-name">Long</span><span>)
+
+</span><span class="comment">// a score can&#39;t be negative: a stored one that is fails to read, saying why
+</span><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">scoreRead</span><span>: </span><span class="type-name">Read</span><span>[</span><span class="type-name">Bulk</span><span>, </span><span class="type-name">Score</span><span>] = </span><span class="type-name">Read</span><span>.</span><span class="identifier">instance</span><span> { </span><span class="identifier">bulk</span><span> =&gt;
+  </span><span class="type-name">Read</span><span>[</span><span class="type-name">Bulk</span><span>, </span><span class="type-name">Long</span><span>].</span><span class="identifier">read</span><span>(</span><span class="identifier">bulk</span><span>).</span><span class="identifier">flatMap</span><span> { </span><span class="identifier">n</span><span> =&gt;
+    </span><span class="keyword">if</span><span> (</span><span class="identifier">n</span><span> &gt;= </span><span class="number-literal">0</span><span>) </span><span class="type-name">Right</span><span>(</span><span class="type-name">Score</span><span>(</span><span class="identifier">n</span><span>)) </span><span class="keyword">else</span><span> </span><span class="type-name">Left</span><span>(</span><span class="type-name">RESPDecErr</span><span>(</span><span class="string-literal">s&quot;a score can&#39;t be negative, but was </span><span class="substitution">$n</span><span class="string-literal">&quot;</span><span>))
+  }
+}</span></code></pre>
+        
+        <h2 id="commands-of-your-own" class="section"><a class="anchor-link left" href="#commands-of-your-own"><i class="icofont-laika link">&#xef71;</i></a>Commands of your own</h2>
+        <p>To send a command LaserDisc doesn&#39;t have, such as a module&#39;s or one of KeyDB&#39;s
+        own, build it with <code>Protocol</code>: its name and its arguments, then the kind of
+        reply the server sends and the type to read it as, as for a script:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+
+</span><span class="comment">// KeyDB&#39;s EXPIREMEMBER: the member old of the set tags expires in 10 seconds, with 1 if it was there to expire
+</span><span class="keyword">val</span><span> </span><span class="identifier">expireMember</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Long</span><span>] = </span><span class="type-name">Protocol</span><span>(</span><span class="string-literal">&quot;EXPIREMEMBER&quot;</span><span>, </span><span class="string-literal">&quot;tags&quot;</span><span> *: </span><span class="string-literal">&quot;old&quot;</span><span> *: </span><span class="number-literal">10</span><span> *: </span><span class="type-name">EmptyTuple</span><span>).</span><span class="identifier">as</span><span>[</span><span class="type-name">Num</span><span>, </span><span class="type-name">Long</span><span>]</span></code></pre>
+        <p>The arguments are written as the text the server gets, each with its <code>Show</code>.</p>
+        
+        <h2 id="hashes" class="section"><a class="anchor-link left" href="#hashes"><i class="icofont-laika link">&#xef71;</i></a>Hashes</h2>
+        <p>You can store a case class in a hash, one field per field of the class, and
+        read it back:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+
+</span><span class="keyword">final</span><span> </span><span class="keyword">case</span><span> </span><span class="keyword">class</span><span> </span><span class="type-name">User</span><span>(</span><span class="identifier">name</span><span>: </span><span class="type-name">String</span><span>, </span><span class="identifier">age</span><span>: </span><span class="type-name">Int</span><span>, </span><span class="identifier">email</span><span>: </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>])
+
+</span><span class="keyword">val</span><span> </span><span class="identifier">save</span><span> = </span><span class="identifier">hset</span><span>(</span><span class="string-literal">&quot;user:1&quot;</span><span>, </span><span class="type-name">User</span><span>(</span><span class="string-literal">&quot;ada&quot;</span><span>, </span><span class="number-literal">36</span><span>, </span><span class="type-name">None</span><span>))
+</span><span class="keyword">val</span><span> </span><span class="identifier">load</span><span> = </span><span class="identifier">hgetall</span><span>[</span><span class="type-name">User</span><span>](</span><span class="string-literal">&quot;user:1&quot;</span><span>)</span></code></pre>
+        <p>Fields are found by name, so their order in the hash doesn&#39;t matter, and fields
+        the class doesn&#39;t have are ignored. An <code>Option</code> field that&#39;s <code>None</code> isn&#39;t
+        written, and one that&#39;s missing from the hash is read as <code>None</code>. Any other
+        missing field is an error that names it.</p>
+        <p>Each field is written as one value, so its type needs a <code>Show</code>. A field that is
+        itself a case class or a tuple needs a <code>Show</code> written for it.</p>
+        <p><code>hgetall</code> also reads a hash as a <code>Map</code>, like <code>hgetall[Map[Key, String]]</code>, or as
+        a list of pairs, like <code>hgetall[Seq[(Key, Int)]]</code>.</p>
+        <p><code>hmget</code> reads the fields you name, in the same order, each as its own type.
+        Use an <code>Option</code> for a field that may be missing; any other missing field is an
+        error that says which one:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+
+</span><span class="keyword">val</span><span> </span><span class="identifier">profile</span><span>: </span><span class="type-name">Protocol</span><span>[(</span><span class="type-name">Int</span><span>, </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>])] = </span><span class="identifier">hmget</span><span>[</span><span class="type-name">Int</span><span>, </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]](</span><span class="string-literal">&quot;user:1&quot;</span><span>, </span><span class="string-literal">&quot;age&quot;</span><span>, </span><span class="string-literal">&quot;email&quot;</span><span>)</span></code></pre>
+        <p>When the fields are in a list, pass them as <code>OneOrMoreKeys</code> and give the types
+        as a tuple:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+
+</span><span class="keyword">val</span><span> </span><span class="identifier">fields</span><span>  = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;age&quot;</span><span>), </span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;email&quot;</span><span>)))
+</span><span class="keyword">val</span><span> </span><span class="identifier">profile</span><span> = </span><span class="identifier">hmget</span><span>[</span><span class="type-name">Int</span><span> *: </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>] *: </span><span class="type-name">EmptyTuple</span><span>](</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;user:1&quot;</span><span>), </span><span class="identifier">fields</span><span>)</span></code></pre>
+        <p><code>mget</code> works the same way for keys. When you don&#39;t know how many keys you&#39;ll
+        have, it can also read them into a <code>Seq</code>, like <code>mget[Seq[Option[Int]]](keys)</code>.</p>
+        
+        <h2 id="scripts" class="section"><a class="anchor-link left" href="#scripts"><i class="icofont-laika link">&#xef71;</i></a>Scripts</h2>
+        <p>A script can return anything, so <code>eval</code>, <code>evalsha</code> and <code>fcall</code> take two types:
+        the kind of reply the script sends, and the type to read it as. The keys and the
+        arguments are the script&#39;s <code>KEYS</code> and <code>ARGV</code>. The arguments are <code>Value</code>s: a
+        value of any type that has a <code>Show</code>, such as a number or a string, becomes
+        one, as <code>1</code> and <code>&quot;two&quot;</code> do here:</p>
+        <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+
+</span><span class="keyword">val</span><span> </span><span class="identifier">keys</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>), </span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;b&quot;</span><span>)))
+</span><span class="keyword">val</span><span> </span><span class="identifier">args</span><span> = </span><span class="type-name">OneOrMore</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>[</span><span class="type-name">Value</span><span>](</span><span class="number-literal">1</span><span>, </span><span class="string-literal">&quot;two&quot;</span><span>))
+
+</span><span class="comment">// a number
+</span><span class="keyword">val</span><span> </span><span class="identifier">count</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Long</span><span>] = </span><span class="identifier">eval</span><span>[</span><span class="type-name">Num</span><span>, </span><span class="type-name">Long</span><span>](</span><span class="string-literal">&quot;return #KEYS + #ARGV&quot;</span><span>, </span><span class="identifier">keys</span><span>, </span><span class="identifier">args</span><span>)
+</span><span class="comment">// a table of numbers
+</span><span class="keyword">val</span><span> </span><span class="identifier">counts</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Seq</span><span>[</span><span class="type-name">Long</span><span>]] = </span><span class="identifier">eval</span><span>[</span><span class="type-name">Arr</span><span>.</span><span class="type-name">Of</span><span>[</span><span class="type-name">Num</span><span>], </span><span class="type-name">Seq</span><span>[</span><span class="type-name">Long</span><span>]](</span><span class="string-literal">&quot;return {#KEYS, #ARGV}&quot;</span><span>, </span><span class="identifier">keys</span><span>, </span><span class="identifier">args</span><span>)
+</span><span class="comment">// a string, or nil
+</span><span class="keyword">val</span><span> </span><span class="identifier">value</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]] = </span><span class="identifier">eval</span><span>[</span><span class="type-name">OrNullBulk</span><span>[</span><span class="type-name">Bulk</span><span>], </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]](</span><span class="string-literal">&quot;return redis.call(&#39;GET&#39;, KEYS[1])&quot;</span><span>, </span><span class="identifier">keys</span><span>)
+</span><span class="comment">// always nil
+</span><span class="keyword">val</span><span> </span><span class="identifier">done</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Unit</span><span>] = </span><span class="identifier">evalargs</span><span>[</span><span class="type-name">NullBulk</span><span>, </span><span class="type-name">Unit</span><span>](</span><span class="string-literal">&quot;redis.log(redis.LOG_NOTICE, ARGV[1])&quot;</span><span>, </span><span class="identifier">args</span><span>)</span></code></pre>
+        <p>The server turns what the script returns into one of the kinds of reply in
+        <a href="#replies">Replies</a>:</p>
+        <table>
+          <thead>
+            <tr>
+              <th>The script returns</th>
+              <th>The reply is</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>A number</td>
+              <td><code>Num</code>, cut to a whole number: return a string for a decimal</td>
+            </tr>
+            <tr>
+              <td>A string</td>
+              <td><code>Bulk</code></td>
+            </tr>
+            <tr>
+              <td>A table</td>
+              <td><code>Arr</code>, with the table&#39;s elements up to the first nil</td>
+            </tr>
+            <tr>
+              <td><code>true</code></td>
+              <td><code>Num</code>, 1</td>
+            </tr>
+            <tr>
+              <td><code>false</code> or <code>nil</code></td>
+              <td><code>NullBulk</code>, which stands for nil</td>
+            </tr>
+            <tr>
+              <td><code>redis.status_reply(...)</code></td>
+              <td><code>Str</code></td>
+            </tr>
+            <tr>
+              <td><code>redis.error_reply(...)</code></td>
+              <td><code>Err</code>, which gives a <code>Left</code></td>
+            </tr>
+          </tbody>
+        </table>
+        <p>Dragonfly differs in two ways: a number that isn&#39;t whole comes as a <code>Bulk</code>
+        holding it, such as <code>&quot;3.7&quot;</code>, and a table keeps its nils, as <code>NullBulk</code>s, up to
+        its last element.</p>
+        <p>When the script may return nil instead of a value, say so in the reply&#39;s kind:
+        <code>OrNullBulk[Bulk]</code> for a string, <code>OrNullBulk[Num]</code> for a number, and
+        <code>OrNilArr[Arr.Of[Num]]</code> for a table. Then read it as an <code>Option</code>, which is
+        <code>None</code> for nil.</p>
+        <p>Without keys, use <code>evalargs</code>, <code>evalshaargs</code> or <code>fcallargs</code>.</p>
+        
+        <h2 id="transactions" class="section"><a class="anchor-link left" href="#transactions"><i class="icofont-laika link">&#xef71;</i></a>Transactions</h2>
+        <p><code>multi</code> runs several commands as a transaction: Redis runs them one after the
+        other, with no command from anyone else in between. You send it like any other
+        command:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+
+</span><span class="keyword">def</span><span> </span><span class="declaration-name">setAndIncrement</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[(</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">OK</span><span>], </span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Long</span><span>])]]] =
+  </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">multi</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">1</span><span>), </span><span class="identifier">incr</span><span>[</span><span class="type-name">Long</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>)))</span></code></pre>
+        <p>The result is:</p>
+        <ul>
+          <li><code>Right(Some(...))</code> with one result per command. Redis runs every command even
+          if one of them fails, and doesn&#39;t undo the ones before it, so each result is a
+          <code>Maybe</code> of its own: a <code>Right</code>, or a <code>Left</code> with the error, as for a <code>send</code>.</li>
+          <li><code>Right(None)</code> when nothing ran because a watched key changed (see below).</li>
+          <li><code>Left</code> when Redis refuses one of the commands, for example one it doesn&#39;t
+          know. Nothing runs, and the error says why.</li>
+        </ul>
+        <p>To make a transaction depend on values you read first, send <code>watch</code> with
+        their keys before reading them. If anyone changes one of those keys before
+        the transaction runs, nothing runs and you get <code>None</code>, so you can read the
+        values again and retry.</p>
+        <p>A watch belongs to the connection, and a client sends everything over one
+        connection. Other commands sent through the same client between your <code>watch</code>
+        and your <code>multi</code> can cancel the watch, so give code that uses <code>watch</code> a client
+        of its own.</p>
+        <p>If you decide not to send the transaction after all, send <code>unwatch</code>.
+        Otherwise the watch stays, and the next transaction sent through that client
+        can get <code>None</code>, or fail with <code>WatchLost</code>, because of keys it never watched.</p>
+        <p>If the connection closes between your <code>watch</code> and your <code>multi</code>, the server
+        drops the watch with it, even if you watch more keys after that. The client
+        then cancels the transaction before any of its commands are sent, and <code>multi</code>
+        fails with <code>WatchLost</code>: send <code>watch</code> again, read the values again and retry.</p>
         
         <h2 id="the-version-of-your-server" class="section"><a class="anchor-link left" href="#the-version-of-your-server"><i class="icofont-laika link">&#xef71;</i></a>The version of your server</h2>
         <p>Each server and version has its own import, with only what that server has:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">valkey_8_1</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">setIfOne</span><span> = </span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">2</span><span>, </span><span class="identifier">stringtypes</span><span>.</span><span class="identifier">ifEq</span><span>(</span><span class="number-literal">1</span><span>))</span></code></pre>
         <p>A command or option your server doesn&#39;t have won&#39;t compile. For example,
@@ -239,14 +540,15 @@
         in a patch release needs that release or a later one. For example, <code>HOTKEYS HELP</code>
         in <code>laserdisc.redis_8_6.*</code> needs Redis 8.6.1 or later.</p>
         <p>KeyDB&#39;s latest release is based on Redis 6.2, so use <code>laserdisc.redis_6_2.*</code>. It
-        doesn&#39;t have <code>LOLWUT</code>, and laserdisc doesn&#39;t have KeyDB&#39;s own commands.</p>
+        doesn&#39;t have <code>LOLWUT</code>, and LaserDisc doesn&#39;t have KeyDB&#39;s own commands: send
+        them as <a href="#commands-of-your-own">commands of your own</a>.</p>
         <p>An import also works with later versions of its server, so use the import for
         the oldest version you run. When you upgrade, upgrade your servers first and
         change the import afterwards. A later import can send commands an older server
         doesn&#39;t have, and can&#39;t read some of its replies. For example,
         <code>laserdisc.redis_7_0.*</code> can&#39;t read <code>XAUTOCLAIM</code> from Redis 6.2.</p>
-        <p>Only one command an import has is gone from a later version: Redis 7.0 removed
-        <code>STRALGO</code> and added <code>LCS</code> in its place. So <code>stralgolcs</code>, <code>stralgolcslen</code> and
+        <p>One command was removed in a later version: Redis 7.0 replaced <code>STRALGO</code> with
+        <code>LCS</code>. So <code>stralgolcs</code>, <code>stralgolcslen</code> and
         <code>stralgolcsidx</code> in <code>laserdisc.redis_6_2.*</code> fail on Redis 7.0 and later. Once all
         your servers run Redis 7.0 or later, switch to <code>laserdisc.redis_7_0.*</code> and use
         <code>lcs</code>, <code>lcslen</code> and <code>lcsidx</code> instead. <code>LCS</code> only compares the values at two
@@ -272,10 +574,11 @@
           <li><code>ACL LOAD</code>, <code>ACL SAVE</code> and <code>CONFIG REWRITE</code> need Dragonfly to have been started
           with those files.</li>
           <li><code>PUBSUB SHARDCHANNELS</code> and <code>PUBSUB SHARDNUMSUB</code> need cluster mode.</li>
-          <li><code>CLIENT TRACKING</code> isn&#39;t available, because Dragonfly only allows it with protocol 3.</li>
+          <li><code>CLIENT TRACKING</code> isn&#39;t available, because Dragonfly only allows it with RESP3,
+          and LaserDisc reads RESP2.</li>
         </ul>
         
-        <h2 id="commands-laserdisc-doesn-t-send" class="section"><a class="anchor-link left" href="#commands-laserdisc-doesn-t-send"><i class="icofont-laika link">&#xef71;</i></a>Commands laserdisc doesn&#39;t send</h2>
+        <h2 id="commands-laserdisc-doesn-t-send" class="section"><a class="anchor-link left" href="#commands-laserdisc-doesn-t-send"><i class="icofont-laika link">&#xef71;</i></a>Commands LaserDisc doesn&#39;t send</h2>
         <p>These commands aren&#39;t available on purpose, because they&#39;re meant for servers
         talking to each other, because they would break or stall your connection, or
         because they have no use on a connection shared by all your calls:</p>
@@ -293,7 +596,7 @@
             </tr>
             <tr>
               <td><code>ASKING</code></td>
-              <td>It&#39;s only for the command right after a cluster&#39;s ASK redirect, and laserdisc doesn&#39;t follow those redirects</td>
+              <td>It&#39;s only for the command right after a cluster sends you to another node, which LaserDisc doesn&#39;t follow</td>
             </tr>
             <tr>
               <td><code>RESTORE-ASKING</code>, <code>CLUSTER SYNCSLOTS</code>, <code>XIDMPRECORD</code></td>
@@ -309,7 +612,15 @@
             </tr>
             <tr>
               <td><code>HELLO 3</code></td>
-              <td>laserdisc reads protocol 2, so <code>hello</code> only asks for that</td>
+              <td>LaserDisc reads RESP2, so <code>hello</code> only asks for that</td>
+            </tr>
+            <tr>
+              <td><code>AUTH</code>, <code>SELECT</code>, <code>HELLO</code> with <code>AUTH</code></td>
+              <td>A connection the client opens again wouldn&#39;t have them: pass <code>credentials</code> and <code>database</code> when you <a href="client.html">connect</a></td>
+            </tr>
+            <tr>
+              <td><code>QUIT</code></td>
+              <td>Closing the client closes its connections</td>
             </tr>
             <tr>
               <td><code>DISCARD</code></td>
@@ -333,133 +644,6 @@
             </tr>
           </tbody>
         </table>
-        
-        <h2 id="arguments" class="section"><a class="anchor-link left" href="#arguments"><i class="icofont-laika link">&#xef71;</i></a>Arguments</h2>
-        <p>Arguments use types that only accept valid values. For example, a <code>Key</code> is a
-        non-empty string without control characters, a <code>PosInt</code> is an <code>Int</code> greater
-        than zero, and a <code>Port</code> is an <code>Int</code> between 1 and 65535.</p>
-        <p>With <code>laserdisc.auto.*</code> imported, you can pass literal values directly. They&#39;re
-        checked when your code compiles, so this doesn&#39;t compile:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;&quot;</span><span>, </span><span class="number-literal">23</span><span>) </span><span class="comment">// an empty key</span></code></pre>
-        <p>Values that are only known at runtime go through <code>from</code>, which returns an
-        <code>Either</code> with an error message on the left:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-
-</span><span class="keyword">def</span><span> </span><span class="declaration-name">keyOf</span><span>(</span><span class="identifier">name</span><span>: </span><span class="type-name">String</span><span>): </span><span class="type-name">Either</span><span>[</span><span class="type-name">String</span><span>, </span><span class="type-name">Key</span><span>] = </span><span class="type-name">Key</span><span>.</span><span class="identifier">from</span><span>(</span><span class="identifier">name</span><span>)</span></code></pre>
-        <p><code>unsafeFrom</code> returns the value directly and throws an
-        <code>IllegalArgumentException</code> if it isn&#39;t valid. To get the plain value back, use
-        <code>.value</code>.</p>
-        
-        <h2 id="replies" class="section"><a class="anchor-link left" href="#replies"><i class="icofont-laika link">&#xef71;</i></a>Replies</h2>
-        <p>Commands that return a value let you choose its type. <code>get[PosInt](&quot;a&quot;)</code> reads
-        the value at <code>a</code> as a <code>PosInt</code>; <code>get[String](&quot;a&quot;)</code> reads it as a <code>String</code>.</p>
-        <p>If the reply can&#39;t be read as that type, the result is an error rather than a
-        wrong value. If the key doesn&#39;t exist, <code>get</code> gives <code>None</code>.</p>
-        
-        <h2 id="hashes" class="section"><a class="anchor-link left" href="#hashes"><i class="icofont-laika link">&#xef71;</i></a>Hashes</h2>
-        <p>You can store a case class in a hash, one field per field of the class, and
-        read it back:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-
-</span><span class="keyword">final</span><span> </span><span class="keyword">case</span><span> </span><span class="keyword">class</span><span> </span><span class="type-name">User</span><span>(</span><span class="identifier">name</span><span>: </span><span class="type-name">String</span><span>, </span><span class="identifier">age</span><span>: </span><span class="type-name">Int</span><span>, </span><span class="identifier">email</span><span>: </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>])
-
-</span><span class="keyword">val</span><span> </span><span class="identifier">save</span><span> = </span><span class="identifier">hset</span><span>(</span><span class="string-literal">&quot;user:1&quot;</span><span>, </span><span class="type-name">User</span><span>(</span><span class="string-literal">&quot;ada&quot;</span><span>, </span><span class="number-literal">36</span><span>, </span><span class="type-name">None</span><span>))
-</span><span class="keyword">val</span><span> </span><span class="identifier">load</span><span> = </span><span class="identifier">hgetall</span><span>[</span><span class="type-name">User</span><span>](</span><span class="string-literal">&quot;user:1&quot;</span><span>)</span></code></pre>
-        <p>Fields are found by name, so their order in the hash doesn&#39;t matter, and fields
-        the class doesn&#39;t have are ignored. An <code>Option</code> field that&#39;s <code>None</code> isn&#39;t
-        written, and one that&#39;s missing from the hash is read as <code>None</code>. Any other
-        missing field is an error that names it.</p>
-        <p><code>hgetall</code> also reads a hash as a <code>Map</code>, like <code>hgetall[Map[Key, String]]</code>, or as
-        a list of pairs, like <code>hgetall[Seq[(Key, Int)]]</code>.</p>
-        <p><code>hmget</code> reads the fields you name into a tuple, in the same order. Use an
-        <code>Option</code> for a field that may be missing; any other missing field is an error
-        that says which one:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-
-</span><span class="keyword">val</span><span> </span><span class="identifier">fields</span><span>  = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;age&quot;</span><span>), </span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;email&quot;</span><span>)))
-</span><span class="keyword">val</span><span> </span><span class="identifier">profile</span><span> = </span><span class="identifier">hmget</span><span>[</span><span class="type-name">Int</span><span> *: </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>] *: </span><span class="type-name">EmptyTuple</span><span>](</span><span class="string-literal">&quot;user:1&quot;</span><span>, </span><span class="identifier">fields</span><span>)</span></code></pre>
-        <p><code>mget</code> works the same way for keys. When you don&#39;t know how many keys you&#39;ll
-        have, it can also read them into a <code>Seq</code>, like <code>mget[Seq[Option[Int]]](keys)</code>.</p>
-        
-        <h2 id="scripts" class="section"><a class="anchor-link left" href="#scripts"><i class="icofont-laika link">&#xef71;</i></a>Scripts</h2>
-        <p>A script can return anything, so <code>eval</code>, <code>evalsha</code> and <code>fcall</code> take two types:
-        the kind of reply the script sends, and the type to read it as. The keys and the
-        arguments are the script&#39;s <code>KEYS</code> and <code>ARGV</code>:</p>
-        <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-
-</span><span class="keyword">val</span><span> </span><span class="identifier">keys</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>), </span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;b&quot;</span><span>)))
-</span><span class="keyword">val</span><span> </span><span class="identifier">args</span><span> = </span><span class="type-name">OneOrMore</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>[</span><span class="type-name">Value</span><span>](</span><span class="number-literal">1</span><span>, </span><span class="string-literal">&quot;two&quot;</span><span>))
-
-</span><span class="comment">// a number
-</span><span class="keyword">val</span><span> </span><span class="identifier">count</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Long</span><span>] = </span><span class="identifier">eval</span><span>[</span><span class="type-name">Num</span><span>, </span><span class="type-name">Long</span><span>](</span><span class="string-literal">&quot;return #KEYS + #ARGV&quot;</span><span>, </span><span class="identifier">keys</span><span>, </span><span class="identifier">args</span><span>)
-</span><span class="comment">// a table of numbers
-</span><span class="keyword">val</span><span> </span><span class="identifier">counts</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Seq</span><span>[</span><span class="type-name">Long</span><span>]] = </span><span class="identifier">eval</span><span>[</span><span class="type-name">Arr</span><span>.</span><span class="type-name">Of</span><span>[</span><span class="type-name">Num</span><span>], </span><span class="type-name">Seq</span><span>[</span><span class="type-name">Long</span><span>]](</span><span class="string-literal">&quot;return {#KEYS, #ARGV}&quot;</span><span>, </span><span class="identifier">keys</span><span>, </span><span class="identifier">args</span><span>)
-</span><span class="comment">// a string, or nil
-</span><span class="keyword">val</span><span> </span><span class="identifier">value</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]] = </span><span class="identifier">eval</span><span>[</span><span class="type-name">OrNullBulk</span><span>[</span><span class="type-name">Bulk</span><span>], </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]](</span><span class="string-literal">&quot;return redis.call(&#39;GET&#39;, KEYS[1])&quot;</span><span>, </span><span class="identifier">keys</span><span>)
-</span><span class="comment">// always nil
-</span><span class="keyword">val</span><span> </span><span class="identifier">done</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Unit</span><span>] = </span><span class="identifier">evalargs</span><span>[</span><span class="type-name">NullBulk</span><span>, </span><span class="type-name">Unit</span><span>](</span><span class="string-literal">&quot;redis.log(redis.LOG_NOTICE, ARGV[1])&quot;</span><span>, </span><span class="identifier">args</span><span>)</span></code></pre>
-        <p>When the script may return nil instead of a value, say so in the reply&#39;s kind:
-        <code>OrNullBulk[Bulk]</code> for a string, <code>OrNullBulk[Num]</code> for a number, and
-        <code>OrNilArr[Arr.Of[Num]]</code> for a table. Then read it as an <code>Option</code>, which is
-        <code>None</code> for nil.</p>
-        <p>Without keys, use <code>evalargs</code>, <code>evalshaargs</code> or <code>fcallargs</code>.</p>
-        
-        <h2 id="transactions" class="section"><a class="anchor-link left" href="#transactions"><i class="icofont-laika link">&#xef71;</i></a>Transactions</h2>
-        <p><code>multi</code> runs several commands as a transaction: Redis runs them one after the
-        other, with no command from anyone else in between. You send it like any other
-        command:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
-
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
-
-</span><span class="keyword">def</span><span> </span><span class="declaration-name">setAndIncrement</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[(</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">OK</span><span>], </span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Long</span><span>])]]] =
-  </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">multi</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">1</span><span>), </span><span class="identifier">incr</span><span>[</span><span class="type-name">Long</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>)))</span></code></pre>
-        <p>The result is:</p>
-        <ul>
-          <li><code>Right(Some(...))</code> with one result per command. Redis runs every command even
-          if one of them fails, and doesn&#39;t undo the ones before it, so each result is a
-          <code>Maybe</code> of its own.</li>
-          <li><code>Right(None)</code> when nothing ran because a watched key changed (see below).</li>
-          <li><code>Left</code> when Redis refuses one of the commands, for example one it doesn&#39;t
-          know. Nothing runs, and the error says why.</li>
-        </ul>
-        <p>To make a transaction depend on values you read first, send <code>watch</code> with
-        their keys before reading them. If anyone changes one of those keys before
-        the transaction runs, nothing runs and you get <code>None</code>, so you can read the
-        values again and retry.</p>
-        <p>A watch belongs to the connection, and a client sends everything over one
-        connection. Other commands sent through the same client between your <code>watch</code>
-        and your <code>multi</code> can cancel the watch, so give code that uses <code>watch</code> a client
-        of its own.</p>
-        <p>If the connection closes between your <code>watch</code> and your <code>multi</code>, the server
-        drops the watch with it, even if you watch more keys after that. The client
-        then cancels the transaction before any of its commands are sent, and <code>multi</code>
-        fails with <code>WatchLost</code>: send <code>watch</code> again, read the values again and retry.</p>
-        
-        <h2 id="your-own-types" class="section"><a class="anchor-link left" href="#your-own-types"><i class="icofont-laika link">&#xef71;</i></a>Your own types</h2>
-        <p>To store values of your own types, give LaserDisc a <code>Show</code> to write them and a
-        <code>Read</code> to read them back:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-
-</span><span class="keyword">final</span><span> </span><span class="keyword">case</span><span> </span><span class="keyword">class</span><span> </span><span class="type-name">UserId</span><span>(</span><span class="identifier">value</span><span>: </span><span class="type-name">Long</span><span>)
-
-</span><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">userIdShow</span><span>: </span><span class="type-name">Show</span><span>[</span><span class="type-name">UserId</span><span>]       = </span><span class="type-name">Show</span><span>.</span><span class="identifier">instance</span><span>(</span><span class="identifier">_</span><span>.</span><span class="identifier">value</span><span>.</span><span class="identifier">toString</span><span>)
-</span><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">userIdRead</span><span>: </span><span class="type-name">Read</span><span>[</span><span class="type-name">Bulk</span><span>, </span><span class="type-name">UserId</span><span>] = </span><span class="type-name">Read</span><span>[</span><span class="type-name">Bulk</span><span>, </span><span class="type-name">Long</span><span>].</span><span class="identifier">map</span><span>(</span><span class="type-name">UserId</span><span>(</span><span class="identifier">_</span><span>))
-
-</span><span class="keyword">val</span><span> </span><span class="identifier">save</span><span> = </span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;user&quot;</span><span>, </span><span class="type-name">UserId</span><span>(</span><span class="number-literal">42L</span><span>))
-</span><span class="keyword">val</span><span> </span><span class="identifier">load</span><span> = </span><span class="identifier">get</span><span>[</span><span class="type-name">UserId</span><span>](</span><span class="string-literal">&quot;user&quot;</span><span>)</span></code></pre>
-        <p><code>Read.instance</code> lets you fail with an error when a value doesn&#39;t fit, and
-        <code>Show.instance</code> turns a value into the string Redis stores.</p>
 
         
 <hr class="footer-rule"/>

@@ -42,10 +42,11 @@ final class RedisClientConcurrentSendSpec extends CatsEffectSuite {
 
     echoesKeys.use { port =>
       RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+        // a send waits for those queued before it: on Scala.js, on a slow machine, the last ones take seconds
         (1 to 200).toList
           .parTraverse { i =>
             client
-              .send(get[String](key(s"$i-1")), get[String](key(s"$i-2")), get[String](key(s"$i-3")), 5.seconds)
+              .send(get[String](key(s"$i-1")), get[String](key(s"$i-2")), get[String](key(s"$i-3")), 30.seconds)
               .map(_ -> i)
           }
           .map(_.foreach { case (replies, i) =>

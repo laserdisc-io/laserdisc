@@ -19,32 +19,35 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package laserdisc
-package fs2
-package parallel
-package channels
+package laserdisc.fs2.bench
 
-import _root_.fs2.*
-import _root_.fs2.io.net.Network
-import cats.effect.Temporal
-import com.comcast.ip4s.{Host, SocketAddress}
-import laserdisc.fs2.RedisChannel.connectedSocket
-import laserdisc.fs2.parallel.adapters.RespChannelAdapter
+import org.openjdk.jmh.annotations.*
+import redis.clients.jedis.UnifiedJedis
 
-object ByteInRespOutChannel {
+/** GETs per second, with several callers sharing one client. Each caller waits for its GET to come back before sending the next */
+@BenchmarkMode(Array(Mode.Throughput))
+class CallersBench extends ClientBench {
 
-  private[fs2] final def apply[F[_]: Network: Temporal](
-      address: SocketAddress[Host],
-      receiveBufferSizeBytes: Int
-  ): Pipe[F, Byte, RESP] =
-    stream =>
-      Stream.resource(connectedSocket[F](address, receiveBufferSizeBytes)).flatMap { socket =>
-        val send    = stream.through(socket.writes)
-        val receive = socket.reads.through(RespChannelAdapter.receive)
+  @Param(Array("1", "16", "256"))
+  var callers: Int = 0
 
-        send.drain
-          .covaryOutput[RESP]
-          .mergeHaltBoth(receive)
-          .onFinalizeWeak(socket.endOfOutput)
-      }
+  private var run: () => Unit = null
+
+  override protected def write(jedis: UnifiedJedis): Unit =
+    Server.callerKeys(callers).foreach(jedis.set(_, Server.Value))
+
+  override protected def prepare(driver: Driver): Unit = {
+    val keys = Server.callerKeys(callers).map(name => driver.key(name))
+    run = () => driver.callers(keys, CallersBench.Gets / callers)
+  }
+
+  @Benchmark
+  @OperationsPerInvocation(CallersBench.Gets)
+  def gets(): Unit = run()
+}
+
+object CallersBench {
+
+  // how many GETs each run of the benchmark sends, split between the callers
+  final val Gets = 2048
 }

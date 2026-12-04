@@ -19,21 +19,31 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package laserdisc
-package fs2
-package parallel
-package testcases
+package laserdisc.fs2.bench
 
-import _root_.fs2.Pipe
-import cats.effect.kernel.Concurrent
-import scodec.bits.BitVector
+import org.openjdk.jmh.annotations.*
+import redis.clients.jedis.UnifiedJedis
 
-private[fs2] object TestCasesLaserdiscBitVectorResp {
-  final def apply[F[_]: Concurrent](ch: Pipe[F, BitVector, RESP]): TestCasesLaserdiscBitVectorResp[F] =
-    new TestCasesLaserdiscBitVectorResp[F](ch) {}
-}
+/** The same as [[CallersBench]], on a cluster. The callers' keys are spread over its nodes */
+@BenchmarkMode(Array(Mode.Throughput))
+class ClusterCallersBench extends ClientBench {
 
-private[fs2] abstract class TestCasesLaserdiscBitVectorResp[F[_]: Concurrent](ch: Pipe[F, BitVector, RESP]) extends TestSendBitVector {
-  final def case1 = longSend.through(ch).compile.toVector
-  final def case2 = shortSend.through(ch).compile.toVector
+  @Param(Array("1", "16", "256"))
+  var callers: Int = 0
+
+  private var run: () => Unit = null
+
+  override protected def cluster: Boolean = true
+
+  override protected def write(jedis: UnifiedJedis): Unit =
+    Server.callerKeys(callers).foreach(jedis.set(_, Server.Value))
+
+  override protected def prepare(driver: Driver): Unit = {
+    val keys = Server.callerKeys(callers).map(name => driver.key(name))
+    run = () => driver.callers(keys, CallersBench.Gets / callers)
+  }
+
+  @Benchmark
+  @OperationsPerInvocation(CallersBench.Gets)
+  def gets(): Unit = run()
 }

@@ -30,7 +30,3 @@ On Scala Native, TLS needs [s2n-tls](https://github.com/aws/s2n-tls) installed
 where your program is built and where it runs. `laserdisc-cli` always needs it.
 A server certificate that fails a check takes 10 to 30 seconds to fail, and
 commands sent meanwhile wait, and may time out.
-
-On Node.js 26, a connection can stop receiving replies when several come at
-once. The commands waiting time out, and the client reconnects. A subscription
-fails with `ServerNotResponding`. Node.js 25 and earlier are fine.

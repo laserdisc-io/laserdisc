@@ -22,7 +22,7 @@
 package laserdisc
 
 sealed trait OneOfSpecRole
-final case class OneOfSpecMaster(offset: Long)              extends OneOfSpecRole
+final case class OneOfSpecPrimary(offset: Long)             extends OneOfSpecRole
 final case class OneOfSpecReplica(host: String, port: Long) extends OneOfSpecRole
 
 // outside laserdisc.protocol, as users are, so that every instance found here is one they can find too
@@ -33,11 +33,11 @@ final class OneOfSpec extends BaseSpec {
   test("a value that may be missing reads as Some, its null as None, and anything else as an error") {
     def protocol = Protocol("CUSTOM", _: String *: EmptyTuple).as[OrNullBulk[Bulk], Option[Int]]
 
-    assertEquals(protocol(request).decode(Bulk("1")), Some(1))
-    assertEquals(protocol(request).decode(NullBulk), None)
-    assertLeftEquals(message(protocol(request).decode(Num(1L))), "RESP type(s) did not match: Num(1)")
+    assertEquals(protocol(request).decodeRESP2(Bulk("1")), Some(1))
+    assertEquals(protocol(request).decodeRESP2(NullBulk), None)
+    assertLeftEquals(message(protocol(request).decodeRESP2(Num(1L))), "RESP type(s) did not match: Num(1)")
     assertLeftEquals(
-      message(protocol(request).decode(Bulk("x"))),
+      message(protocol(request).decodeRESP2(Bulk("x"))),
       "RESP type(s) matched but failed to deserialize correctly with error Read[OneOf] error: Read Error: expected Bulk(Int) but was Bulk(x), reading Bulk(x)"
     )
   }
@@ -45,9 +45,9 @@ final class OneOfSpec extends BaseSpec {
   test("a null read as anything but an Option is a missing value") {
     def protocol = Protocol("CUSTOM", _: String *: EmptyTuple).as[OrNullBulk[Bulk], Int]
 
-    assertEquals(protocol(request).decode(Bulk("1")), 1)
+    assertEquals(protocol(request).decodeRESP2(Bulk("1")), 1)
     assertLeftEquals(
-      message(protocol(request).decode(NullBulk)),
+      message(protocol(request).decodeRESP2(NullBulk)),
       "RESP type(s) matched but failed to deserialize correctly with error Read[OneOf] error: missing value, reading NullBulk"
     )
   }
@@ -55,17 +55,17 @@ final class OneOfSpec extends BaseSpec {
   test("a number that may be missing, as a script replies with") {
     def protocol = Protocol("CUSTOM", _: String *: EmptyTuple).as[OrNullBulk[Num], Option[Long]]
 
-    assertEquals(protocol(request).decode(Num(3L)), Some(3L))
-    assertEquals(protocol(request).decode(NullBulk), None)
+    assertEquals(protocol(request).decodeRESP2(Num(3L)), Some(3L))
+    assertEquals(protocol(request).decodeRESP2(NullBulk), None)
   }
 
   test("an array that may be missing, as either null (as LPOP with a count replies before Redis 7.0 and after)") {
     def protocol =
       Protocol("CUSTOM", _: String *: EmptyTuple).as[OneOf[NilArr *: NullBulk *: Arr.Of[Bulk] *: EmptyTuple], Option[Seq[String]]]
 
-    assertEquals(protocol(request).decode(Arr(Bulk("a"), Bulk("b"))), Some(Seq("a", "b")))
-    assertEquals(protocol(request).decode(NilArr), None)
-    assertEquals(protocol(request).decode(NullBulk), None)
+    assertEquals(protocol(request).decodeRESP2(Arr(Bulk("a"), Bulk("b"))), Some(Seq("a", "b")))
+    assertEquals(protocol(request).decodeRESP2(NilArr), None)
+    assertEquals(protocol(request).decodeRESP2(NullBulk), None)
   }
 
   test("as the elements of an array, and as a position of a tuple") {
@@ -73,16 +73,16 @@ final class OneOfSpec extends BaseSpec {
     def scan     = Protocol("CUSTOM", _: String *: EmptyTuple)
       .as[Arr.AsTuple[Bulk *: OrNilArr[Arr.Of[Bulk]] *: EmptyTuple], NonNegLong *: Option[Seq[String]] *: EmptyTuple]
 
-    assertEquals(elements(request).decode(Arr(Bulk("1"), NullBulk, Bulk("3"))), Seq(Some(1), None, Some(3)))
-    assertEquals(scan(request).decode(Arr(Bulk("7"), Arr(Bulk("a")))), NonNegLong(7L) *: Option(Seq("a")) *: EmptyTuple)
-    assertEquals(scan(request).decode(Arr(Bulk("0"), NilArr)), NonNegLong(0L) *: Option.empty[Seq[String]] *: EmptyTuple)
+    assertEquals(elements(request).decodeRESP2(Arr(Bulk("1"), NullBulk, Bulk("3"))), Seq(Some(1), None, Some(3)))
+    assertEquals(scan(request).decodeRESP2(Arr(Bulk("7"), Arr(Bulk("a")))), NonNegLong(7L) *: Option(Seq("a")) *: EmptyTuple)
+    assertEquals(scan(request).decodeRESP2(Arr(Bulk("0"), NilArr)), NonNegLong(0L) *: Option.empty[Seq[String]] *: EmptyTuple)
   }
 
   test("alternatives of the same RESP type are told apart by what they hold: the first that matches and reads wins") {
-    implicit val master: Read[Arr.AsTuple[Bulk *: Num *: EmptyTuple], OneOfSpecRole] = Read.instance { arr =>
+    implicit val primary: Read[Arr.AsTuple[Bulk *: Num *: EmptyTuple], OneOfSpecRole] = Read.instance { arr =>
       Read[Arr.AsTuple[Bulk *: Num *: EmptyTuple], String *: Long *: EmptyTuple].read(arr).flatMap {
-        case "master" *: offset *: _ => Right(OneOfSpecMaster(offset))
-        case other *: _              => Left(RESPDecErr(s"not a master: $other"))
+        case "master" *: offset *: _ => Right(OneOfSpecPrimary(offset))
+        case other *: _              => Left(RESPDecErr(s"not a primary: $other"))
       }
     }
     implicit val replica: Read[Arr.AsTuple[Bulk *: Bulk *: Num *: EmptyTuple], OneOfSpecRole] = Read.instance { arr =>
@@ -94,14 +94,14 @@ final class OneOfSpec extends BaseSpec {
     def protocol = Protocol("CUSTOM", _: String *: EmptyTuple)
       .as[OneOf[Arr.AsTuple[Bulk *: Num *: EmptyTuple] *: Arr.AsTuple[Bulk *: Bulk *: Num *: EmptyTuple] *: EmptyTuple], OneOfSpecRole]
 
-    assertEquals(protocol(request).decode(Arr(Bulk("master"), Num(3129659L))), OneOfSpecMaster(3129659L): OneOfSpecRole)
+    assertEquals(protocol(request).decodeRESP2(Arr(Bulk("master"), Num(3129659L))), OneOfSpecPrimary(3129659L): OneOfSpecRole)
     assertEquals(
-      protocol(request).decode(Arr(Bulk("slave"), Bulk("127.0.0.1"), Num(9000L))),
+      protocol(request).decodeRESP2(Arr(Bulk("slave"), Bulk("127.0.0.1"), Num(9000L))),
       OneOfSpecReplica("127.0.0.1", 9000L): OneOfSpecRole
     )
     assertLeftEquals(
-      message(protocol(request).decode(Arr(Bulk("sentinel"), Num(1L)))),
-      "RESP type(s) matched but failed to deserialize correctly with error Read[OneOf] error: alternative 1: not a master: sentinel; alternative 2: Read[Arr.AsTuple] error: expected 3 elements, got 2, reading Arr(Bulk(sentinel),Num(1))"
+      message(protocol(request).decodeRESP2(Arr(Bulk("sentinel"), Num(1L)))),
+      "RESP type(s) matched but failed to deserialize correctly with error Read[OneOf] error: alternative 1: not a primary: sentinel; alternative 2: Read[Arr.AsTuple] error: expected 3 elements, got 2, reading Arr(Bulk(sentinel),Num(1))"
     )
   }
 

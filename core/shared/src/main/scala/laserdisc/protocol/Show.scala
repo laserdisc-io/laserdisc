@@ -82,6 +82,7 @@ private[protocol] sealed trait ShowInstances {
   implicit final val doubleShow: Show[Double] = Show.instance(Numbers.show)
   implicit final val intShow: Show[Int]       = Show.unsafeFromToString
   implicit final val longShow: Show[Long]     = Show.unsafeFromToString
+  implicit final val bigIntShow: Show[BigInt] = Show.instance(_.toString(10))
   implicit final val stringShow: Show[String] = Show.instance(identity)
   implicit final val symbolShow: Show[Symbol] = Show.instance(_.name)
 

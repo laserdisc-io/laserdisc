@@ -46,7 +46,7 @@ final class ServerPSpec extends BaseSpec with ServerP {
       ""
     ).mkString("\r\n")
 
-    info.decode(Bulk(reply)).onRight { case Info(sections) =>
+    info.decodeRESP2(Bulk(reply)).onRight { case Info(sections) =>
       sections.keySet == Set(
         InfoSection.server,
         servertypes.info.hotkeys,
@@ -59,8 +59,8 @@ final class ServerPSpec extends BaseSpec with ServerP {
       sections(InfoSection.keyspace).get[String]("db0") == Right("keys=1,expires=0,avg_ttl=0")
     }
     // Redis 8.6 added the hot keys section, so Redis 6.2 has no name for it
-    laserdisc.redis_6_2.info.decode(Bulk(reply)).onRight(_.sections.contains(InfoSectionKey.Other("hotkeys")))
-    laserdisc.redis_8_6.info.decode(Bulk(reply)).onRight(_.sections.contains(laserdisc.redis_8_6.servertypes.info.hotkeys))
+    laserdisc.redis_6_2.info.decodeRESP2(Bulk(reply)).onRight(_.sections.contains(InfoSectionKey.Other("hotkeys")))
+    laserdisc.redis_8_6.info.decodeRESP2(Bulk(reply)).onRight(_.sections.contains(laserdisc.redis_8_6.servertypes.info.hotkeys))
     assertEquals(info(servertypes.info.keysizes).encode, Arr(Bulk("INFO"), Bulk("keysizes")))
     assertEquals(info(servertypes.info.latencystats).encode, Arr(Bulk("INFO"), Bulk("latencystats")))
     assertEquals(info(servertypes.info.everything).encode, Arr(Bulk("INFO"), Bulk("everything")))
@@ -85,7 +85,7 @@ final class ServerPSpec extends BaseSpec with ServerP {
             .map(Bulk(_))
         )
       )
-      assertEquals(protocol.decode(Num(n.value)), n)
+      assertEquals(protocol.decodeRESP2(Num(n.value)), n)
       assertEquals(
         client.kill(servertypes.clientFilter.localAddress(h, p), PosLong(10L)).encode,
         Arr(List("CLIENT", "KILL", "LADDR", at, "MAXAGE", "10").map(Bulk(_)))
@@ -99,22 +99,22 @@ final class ServerPSpec extends BaseSpec with ServerP {
       assertEquals(client.list(servertypes.clientType.replica).encode, Arr(Bulk("CLIENT"), Bulk("LIST"), Bulk("TYPE"), Bulk("replica")))
       assertEquals(client.pause(ms, servertypes.pauseMode.write).encode, Arr(Bulk("CLIENT"), Bulk("PAUSE"), Bulk(ms), Bulk("WRITE")))
       assertEquals(client.unblock(id, servertypes.unblockMode.error).encode, Arr(Bulk("CLIENT"), Bulk("UNBLOCK"), Bulk(id), Bulk("ERROR")))
-      assertEquals(client.unblock(id).decode(Num(1L)), true)
+      assertEquals(client.unblock(id).decodeRESP2(Num(1L)), true)
       assertEquals(client.noevict(on = true).encode, Arr(Bulk("CLIENT"), Bulk("NO-EVICT"), Bulk("ON")))
       assertEquals(client.notouch(on = false).encode, Arr(Bulk("CLIENT"), Bulk("NO-TOUCH"), Bulk("OFF")))
       assertEquals(client.setlibname(k).encode, Arr(Bulk("CLIENT"), Bulk("SETINFO"), Bulk("LIB-NAME"), Bulk(k)))
-      assertEquals(client.id.decode(Num(id.value)), id)
+      assertEquals(client.id.decodeRESP2(Num(id.value)), id)
     }
   }
 
   test("The Server protocol using client.info reads the client's fields") {
-    client.info.decode(Bulk("id=3 addr=127.0.0.1:50000 name=me db=0\n")).onRight { case ClientInfo(parameters) =>
+    client.info.decodeRESP2(Bulk("id=3 addr=127.0.0.1:50000 name=me db=0\n")).onRight { case ClientInfo(parameters) =>
       parameters.get[String]("id") == Right("3") && parameters.get[String]("name") == Right("me")
     }
   }
 
   test("The Server protocol using client.info reads a value with an = in it, as a client name can have") {
-    client.info.decode(Bulk("id=3 name=a=b db=0\n")).onRight { case ClientInfo(parameters) =>
+    client.info.decodeRESP2(Bulk("id=3 name=a=b db=0\n")).onRight { case ClientInfo(parameters) =>
       parameters.get[String]("name") == Right("a=b") && parameters.get[String]("db") == Right("0")
     }
   }
@@ -133,8 +133,8 @@ final class ServerPSpec extends BaseSpec with ServerP {
   private val twoIds                  = OneOrMore.unsafeFrom(List(NonNegLong(1L), NonNegLong(2L)))
 
   test("The Server protocol using client.list reads no clients from an empty reply") {
-    assertEquals(client.list.decode(Bulk("")), ServerP.ConnectedClients(Nil))
-    assertEquals(client.list.decode(Bulk("id=1 name=a\nid=2 name=b\n")).map(_.clients.size), 2)
+    assertEquals(client.list.decodeRESP2(Bulk("")), ServerP.ConnectedClients(Nil))
+    assertEquals(client.list.decodeRESP2(Bulk("id=1 name=a\nid=2 name=b\n")).map(_.clients.size), 2)
   }
 
   test("The Server protocol has the slave client type, and primary from client") {
@@ -268,7 +268,7 @@ final class ServerPSpec extends BaseSpec with ServerP {
     assertEquals(client.list(negative).encode, Arr(("CLIENT" :: "LIST" :: negativeWords).map(Bulk(_))))
     assertEquals(client.list(f.idle(PosLong(6L))).encode, words("CLIENT", "LIST", "IDLE", "6"))
     assertEquals(client.kill(f.notName(n)).encode, words("CLIENT", "KILL", "NOT-NAME", "n"))
-    assertEquals(client.kill(f.notName(n)).decode(Num(2L)), NonNegLong(2L))
+    assertEquals(client.kill(f.notName(n)).decodeRESP2(Num(2L)), NonNegLong(2L))
     // each filter can also start one
     List[(ServerP.ValkeyClientFilter, List[String])](
       f.clientType(servertypes.clientType.normal)    -> List("TYPE", "normal"),
@@ -323,57 +323,81 @@ final class ServerPSpec extends BaseSpec with ServerP {
   }
 
   test("The Server protocol reads the message BGSAVE and BGREWRITEAOF reply with") {
-    assertEquals(bgsave.decode(Str("Background saving started")), "Background saving started")
+    assertEquals(bgsave.decodeRESP2(Str("Background saving started")), "Background saving started")
     assertEquals(bgsaveschedule.encode, Arr(Bulk("BGSAVE"), Bulk("SCHEDULE")))
     assertEquals(
-      bgrewriteaof.decode(Str("Background append only file rewriting scheduled")),
+      bgrewriteaof.decodeRESP2(Str("Background append only file rewriting scheduled")),
       "Background append only file rewriting scheduled"
     )
     assertEquals(flushallsync.encode, Arr(Bulk("FLUSHALL"), Bulk("SYNC")))
     assertEquals(replicafailoverabort.encode, Arr(Bulk("FAILOVER"), Bulk("ABORT")))
   }
 
-  test("The Server protocol using role reads a master, with its replicas") {
+  test("The Server protocol using role reads a primary, with its replicas") {
     assertEquals(role.encode, Arr(Bulk("ROLE")))
-    assertEquals(role.decode(Arr(Bulk("master"), Num(0L), Arr(Nil))), Role.Master(NonNegLong(0L), Nil): Role)
+    assertEquals(role.decodeRESP2(Arr(Bulk("master"), Num(0L), Arr(Nil))), Role.Primary(NonNegLong(0L), Nil): Role)
     assertEquals(
-      role.decode(Arr(Bulk("master"), Num(14L), Arr(Arr(Bulk("172.18.0.3"), Bulk("6379"), Bulk("14"))))),
-      Role.Master(NonNegLong(14L), Seq(Role.Client("172.18.0.3", 6379, NonNegLong(14L)))): Role
+      role.decodeRESP2(Arr(Bulk("master"), Num(14L), Arr(Arr(Bulk("172.18.0.3"), Bulk("6379"), Bulk("14"))))),
+      Role.Primary(NonNegLong(14L), Seq(Role.Client("172.18.0.3", 6379, NonNegLong(14L)))): Role
     )
   }
 
   test("The Server protocol using role reads a replica, with no offset until it has synced") {
     def replica(status: String, offset: Long) = Arr(Bulk("slave"), Bulk("10.0.0.1"), Num(6379L), Bulk(status), Num(offset))
     val (host, port)                          = ("10.0.0.1", 6379)
-    assertEquals(role.decode(replica("connected", 14L)), Role.Slave(host, port, Role.connected, Some(NonNegLong(14L))): Role)
-    assertEquals(role.decode(replica("handshake", -1L)), Role.Slave(host, port, Role.handshake, None): Role)
-    assertEquals(role.decode(replica("connecting", -1L)), Role.Slave(host, port, Role.connecting, None): Role)
-    assert(role.decode(replica("nope", 0L)).isLeft)
+    assertEquals(role.decodeRESP2(replica("connected", 14L)), Role.Replica(host, port, Role.connected, Some(NonNegLong(14L))): Role)
+    assertEquals(role.decodeRESP2(replica("handshake", -1L)), Role.Replica(host, port, Role.handshake, None): Role)
+    assertEquals(role.decodeRESP2(replica("connecting", -1L)), Role.Replica(host, port, Role.connecting, None): Role)
+    assert(role.decodeRESP2(replica("nope", 0L)).isLeft)
   }
 
   test("The Server protocol using role reads hosts and ports as the server gives them: any name, and a port of 0") {
-    // a replica given its master by a name that isn't a hostname, as Docker Compose services are named
+    // a replica given its primary by a name that isn't a hostname, as Docker Compose services are named
     assertEquals(
-      role.decode(Arr(Bulk("slave"), Bulk("redis_master"), Num(6379L), Bulk("connect"), Num(-1L))),
-      Role.Slave("redis_master", 6379, Role.connect, None): Role
+      role.decodeRESP2(Arr(Bulk("slave"), Bulk("redis_primary"), Num(6379L), Bulk("connect"), Num(-1L))),
+      Role.Replica("redis_primary", 6379, Role.connect, None): Role
     )
     // a replica that didn't give its port, as a client syncing with PSYNC alone
     assertEquals(
-      role.decode(Arr(Bulk("master"), Num(0L), Arr(Arr(Bulk("172.17.0.1"), Bulk("0"), Bulk("0"))))),
-      Role.Master(NonNegLong(0L), Seq(Role.Client("172.17.0.1", 0, NonNegLong(0L)))): Role
+      role.decodeRESP2(Arr(Bulk("master"), Num(0L), Arr(Arr(Bulk("172.17.0.1"), Bulk("0"), Bulk("0"))))),
+      Role.Primary(NonNegLong(0L), Seq(Role.Client("172.17.0.1", 0, NonNegLong(0L)))): Role
     )
   }
 
   test("The Server protocol using role reads a sentinel, and rejects a reply naming another role") {
-    assertEquals(role.decode(Arr(Bulk("sentinel"), Arr(Bulk("mymaster")))), Role.Sentinel(Seq(Key("mymaster"))): Role)
-    assert(role.decode(Arr(Bulk("nope"), Num(0L), Arr(Nil))).isLeft)
-    assert(role.decode(Arr(Bulk("sentinel"), Num(0L), Arr(Nil))).isLeft)
-    assert(role.decode(Arr(Bulk("master"), Num(0L))).isLeft)
+    assertEquals(role.decodeRESP2(Arr(Bulk("sentinel"), Arr(Bulk("mymaster")))), Role.Sentinel(Seq(Key("mymaster"))): Role)
+    assert(role.decodeRESP2(Arr(Bulk("nope"), Num(0L), Arr(Nil))).isLeft)
+    assert(role.decodeRESP2(Arr(Bulk("sentinel"), Num(0L), Arr(Nil))).isLeft)
+    assert(role.decodeRESP2(Arr(Bulk("master"), Num(0L))).isLeft)
   }
 
   test("The Server protocol using client.info says which field is missing") {
-    client.info.decode(Bulk("id=3")).onRight { clientInfo =>
+    client.info.decodeRESP2(Bulk("id=3")).onRight { clientInfo =>
       clientInfo.parameters.get[String]("name").left.map(_.getMessage) == Left("no field name")
     }
+  }
+
+  test("The Server protocol reads the replies RESP3 sends to CLIENT, CONFIG, INFO and LOLWUT, which only it sends") {
+    val v = RESPVersion.RESP3
+    assertEquals(client.getname.decode(NullReply, v), None)
+    assertEquals(client.list.decode(Verbatim("txt", "id=7 name=n\nid=8 name=m\n"), v).map(_.clients.size), 2)
+    assertEquals(client.info.decode(Verbatim("txt", "id=7 name=n"), v).map(_.parameters.get[String]("id")), Right("7"))
+    assertEquals(
+      client.trackinginfo
+        .decode(Dict(List(Bulk("flags") -> Uniq(List(Bulk("off"))), Bulk("redirect") -> Num(-1L), Bulk("prefixes") -> Arr(Nil))), v),
+      ServerP.TrackingInfo(Seq("off"), None, Nil)
+    )
+    assertEquals(
+      config.get(GlobPattern("maxmemory")).decode(Dict(List(Bulk("maxmemory") -> Bulk("0"))), v).map(_.parameters.get[String]("maxmemory")),
+      Right("0")
+    )
+    assertEquals(
+      info
+        .decode(Verbatim("txt", "# Server\r\nredis_version:8.10.3\r\n"), v)
+        .map(_.sections.get(InfoSection.server).flatMap(_.get[String]("redis_version").toOption)),
+      Some("8.10.3")
+    )
+    assertEquals(lolwut.decode(Verbatim("txt", "art"), v), "art")
+    assert(lolwut.decode(Bulk("art"), v).isLeft)
   }
 }

@@ -37,6 +37,14 @@ object GeoP {
       Read[Arr.AsTuple[Bulk *: Bulk *: EmptyTuple], Longitude *: Latitude *: EmptyTuple].map { case long *: lat *: _ =>
         Coordinates(lat, long)
       }
+
+    // as RESP3 sends them, as doubles
+    private implicit final val longitude3: Read[Dbl, Longitude] = Read.instancePF("Dbl(Longitude)") { case Dbl(Longitude(l)) => l }
+    private implicit final val latitude3: Read[Dbl, Latitude]   = Read.instancePF("Dbl(Latitude)") { case Dbl(Latitude(l)) => l }
+    implicit final val coordinatesRead3: Read[Arr.AsTuple[Dbl *: Dbl *: EmptyTuple], Coordinates] =
+      Read[Arr.AsTuple[Dbl *: Dbl *: EmptyTuple], Longitude *: Latitude *: EmptyTuple].map { case long *: lat *: _ =>
+        Coordinates(lat, long)
+      }
   }
 
   final case class Position(member: Key, latitude: Latitude, longitude: Longitude)
@@ -50,75 +58,130 @@ object GeoP {
   final case class KeyCoordinatesDistanceAndHash(key: Key, coordinates: Coordinates, distance: NonNegDouble, hash: NonNegLong)
 
   private[protocol] final type CoordinatesReply = Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]
-  // the geohash, as a number, except on Dragonfly, which sends it as a string
-  private[protocol] final type HashReply = OneOf[Num *: Bulk *: EmptyTuple]
+
+  // as RESP3 sends them: coordinates as doubles, and the distance as text and the geohash as a number, except on Dragonfly, which sends
+  // both as doubles
+  private[protocol] final type CoordinatesReply3 = Arr.AsTuple[Dbl *: Dbl *: EmptyTuple]
+  private implicit final val hash3: Read[Dbl, NonNegLong] = Read.instancePF("Dbl(NonNegLong)") {
+    case Dbl(d) if d.isWhole && NonNegLong.from(d.toLong).isRight => NonNegLong.unsafeFrom(d.toLong)
+  }
 
   /** What GEORADIUS and GEOSEARCH reply with for each member: `Reply` as it's sent, and `Res` as it's read */
   sealed trait RadiusMode {
     type Reply
+    type ReplyDragonfly
+    type Reply3
+    type ReplyDragonfly3
     type Res
     def params: List[String]
 
-    /** How the reply is read, for a mode only known when running. With one known when compiling, it's found on its own */
+    /** How the reply is read, and as Dragonfly sends it, with the geohash as text */
     def r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]]
+    def rDragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly], Seq[Res]]
+
+    /** The same, as RESP3 sends it, and as Dragonfly does */
+    def r3: RESPRead.Aux[Arr.Of[Reply3], Seq[Res]]
+    def r3Dragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly3], Seq[Res]]
   }
   object RadiusMode {
     object coordinates extends RadiusMode {
-      override final type Reply = Arr.AsTuple[Bulk *: CoordinatesReply *: EmptyTuple]
-      override final type Res   = KeyAndCoordinates
-      override final val params: List[String]                     = List("WITHCOORD")
-      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]] = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final type Reply           = Arr.AsTuple[Bulk *: CoordinatesReply *: EmptyTuple]
+      override final type ReplyDragonfly  = Reply
+      override final type Reply3          = Arr.AsTuple[Bulk *: CoordinatesReply3 *: EmptyTuple]
+      override final type ReplyDragonfly3 = Arr.AsTuple[Bulk *: CoordinatesReply3 *: EmptyTuple]
+      override final type Res             = KeyAndCoordinates
+      override final val params: List[String]                                              = List("WITHCOORD")
+      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]]                          = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final lazy val rDragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly], Seq[Res]]   = RESPRead[Arr.Of[ReplyDragonfly], Seq[Res]]
+      override final lazy val r3: RESPRead.Aux[Arr.Of[Reply3], Seq[Res]]                   = RESPRead[Arr.Of[Reply3], Seq[Res]]
+      override final lazy val r3Dragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly3], Seq[Res]] = RESPRead[Arr.Of[ReplyDragonfly3], Seq[Res]]
 
       def &(d: distance.type): coordinatesAndDistance.type = { val _ = d; coordinatesAndDistance }
       def &(h: hash.type): coordinatesAndHash.type         = { val _ = h; coordinatesAndHash }
     }
     object distance extends RadiusMode {
-      override final type Reply = Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]
-      override final type Res   = KeyAndDistance
-      override final val params: List[String]                     = List("WITHDIST")
-      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]] = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final type Reply           = Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]
+      override final type ReplyDragonfly  = Reply
+      override final type Reply3          = Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]
+      override final type ReplyDragonfly3 = Arr.AsTuple[Bulk *: Dbl *: EmptyTuple]
+      override final type Res             = KeyAndDistance
+      override final val params: List[String]                                              = List("WITHDIST")
+      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]]                          = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final lazy val rDragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly], Seq[Res]]   = RESPRead[Arr.Of[ReplyDragonfly], Seq[Res]]
+      override final lazy val r3: RESPRead.Aux[Arr.Of[Reply3], Seq[Res]]                   = RESPRead[Arr.Of[Reply3], Seq[Res]]
+      override final lazy val r3Dragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly3], Seq[Res]] = RESPRead[Arr.Of[ReplyDragonfly3], Seq[Res]]
 
       def &(c: coordinates.type): coordinatesAndDistance.type = { val _ = c; coordinatesAndDistance }
       def &(h: hash.type): distanceAndHash.type               = { val _ = h; distanceAndHash }
     }
     object hash extends RadiusMode {
-      override final type Reply = Arr.AsTuple[Bulk *: HashReply *: EmptyTuple]
-      override final type Res   = KeyAndHash
-      override final val params: List[String]                     = List("WITHHASH")
-      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]] = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final type Reply           = Arr.AsTuple[Bulk *: Num *: EmptyTuple]
+      override final type ReplyDragonfly  = Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]
+      override final type Reply3          = Arr.AsTuple[Bulk *: Num *: EmptyTuple]
+      override final type ReplyDragonfly3 = Arr.AsTuple[Bulk *: Dbl *: EmptyTuple]
+      override final type Res             = KeyAndHash
+      override final val params: List[String]                                              = List("WITHHASH")
+      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]]                          = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final lazy val rDragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly], Seq[Res]]   = RESPRead[Arr.Of[ReplyDragonfly], Seq[Res]]
+      override final lazy val r3: RESPRead.Aux[Arr.Of[Reply3], Seq[Res]]                   = RESPRead[Arr.Of[Reply3], Seq[Res]]
+      override final lazy val r3Dragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly3], Seq[Res]] = RESPRead[Arr.Of[ReplyDragonfly3], Seq[Res]]
 
       def &(c: coordinates.type): coordinatesAndHash.type = { val _ = c; coordinatesAndHash }
       def &(c: distance.type): distanceAndHash.type       = { val _ = c; distanceAndHash }
     }
     object coordinatesAndDistance extends RadiusMode {
-      override final type Reply = Arr.AsTuple[Bulk *: Bulk *: CoordinatesReply *: EmptyTuple]
-      override final type Res   = KeyCoordinatesAndDistance
-      override final val params: List[String]                     = List("WITHCOORD", "WITHDIST")
-      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]] = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final type Reply           = Arr.AsTuple[Bulk *: Bulk *: CoordinatesReply *: EmptyTuple]
+      override final type ReplyDragonfly  = Reply
+      override final type Reply3          = Arr.AsTuple[Bulk *: Bulk *: CoordinatesReply3 *: EmptyTuple]
+      override final type ReplyDragonfly3 = Arr.AsTuple[Bulk *: Dbl *: CoordinatesReply3 *: EmptyTuple]
+      override final type Res             = KeyCoordinatesAndDistance
+      override final val params: List[String]                                              = List("WITHCOORD", "WITHDIST")
+      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]]                          = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final lazy val rDragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly], Seq[Res]]   = RESPRead[Arr.Of[ReplyDragonfly], Seq[Res]]
+      override final lazy val r3: RESPRead.Aux[Arr.Of[Reply3], Seq[Res]]                   = RESPRead[Arr.Of[Reply3], Seq[Res]]
+      override final lazy val r3Dragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly3], Seq[Res]] = RESPRead[Arr.Of[ReplyDragonfly3], Seq[Res]]
 
       def &(h: hash.type): all.type = { val _ = h; all }
     }
     object coordinatesAndHash extends RadiusMode {
-      override final type Reply = Arr.AsTuple[Bulk *: HashReply *: CoordinatesReply *: EmptyTuple]
-      override final type Res   = KeyCoordinatesAndHash
-      override final val params: List[String]                     = List("WITHCOORD", "WITHHASH")
-      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]] = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final type Reply           = Arr.AsTuple[Bulk *: Num *: CoordinatesReply *: EmptyTuple]
+      override final type ReplyDragonfly  = Arr.AsTuple[Bulk *: Bulk *: CoordinatesReply *: EmptyTuple]
+      override final type Reply3          = Arr.AsTuple[Bulk *: Num *: CoordinatesReply3 *: EmptyTuple]
+      override final type ReplyDragonfly3 = Arr.AsTuple[Bulk *: Dbl *: CoordinatesReply3 *: EmptyTuple]
+      override final type Res             = KeyCoordinatesAndHash
+      override final val params: List[String]                                              = List("WITHCOORD", "WITHHASH")
+      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]]                          = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final lazy val rDragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly], Seq[Res]]   = RESPRead[Arr.Of[ReplyDragonfly], Seq[Res]]
+      override final lazy val r3: RESPRead.Aux[Arr.Of[Reply3], Seq[Res]]                   = RESPRead[Arr.Of[Reply3], Seq[Res]]
+      override final lazy val r3Dragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly3], Seq[Res]] = RESPRead[Arr.Of[ReplyDragonfly3], Seq[Res]]
 
       def &(d: distance.type): all.type = { val _ = d; all }
     }
     object distanceAndHash extends RadiusMode {
-      override final type Reply = Arr.AsTuple[Bulk *: Bulk *: HashReply *: EmptyTuple]
-      override final type Res   = KeyDistanceAndHash
-      override final val params: List[String]                     = List("WITHDIST", "WITHHASH")
-      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]] = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final type Reply           = Arr.AsTuple[Bulk *: Bulk *: Num *: EmptyTuple]
+      override final type ReplyDragonfly  = Arr.AsTuple[Bulk *: Bulk *: Bulk *: EmptyTuple]
+      override final type Reply3          = Arr.AsTuple[Bulk *: Bulk *: Num *: EmptyTuple]
+      override final type ReplyDragonfly3 = Arr.AsTuple[Bulk *: Dbl *: Dbl *: EmptyTuple]
+      override final type Res             = KeyDistanceAndHash
+      override final val params: List[String]                                              = List("WITHDIST", "WITHHASH")
+      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]]                          = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final lazy val rDragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly], Seq[Res]]   = RESPRead[Arr.Of[ReplyDragonfly], Seq[Res]]
+      override final lazy val r3: RESPRead.Aux[Arr.Of[Reply3], Seq[Res]]                   = RESPRead[Arr.Of[Reply3], Seq[Res]]
+      override final lazy val r3Dragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly3], Seq[Res]] = RESPRead[Arr.Of[ReplyDragonfly3], Seq[Res]]
 
       def &(c: coordinates.type): all.type = { val _ = c; all }
     }
     object all extends RadiusMode {
-      override final type Reply = Arr.AsTuple[Bulk *: Bulk *: HashReply *: CoordinatesReply *: EmptyTuple]
-      override final type Res   = KeyCoordinatesDistanceAndHash
-      override final val params: List[String]                     = List("WITHCOORD", "WITHDIST", "WITHHASH")
-      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]] = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final type Reply           = Arr.AsTuple[Bulk *: Bulk *: Num *: CoordinatesReply *: EmptyTuple]
+      override final type ReplyDragonfly  = Arr.AsTuple[Bulk *: Bulk *: Bulk *: CoordinatesReply *: EmptyTuple]
+      override final type Reply3          = Arr.AsTuple[Bulk *: Bulk *: Num *: CoordinatesReply3 *: EmptyTuple]
+      override final type ReplyDragonfly3 = Arr.AsTuple[Bulk *: Dbl *: Dbl *: CoordinatesReply3 *: EmptyTuple]
+      override final type Res             = KeyCoordinatesDistanceAndHash
+      override final val params: List[String]                                              = List("WITHCOORD", "WITHDIST", "WITHHASH")
+      override final val r: RESPRead.Aux[Arr.Of[Reply], Seq[Res]]                          = RESPRead[Arr.Of[Reply], Seq[Res]]
+      override final lazy val rDragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly], Seq[Res]]   = RESPRead[Arr.Of[ReplyDragonfly], Seq[Res]]
+      override final lazy val r3: RESPRead.Aux[Arr.Of[Reply3], Seq[Res]]                   = RESPRead[Arr.Of[Reply3], Seq[Res]]
+      override final lazy val r3Dragonfly: RESPRead.Aux[Arr.Of[ReplyDragonfly3], Seq[Res]] = RESPRead[Arr.Of[ReplyDragonfly3], Seq[Res]]
     }
   }
 
@@ -235,6 +298,58 @@ object GeoP {
     Read[RadiusMode.all.Reply, Key *: NonNegDouble *: NonNegLong *: Coordinates *: EmptyTuple].map { case k *: d *: h *: c *: _ =>
       KeyCoordinatesDistanceAndHash(k, c, d, h)
     }
+  implicit final val radiusModeHashReadDragonfly: Read[RadiusMode.hash.ReplyDragonfly, RadiusMode.hash.Res] =
+    Read[RadiusMode.hash.ReplyDragonfly, Key *: NonNegLong *: EmptyTuple].map { case k *: h *: _ => KeyAndHash(k, h) }
+  implicit final val radiusModeCoordinatesAndHashReadDragonfly: Read[RadiusMode.coordinatesAndHash.ReplyDragonfly, RadiusMode.coordinatesAndHash.Res] =
+    Read[RadiusMode.coordinatesAndHash.ReplyDragonfly, Key *: NonNegLong *: Coordinates *: EmptyTuple].map { case k *: h *: c *: _ =>
+      KeyCoordinatesAndHash(k, c, h)
+    }
+  implicit final val radiusModeDistanceAndHashReadDragonfly: Read[RadiusMode.distanceAndHash.ReplyDragonfly, RadiusMode.distanceAndHash.Res] =
+    Read[RadiusMode.distanceAndHash.ReplyDragonfly, Key *: NonNegDouble *: NonNegLong *: EmptyTuple].map { case k *: d *: h *: _ =>
+      KeyDistanceAndHash(k, d, h)
+    }
+  implicit final val radiusModeAllReadDragonfly: Read[RadiusMode.all.ReplyDragonfly, RadiusMode.all.Res] =
+    Read[RadiusMode.all.ReplyDragonfly, Key *: NonNegDouble *: NonNegLong *: Coordinates *: EmptyTuple].map { case k *: d *: h *: c *: _ =>
+      KeyCoordinatesDistanceAndHash(k, c, d, h)
+    }
+
+  implicit final val radiusModeCoordinatesRead3: Read[RadiusMode.coordinates.Reply3, RadiusMode.coordinates.Res] =
+    Read[RadiusMode.coordinates.Reply3, Key *: Coordinates *: EmptyTuple].map { case k *: c *: _ => KeyAndCoordinates(k, c) }
+  // WITHDIST, WITHHASH, and the two together, are the same under RESP3 on Redis, read as above
+  implicit final val radiusModeCoordinatesAndDistanceRead3: Read[RadiusMode.coordinatesAndDistance.Reply3, RadiusMode.coordinatesAndDistance.Res] =
+    Read[RadiusMode.coordinatesAndDistance.Reply3, Key *: NonNegDouble *: Coordinates *: EmptyTuple].map { case k *: d *: c *: _ =>
+      KeyCoordinatesAndDistance(k, c, d)
+    }
+  implicit final val radiusModeCoordinatesAndHashRead3: Read[RadiusMode.coordinatesAndHash.Reply3, RadiusMode.coordinatesAndHash.Res] =
+    Read[RadiusMode.coordinatesAndHash.Reply3, Key *: NonNegLong *: Coordinates *: EmptyTuple].map { case k *: h *: c *: _ =>
+      KeyCoordinatesAndHash(k, c, h)
+    }
+  implicit final val radiusModeAllRead3: Read[RadiusMode.all.Reply3, RadiusMode.all.Res] =
+    Read[RadiusMode.all.Reply3, Key *: NonNegDouble *: NonNegLong *: Coordinates *: EmptyTuple].map { case k *: d *: h *: c *: _ =>
+      KeyCoordinatesDistanceAndHash(k, c, d, h)
+    }
+
+  // WITHCOORD alone is the same on Dragonfly, read as above
+  implicit final val radiusModeDistanceReadDragonfly3: Read[RadiusMode.distance.ReplyDragonfly3, RadiusMode.distance.Res] =
+    Read[RadiusMode.distance.ReplyDragonfly3, Key *: NonNegDouble *: EmptyTuple].map { case k *: d *: _ => KeyAndDistance(k, d) }
+  implicit final val radiusModeHashReadDragonfly3: Read[RadiusMode.hash.ReplyDragonfly3, RadiusMode.hash.Res] =
+    Read[RadiusMode.hash.ReplyDragonfly3, Key *: NonNegLong *: EmptyTuple].map { case k *: h *: _ => KeyAndHash(k, h) }
+  implicit final val radiusModeCoordinatesAndDistanceReadDragonfly3: Read[RadiusMode.coordinatesAndDistance.ReplyDragonfly3, RadiusMode.coordinatesAndDistance.Res] =
+    Read[RadiusMode.coordinatesAndDistance.ReplyDragonfly3, Key *: NonNegDouble *: Coordinates *: EmptyTuple].map { case k *: d *: c *: _ =>
+      KeyCoordinatesAndDistance(k, c, d)
+    }
+  implicit final val radiusModeCoordinatesAndHashReadDragonfly3: Read[RadiusMode.coordinatesAndHash.ReplyDragonfly3, RadiusMode.coordinatesAndHash.Res] =
+    Read[RadiusMode.coordinatesAndHash.ReplyDragonfly3, Key *: NonNegLong *: Coordinates *: EmptyTuple].map { case k *: h *: c *: _ =>
+      KeyCoordinatesAndHash(k, c, h)
+    }
+  implicit final val radiusModeDistanceAndHashReadDragonfly3: Read[RadiusMode.distanceAndHash.ReplyDragonfly3, RadiusMode.distanceAndHash.Res] =
+    Read[RadiusMode.distanceAndHash.ReplyDragonfly3, Key *: NonNegDouble *: NonNegLong *: EmptyTuple].map { case k *: d *: h *: _ =>
+      KeyDistanceAndHash(k, d, h)
+    }
+  implicit final val radiusModeAllReadDragonfly3: Read[RadiusMode.all.ReplyDragonfly3, RadiusMode.all.Res] =
+    Read[RadiusMode.all.ReplyDragonfly3, Key *: NonNegDouble *: NonNegLong *: Coordinates *: EmptyTuple].map { case k *: d *: h *: c *: _ =>
+      KeyCoordinatesDistanceAndHash(k, c, d, h)
+    }
 
   // the builders each feature's commands take, and the types of their replies
   trait GeoTypes {
@@ -285,6 +400,14 @@ object GeoP {
 }
 
 trait GeoBaseP extends Features {
+
+  // the members a search finds, and under RESP3 GEODIST's distance: Dragonfly sends geohashes as text under RESP2, and distances and
+  // geohashes as doubles under RESP3
+  private[protocol] def searchRESP2(mode: GeoP.RadiusMode): RESPRead.Aux[RESP, Seq[mode.Res]] = RESPRead.anyReply(mode.r)
+  private[protocol] def searchRESP3(mode: GeoP.RadiusMode): RESPRead.Aux[RESP, Seq[mode.Res]] = RESPRead.anyReply(mode.r3)
+  private[protocol] def distanceRESP3: RESPRead.Aux[RESP, Option[NonNegDouble]]               =
+    RESPRead.anyReply(RESPRead[OrNull[Bulk], Option[NonNegDouble]])
+
   override private[laserdisc] def supported: List[String] =
     super.supported ++ List(
       "GEOADD: CH NX XX",
@@ -325,15 +448,21 @@ trait GeoBaseP extends Features {
     geoaddch(key, flag, OneOrMore.unsafeFrom(position :: positions.toList))
 
   final def geodist(key: Key, member1: Key, member2: Key): Single[Option[NonNegDouble]] =
-    Protocol("GEODIST", key *: member1 *: member2 *: EmptyTuple).as[OrNullBulk[Bulk], Option[NonNegDouble]]
+    Protocol("GEODIST", key *: member1 *: member2 *: EmptyTuple)
+      .as[OrNullBulk[Bulk], Option[NonNegDouble]]
+      .whenRESP3(using distanceRESP3)
   final def geodist(key: Key, member1: Key, member2: Key, unit: GeoUnit): Single[Option[NonNegDouble]] =
-    Protocol("GEODIST", key *: member1 *: member2 *: unit *: EmptyTuple).as[OrNullBulk[Bulk], Option[NonNegDouble]]
+    Protocol("GEODIST", key *: member1 *: member2 *: unit *: EmptyTuple)
+      .as[OrNullBulk[Bulk], Option[NonNegDouble]]
+      .whenRESP3(using distanceRESP3)
 
   final def geohash(key: Key, members: OneOrMoreKeys): Single[Seq[Option[GeoHash]]] =
-    Protocol("GEOHASH", key :: members.value).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[GeoHash]]]
+    Protocol("GEOHASH", key :: members.value).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[GeoHash]]].whenRESP3[Arr.Of[OrNull[Bulk]]]
 
   final def geopos(key: Key, members: OneOrMoreKeys): Single[Seq[Option[GeoCoordinates]]] =
-    Protocol("GEOPOS", key :: members.value).as[Arr.Of[OrNilArr[GeoP.CoordinatesReply]], Seq[Option[GeoCoordinates]]]
+    Protocol("GEOPOS", key :: members.value)
+      .as[Arr.Of[OrNilArr[GeoP.CoordinatesReply]], Seq[Option[GeoCoordinates]]]
+      .whenRESP3[Arr.Of[OrNull[GeoP.CoordinatesReply3]]]
 
   final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit): Single[Seq[Key]] =
     Protocol("GEORADIUS", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
@@ -366,32 +495,55 @@ trait GeoBaseP extends Features {
   ): Single[Seq[Key]] =
     Protocol("GEORADIUS", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: sort *: EmptyTuple)
       .as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+  final def georadius(
+      key: Key,
+      coordinates: GeoCoordinates,
+      radius: NonNegDouble,
+      unit: GeoUnit,
+      mode: GeoRadiusMode
   ): Single[Seq[mode.Res]] =
     Protocol("GEORADIUS", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: mode.params *: EmptyTuple)
-      .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, limit: PosInt, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def georadius(
+      key: Key,
+      coordinates: GeoCoordinates,
+      radius: NonNegDouble,
+      unit: GeoUnit,
+      limit: PosInt,
+      mode: GeoRadiusMode
   ): Single[Seq[mode.Res]] =
     Protocol(
       "GEORADIUS",
       key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: "COUNT" *: limit *: mode.params *: EmptyTuple
     )
-      .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, count: GeoCount, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def georadius(
+      key: Key,
+      coordinates: GeoCoordinates,
+      radius: NonNegDouble,
+      unit: GeoUnit,
+      count: GeoCount,
+      mode: GeoRadiusMode
   ): Single[Seq[mode.Res]] =
     Protocol(
       "GEORADIUS",
       key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: mode.params *: EmptyTuple
     )
-      .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, sort: Direction, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def georadius(
+      key: Key,
+      coordinates: GeoCoordinates,
+      radius: NonNegDouble,
+      unit: GeoUnit,
+      sort: Direction,
+      mode: GeoRadiusMode
   ): Single[Seq[mode.Res]] =
     Protocol("GEORADIUS", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: sort *: mode.params *: EmptyTuple)
-      .as[Arr.Of[mode.Reply], Seq[mode.Res]]
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
@@ -400,11 +552,11 @@ trait GeoBaseP extends Features {
       limit: PosInt,
       sort: Direction,
       mode: GeoRadiusMode
-  )(implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]): Single[Seq[mode.Res]] =
+  ): Single[Seq[mode.Res]] =
     Protocol(
       "GEORADIUS",
       key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: "COUNT" *: limit *: sort *: mode.params *: EmptyTuple
-    ).as[Arr.Of[mode.Reply], Seq[mode.Res]]
+    ).as(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
@@ -413,11 +565,11 @@ trait GeoBaseP extends Features {
       count: GeoCount,
       sort: Direction,
       mode: GeoRadiusMode
-  )(implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]): Single[Seq[mode.Res]] =
+  ): Single[Seq[mode.Res]] =
     Protocol(
       "GEORADIUS",
       key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: sort *: mode.params *: EmptyTuple
-    ).as[Arr.Of[mode.Reply], Seq[mode.Res]]
+    ).as(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
@@ -499,35 +651,67 @@ trait GeoBaseP extends Features {
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: "COUNT" *: limit *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
   final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, count: GeoCount, sort: Direction): Single[Seq[Key]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: count.params *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
-  ): Single[Seq[mode.Res]] =
-    Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: mode.params *: EmptyTuple).as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, limit: PosInt, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+    Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: mode.params *: EmptyTuple)
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def georadius(
+      key: Key,
+      member: Key,
+      radius: NonNegDouble,
+      unit: GeoUnit,
+      limit: PosInt,
+      mode: GeoRadiusMode
   ): Single[Seq[mode.Res]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: "COUNT" *: limit *: mode.params *: EmptyTuple)
-      .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, count: GeoCount, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def georadius(
+      key: Key,
+      member: Key,
+      radius: NonNegDouble,
+      unit: GeoUnit,
+      count: GeoCount,
+      mode: GeoRadiusMode
   ): Single[Seq[mode.Res]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: count.params *: mode.params *: EmptyTuple)
-      .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, sort: Direction, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def georadius(
+      key: Key,
+      member: Key,
+      radius: NonNegDouble,
+      unit: GeoUnit,
+      sort: Direction,
+      mode: GeoRadiusMode
   ): Single[Seq[mode.Res]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: sort *: mode.params *: EmptyTuple)
-      .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, limit: PosInt, sort: Direction, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def georadius(
+      key: Key,
+      member: Key,
+      radius: NonNegDouble,
+      unit: GeoUnit,
+      limit: PosInt,
+      sort: Direction,
+      mode: GeoRadiusMode
   ): Single[Seq[mode.Res]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: "COUNT" *: limit *: sort *: mode.params *: EmptyTuple)
-      .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, count: GeoCount, sort: Direction, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def georadius(
+      key: Key,
+      member: Key,
+      radius: NonNegDouble,
+      unit: GeoUnit,
+      count: GeoCount,
+      sort: Direction,
+      mode: GeoRadiusMode
   ): Single[Seq[mode.Res]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: count.params *: sort *: mode.params *: EmptyTuple)
-      .as[Arr.Of[mode.Reply], Seq[mode.Res]]
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
   final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, store: GeoStoreMode): Single[NonNegInt] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: store.params *: EmptyTuple).as[Num, NonNegInt]
   final def georadius(
@@ -588,22 +772,22 @@ trait GeoBaseP extends Features {
     Protocol("GEOSEARCH", key *: area.params *: count.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
   final def geosearch(key: Key, area: GeoArea, sort: Direction, count: GeoCount): Single[Seq[Key]] =
     Protocol("GEOSEARCH", key *: area.params *: sort *: count.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def geosearch(key: Key, area: GeoArea, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
-  ): Single[Seq[mode.Res]] =
-    Protocol("GEOSEARCH", key *: area.params *: mode.params *: EmptyTuple).as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def geosearch(key: Key, area: GeoArea, sort: Direction, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
-  ): Single[Seq[mode.Res]] =
-    Protocol("GEOSEARCH", key *: area.params *: sort *: mode.params *: EmptyTuple).as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def geosearch(key: Key, area: GeoArea, count: GeoCount, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
-  ): Single[Seq[mode.Res]] =
-    Protocol("GEOSEARCH", key *: area.params *: count.params *: mode.params *: EmptyTuple).as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def geosearch(key: Key, area: GeoArea, sort: Direction, count: GeoCount, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
-  ): Single[Seq[mode.Res]] =
-    Protocol("GEOSEARCH", key *: area.params *: sort *: count.params *: mode.params *: EmptyTuple).as[Arr.Of[mode.Reply], Seq[mode.Res]]
+  final def geosearch(key: Key, area: GeoArea, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+    Protocol("GEOSEARCH", key *: area.params *: mode.params *: EmptyTuple)
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def geosearch(key: Key, area: GeoArea, sort: Direction, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+    Protocol("GEOSEARCH", key *: area.params *: sort *: mode.params *: EmptyTuple)
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def geosearch(key: Key, area: GeoArea, count: GeoCount, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+    Protocol("GEOSEARCH", key *: area.params *: count.params *: mode.params *: EmptyTuple)
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def geosearch(key: Key, area: GeoArea, sort: Direction, count: GeoCount, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+    Protocol("GEOSEARCH", key *: area.params *: sort *: count.params *: mode.params *: EmptyTuple)
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
 
   final def geosearchstore(source: Key, destination: Key, area: GeoArea): Single[NonNegInt] =
     Protocol("GEOSEARCHSTORE", destination *: source *: area.params *: EmptyTuple).as[Num, NonNegInt]
@@ -687,30 +871,51 @@ trait GeoBaseP extends Features {
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: sort *: EmptyTuple
       )
         .as[Arr.Of[Bulk], Seq[Key]]
-    final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, mode: GeoRadiusMode)(
-        implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+    final def georadius(
+        key: Key,
+        coordinates: GeoCoordinates,
+        radius: NonNegDouble,
+        unit: GeoUnit,
+        mode: GeoRadiusMode
     ): Single[Seq[mode.Res]] =
       Protocol("GEORADIUS_RO", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: mode.params *: EmptyTuple)
-        .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-    final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, limit: PosInt, mode: GeoRadiusMode)(
-        implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+        .as(using searchRESP2(mode))
+        .whenRESP3(using searchRESP3(mode))
+    final def georadius(
+        key: Key,
+        coordinates: GeoCoordinates,
+        radius: NonNegDouble,
+        unit: GeoUnit,
+        limit: PosInt,
+        mode: GeoRadiusMode
     ): Single[Seq[mode.Res]] =
       Protocol(
         "GEORADIUS_RO",
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: "COUNT" *: limit *: mode.params *: EmptyTuple
-      ).as[Arr.Of[mode.Reply], Seq[mode.Res]]
-    final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, count: GeoCount, mode: GeoRadiusMode)(
-        implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+      ).as(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
+    final def georadius(
+        key: Key,
+        coordinates: GeoCoordinates,
+        radius: NonNegDouble,
+        unit: GeoUnit,
+        count: GeoCount,
+        mode: GeoRadiusMode
     ): Single[Seq[mode.Res]] =
       Protocol(
         "GEORADIUS_RO",
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: mode.params *: EmptyTuple
-      ).as[Arr.Of[mode.Reply], Seq[mode.Res]]
-    final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, sort: Direction, mode: GeoRadiusMode)(
-        implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+      ).as(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
+    final def georadius(
+        key: Key,
+        coordinates: GeoCoordinates,
+        radius: NonNegDouble,
+        unit: GeoUnit,
+        sort: Direction,
+        mode: GeoRadiusMode
     ): Single[Seq[mode.Res]] =
       Protocol("GEORADIUS_RO", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: sort *: mode.params *: EmptyTuple)
-        .as[Arr.Of[mode.Reply], Seq[mode.Res]]
+        .as(using searchRESP2(mode))
+        .whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
@@ -719,11 +924,11 @@ trait GeoBaseP extends Features {
         limit: PosInt,
         sort: Direction,
         mode: GeoRadiusMode
-    )(implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]): Single[Seq[mode.Res]] =
+    ): Single[Seq[mode.Res]] =
       Protocol(
         "GEORADIUS_RO",
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: "COUNT" *: limit *: sort *: mode.params *: EmptyTuple
-      ).as[Arr.Of[mode.Reply], Seq[mode.Res]]
+      ).as(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
@@ -732,11 +937,11 @@ trait GeoBaseP extends Features {
         count: GeoCount,
         sort: Direction,
         mode: GeoRadiusMode
-    )(implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]): Single[Seq[mode.Res]] =
+    ): Single[Seq[mode.Res]] =
       Protocol(
         "GEORADIUS_RO",
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: sort *: mode.params *: EmptyTuple
-      ).as[Arr.Of[mode.Reply], Seq[mode.Res]]
+      ).as(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
     final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit): Single[Seq[Key]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
     final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, limit: PosInt): Single[Seq[Key]] =
@@ -763,36 +968,80 @@ trait GeoBaseP extends Features {
         sort: Direction
     ): Single[Seq[Key]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: count.params *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, mode: GeoRadiusMode)(
-        implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
-    ): Single[Seq[mode.Res]] =
-      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: mode.params *: EmptyTuple).as[Arr.Of[mode.Reply], Seq[mode.Res]]
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, limit: PosInt, mode: GeoRadiusMode)(
-        implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: mode.params *: EmptyTuple)
+        .as(using searchRESP2(mode))
+        .whenRESP3(using searchRESP3(mode))
+    final def georadius(
+        key: Key,
+        member: Key,
+        radius: NonNegDouble,
+        unit: GeoUnit,
+        limit: PosInt,
+        mode: GeoRadiusMode
     ): Single[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: "COUNT" *: limit *: mode.params *: EmptyTuple)
-        .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, count: GeoCount, mode: GeoRadiusMode)(
-        implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+        .as(using searchRESP2(mode))
+        .whenRESP3(using searchRESP3(mode))
+    final def georadius(
+        key: Key,
+        member: Key,
+        radius: NonNegDouble,
+        unit: GeoUnit,
+        count: GeoCount,
+        mode: GeoRadiusMode
     ): Single[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: count.params *: mode.params *: EmptyTuple)
-        .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, sort: Direction, mode: GeoRadiusMode)(
-        implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+        .as(using searchRESP2(mode))
+        .whenRESP3(using searchRESP3(mode))
+    final def georadius(
+        key: Key,
+        member: Key,
+        radius: NonNegDouble,
+        unit: GeoUnit,
+        sort: Direction,
+        mode: GeoRadiusMode
     ): Single[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: sort *: mode.params *: EmptyTuple)
-        .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, limit: PosInt, sort: Direction, mode: GeoRadiusMode)(
-        implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+        .as(using searchRESP2(mode))
+        .whenRESP3(using searchRESP3(mode))
+    final def georadius(
+        key: Key,
+        member: Key,
+        radius: NonNegDouble,
+        unit: GeoUnit,
+        limit: PosInt,
+        sort: Direction,
+        mode: GeoRadiusMode
     ): Single[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: "COUNT" *: limit *: sort *: mode.params *: EmptyTuple)
-        .as[Arr.Of[mode.Reply], Seq[mode.Res]]
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, count: GeoCount, sort: Direction, mode: GeoRadiusMode)(
-        implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
+        .as(using searchRESP2(mode))
+        .whenRESP3(using searchRESP3(mode))
+    final def georadius(
+        key: Key,
+        member: Key,
+        radius: NonNegDouble,
+        unit: GeoUnit,
+        count: GeoCount,
+        sort: Direction,
+        mode: GeoRadiusMode
     ): Single[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: count.params *: sort *: mode.params *: EmptyTuple)
-        .as[Arr.Of[mode.Reply], Seq[mode.Res]]
+        .as(using searchRESP2(mode))
+        .whenRESP3(using searchRESP3(mode))
   }
+}
+
+/** The members a search finds, and GEODIST's distance, as Dragonfly replies: with geohashes as text under RESP2, and distances and
+  * geohashes as doubles under RESP3
+  */
+trait GeoDragonflyP extends GeoBaseP {
+  override private[protocol] def searchRESP2(mode: GeoP.RadiusMode): RESPRead.Aux[RESP, Seq[mode.Res]] =
+    RESPRead.anyReply(mode.rDragonfly)
+  override private[protocol] def searchRESP3(mode: GeoP.RadiusMode): RESPRead.Aux[RESP, Seq[mode.Res]] =
+    RESPRead.anyReply(mode.r3Dragonfly)
+  override private[protocol] def distanceRESP3: RESPRead.Aux[RESP, Option[NonNegDouble]] =
+    RESPRead.anyReply(RESPRead[OrNull[Dbl], Option[NonNegDouble]])
 }
 
 /** GEOSEARCH and GEOSEARCHSTORE with BYPOLYGON: Valkey 9.0 */
@@ -809,22 +1058,22 @@ trait GeoSearchPolygonP extends Features { this: GeoBaseP =>
     Protocol("GEOSEARCH", key *: polygon.params *: count.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
   final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, count: GeoCount): Single[Seq[Key]] =
     Protocol("GEOSEARCH", key *: polygon.params *: sort *: count.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def geosearch(key: Key, polygon: GeoPolygon, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
-  ): Single[Seq[mode.Res]] =
-    Protocol("GEOSEARCH", key *: polygon.params *: mode.params *: EmptyTuple).as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
-  ): Single[Seq[mode.Res]] =
-    Protocol("GEOSEARCH", key *: polygon.params *: sort *: mode.params *: EmptyTuple).as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def geosearch(key: Key, polygon: GeoPolygon, count: GeoCount, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
-  ): Single[Seq[mode.Res]] =
-    Protocol("GEOSEARCH", key *: polygon.params *: count.params *: mode.params *: EmptyTuple).as[Arr.Of[mode.Reply], Seq[mode.Res]]
-  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, count: GeoCount, mode: GeoRadiusMode)(
-      implicit ev: RESPRead.Aux[Arr.Of[mode.Reply], Seq[mode.Res]]
-  ): Single[Seq[mode.Res]] =
-    Protocol("GEOSEARCH", key *: polygon.params *: sort *: count.params *: mode.params *: EmptyTuple).as[Arr.Of[mode.Reply], Seq[mode.Res]]
+  final def geosearch(key: Key, polygon: GeoPolygon, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+    Protocol("GEOSEARCH", key *: polygon.params *: mode.params *: EmptyTuple)
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+    Protocol("GEOSEARCH", key *: polygon.params *: sort *: mode.params *: EmptyTuple)
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def geosearch(key: Key, polygon: GeoPolygon, count: GeoCount, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+    Protocol("GEOSEARCH", key *: polygon.params *: count.params *: mode.params *: EmptyTuple)
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
+  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, count: GeoCount, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+    Protocol("GEOSEARCH", key *: polygon.params *: sort *: count.params *: mode.params *: EmptyTuple)
+      .as(using searchRESP2(mode))
+      .whenRESP3(using searchRESP3(mode))
 
   final def geosearchstore(source: Key, destination: Key, polygon: GeoPolygon): Single[NonNegInt] =
     Protocol("GEOSEARCHSTORE", destination *: source *: polygon.params *: EmptyTuple).as[Num, NonNegInt]

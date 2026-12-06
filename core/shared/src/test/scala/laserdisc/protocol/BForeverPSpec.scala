@@ -116,8 +116,8 @@ final class BForeverPSpec extends BaseSpec with Forever8_10 with ExtPArguments {
   }
 
   test("A forever command reads its reply as the command with a wait does") {
-    assertEquals(blpop[String](keys).protocol.decode(Arr(Bulk("a"), Bulk("x"))), Some(KV(a, "x")))
-    assertEquals(blpop[String](keys).protocol.decode(NilArr), None)
+    assertEquals(blpop[String](keys).protocol.decodeRESP2(Arr(Bulk("a"), Bulk("x"))), Some(KV(a, "x")))
+    assertEquals(blpop[String](keys).protocol.decodeRESP2(NilArr), None)
   }
 
   test("A command that doesn't wait can't be made to wait forever") {

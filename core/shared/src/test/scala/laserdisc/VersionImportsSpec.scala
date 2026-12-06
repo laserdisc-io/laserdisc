@@ -55,12 +55,12 @@ final class VersionImportsSpec extends BaseSpec {
       setget[Int]("a", 2, stringtypes.expiry.keepTtl, stringtypes.flag.xx).frames,
       frame("SET", "a", "2", "XX", "GET", "KEEPTTL")
     )
-    assertEquals(setget[Int]("a", 2).decode(Bulk(1)), Some(1))
-    assertEquals(setget[Int]("a", 2).decode(NullBulk), None)
+    assertEquals(setget[Int]("a", 2).decodeRESP2(Bulk(1)), Some(1))
+    assertEquals(setget[Int]("a", 2).decodeRESP2(NullBulk), None)
     assertEquals(getset[Int]("a", 2).frames, frame("GETSET", "a", "2"))
     assertEquals(getdel[Int]("a").frames, frame("GETDEL", "a"))
     assertEquals(getex[Int]("a", stringtypes.expiry.persist).frames, frame("GETEX", "a", "PERSIST"))
-    assertEquals(getex[Int]("a", stringtypes.expiry.atMillis(7L)).decode(Bulk(1)), Some(1))
+    assertEquals(getex[Int]("a", stringtypes.expiry.atMillis(7L)).decodeRESP2(Bulk(1)), Some(1))
   }
 
   test("SET's KEEPTTL and GETEX's PERSIST only go with their own command") {
@@ -720,7 +720,7 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
-  test("every version has HELLO and CLIENT TRACKING, except that dragonfly_2_0 has no tracking") {
+  test("every version has HELLO and CLIENT TRACKING, and dragonfly_2_0 only the tracking whose notices come on the same connection") {
     {
       import laserdisc.redis_6_2.*
       assertEquals(hello.frames, frame("HELLO", "2"))
@@ -734,8 +734,16 @@ final class VersionImportsSpec extends BaseSpec {
     {
       import laserdisc.dragonfly_2_0.*
       assertEquals(connection.hello.frames, frame("HELLO", "2"))
-      assert(compileErrors("""client.trackingoff""").nonEmpty)
+      assertEquals(client.trackingoff.frames, frame("CLIENT", "TRACKING", "OFF"))
+      assertEquals(
+        client.tracking(servertypes.trackingOptions.here.optin.noloop).frames,
+        frame("CLIENT", "TRACKING", "ON", "OPTIN", "NOLOOP")
+      )
+      assertEquals(client.caching(true).frames, frame("CLIENT", "CACHING", "YES"))
+      // Dragonfly has no REDIRECT, so no notices for a subscriber, and no BCAST
       assert(compileErrors("""client.invalidations""").nonEmpty)
+      assert(compileErrors("""servertypes.trackingOptions.redirect(NonNegLong(1L))""").nonEmpty)
+      assert(compileErrors("""servertypes.trackingOptions.here.bcast""").nonEmpty)
       assert(compileErrors("""client.getredir""").nonEmpty)
     }
   }
@@ -896,17 +904,127 @@ final class VersionImportsSpec extends BaseSpec {
     {
       import laserdisc.valkey_9_0.*
       assertEquals(acl.whoami.frames, frame("ACL", "WHOAMI"))
-      assertEquals(acl.whoami.decode(Bulk("wu")), "wu")
+      assertEquals(acl.whoami.decodeRESP2(Bulk("wu")), "wu")
     }
     {
       // Dragonfly says "User is" before the name
       import laserdisc.dragonfly_2_0.*
-      assertEquals(acl.whoami.decode(Bulk("User is wu")), "wu")
+      assertEquals(acl.whoami.decodeRESP2(Bulk("User is wu")), "wu")
       assert(compileErrors("""acl.setuser("u", servertypes.aclDatabaseRules.allDatabases)""").nonEmpty)
     }
     {
       import laserdisc.valkey_9_1.*
       assertEquals(acl.setuser("u", servertypes.aclDatabaseRules.allDatabases).frames, frame("ACL", "SETUSER", "u", "alldbs"))
+    }
+  }
+
+  test("dragonfly_2_0 reads geohashes as text under RESP2, and distances and geohashes as doubles under RESP3, unlike the others") {
+    val k      = Key("k")
+    val c      = protocol.GeoP.Coordinates(Latitude(38.11), Longitude(13.36))
+    val coords = Arr(Dbl(13.36), Dbl(38.11))
+    val found  = Seq(protocol.GeoP.KeyCoordinatesDistanceAndHash(Key("pa"), c, NonNegDouble(0.5), NonNegLong(7L)))
+    val v      = RESPVersion.RESP3
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      val all = georadius(k, c, NonNegDouble(10d), protocol.GeoP.Unit.kilometers, protocol.GeoP.RadiusMode.all)
+      // and the geohash as text under RESP2
+      assertEquals(all.decodeRESP2(Arr(Arr(Bulk("pa"), Bulk("0.5"), Bulk("7"), Arr(Bulk("13.36"), Bulk("38.11"))))), found)
+      assert(all.decodeRESP2(Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), Arr(Bulk("13.36"), Bulk("38.11"))))).isLeft)
+      assertEquals(all.decode(Arr(Arr(Bulk("pa"), Dbl(0.5), Dbl(7d), coords)), v), found)
+      assert(all.decode(Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), coords)), v).isLeft)
+      assertEquals(geodist(k, Key("a"), Key("b")).decode(Dbl(0.5), v), Some(NonNegDouble(0.5)))
+    }
+    {
+      import laserdisc.redis_8_10.*
+      val all = georadius(k, c, NonNegDouble(10d), protocol.GeoP.Unit.kilometers, protocol.GeoP.RadiusMode.all)
+      assertEquals(all.decode(Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), coords)), v), found)
+      assert(geodist(k, Key("a"), Key("b")).decode(Dbl(0.5), v).isLeft)
+    }
+  }
+
+  test("dragonfly_2_0 reads ZRANDMEMBER's member in an array, and ZINTER's and ZUNION's flat scores and ZPOPMAX's nested one under RESP3") {
+    val ks     = TwoOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
+    val flat   = Arr(Bulk("a"), Dbl(4d))
+    val nested = Arr(Arr(Bulk("a"), Dbl(4d)))
+    val v      = RESPVersion.RESP3
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      assertEquals(zinterwithscores[String](ks).decode(flat, v), Seq("a" -> 4d))
+      assertEquals(zunionwithscores[String](ks).decode(flat, v), Seq("a" -> 4d))
+      assertEquals(zpopmax[String](Key("a")).decode(nested, v), Some("a" -> 4d))
+      assert(zinterwithscores[String](ks).decode(nested, v).isLeft)
+      // ZRANDMEMBER's member in an array of one, or nil, under either protocol
+      assertEquals(zrandmember[String](Key("a")).decodeRESP2(Arr(Bulk("a"))), Some("a"))
+      assertEquals(zrandmember[String](Key("a")).decodeRESP2(NullBulk), None)
+      assertEquals(zrandmember[String](Key("a")).decode(Arr(Bulk("a")), v), Some("a"))
+      assertEquals(zrandmember[String](Key("a")).decode(NullReply, v), None)
+      assert(zrandmember[String](Key("a")).decodeRESP2(Bulk("a")).isLeft)
+      assert(zrandmember[String](Key("a")).decodeRESP2(Arr(Bulk("a"), Bulk("b"))).isLeft)
+    }
+    {
+      import laserdisc.redis_8_10.*
+      assertEquals(zinterwithscores[String](ks).decode(nested, v), Seq("a" -> 4d))
+      assertEquals(zpopmax[String](Key("a")).decode(flat, v), Some("a" -> 4d))
+      assert(zinterwithscores[String](ks).decode(flat, v).isLeft)
+    }
+  }
+
+  test("dragonfly_2_0 reads SRANDMEMBER's set under RESP3, where the others read an array") {
+    val k = Key("k")
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      assertEquals(srandmembers[String](k, NonZeroInt(2)).decode(Uniq(List(Bulk("a"))), RESPVersion.RESP3), Seq("a"))
+    }
+    {
+      import laserdisc.redis_8_10.*
+      assertEquals(srandmembers[String](k, NonZeroInt(2)).decode(Arr(Bulk("a")), RESPVersion.RESP3), Seq("a"))
+    }
+  }
+
+  test("dragonfly_2_0 reads SORT's GET as values only, as it sends an empty one for a missing key, where the others send nil") {
+    val k = Key("k")
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      val sorted = sort[String](k, keytypes.KeySort.by(Key("w_*")), keytypes.KeySortGet(Key("nope*")))
+      assertEquals(sorted.decodeRESP2(Arr(Bulk("a"), Bulk(""))), Seq(Some("a"), Some("")))
+      assert(sorted.decodeRESP2(Arr(Bulk("a"), NullBulk)).isLeft)
+      assert(sorted.decode(Arr(Bulk("a"), NullReply), RESPVersion.RESP3).isLeft)
+    }
+    {
+      import laserdisc.redis_8_10.*
+      val sorted = sort[String](k, keytypes.KeySort.by(Key("w_*")), keytypes.KeySortGet(Key("nope*")))
+      assertEquals(sorted.decodeRESP2(Arr(Bulk("a"), NullBulk)), Seq(Some("a"), None))
+    }
+  }
+
+  test("dragonfly_2_0 reads INCRBYFLOAT's double under RESP3, where the others read text") {
+    val k = Key("k")
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      assertEquals(incrbyfloat(k, NonZeroDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
+    }
+    {
+      import laserdisc.redis_8_10.*
+      assertEquals(incrbyfloat(k, NonZeroDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
+    }
+  }
+
+  test("dragonfly_2_0 reads HINCRBYFLOAT's double under RESP3, where the others read text") {
+    val (k, f) = (Key("k"), Key("f"))
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
+      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decodeRESP2(Bulk("1.5")), 1.5)
+    }
+    {
+      import laserdisc.redis_8_10.*
+      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
     }
   }
 
@@ -1206,9 +1324,9 @@ final class VersionImportsSpec extends BaseSpec {
     val start                                      = protocol.StreamP.Id(NonNegLong(0L), NonNegLong(0L))
     val older                                      = Arr(Bulk("0-0"), Arr(Nil))
     def claim(v: protocol.StreamClaimAndInfoBaseP) = v.xautoclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), start)
-    assertEquals(claim(redis_6_2.streams).decode(older).map(_.next), start)
-    assert(claim(redis_7_0.streams).decode(older).isLeft)
-    assert(redis_7_0.server.acl.getuser(Key("u")).decode(NilArr).isLeft)
+    assertEquals(claim(redis_6_2.streams).decodeRESP2(older).map(_.next), start)
+    assert(claim(redis_7_0.streams).decodeRESP2(older).isLeft)
+    assert(redis_7_0.server.acl.getuser(Key("u")).decodeRESP2(NilArr).isLeft)
   }
 
   test("a family of a version has that version's command groups") {
@@ -1240,7 +1358,7 @@ final class VersionImportsSpec extends BaseSpec {
     )
     help.foreach { case (command, protocol) =>
       assertEquals(protocol.frames, frame(command, "HELP"))
-      assertEquals(protocol.decode(Arr(Str("a line"), Str("another"))), Seq("a line", "another"))
+      assertEquals(protocol.decodeRESP2(Arr(Str("a line"), Str("another"))), Seq("a line", "another"))
     }
     assertEquals(redis_6_2.slowlog.help.frames, frame("SLOWLOG", "HELP"))
     assert(compileErrors("""redis_6_2.function.help""").nonEmpty)
@@ -1288,9 +1406,9 @@ final class VersionImportsSpec extends BaseSpec {
     assertEquals(v.himportprepare(Key("n"), fields).frames, frame("HIMPORT", "PREPARE", "n", "f1", "f2"))
     assertEquals(v.himportset(Key("k"), Key("n"), OneOrMore.unsafeFrom(List(1, 2))).frames, frame("HIMPORT", "SET", "k", "n", "1", "2"))
     assertEquals(v.himportdiscard(Key("n")).frames, frame("HIMPORT", "DISCARD", "n"))
-    assertEquals(v.himportdiscard(Key("n")).decode(Num(1L)), true)
+    assertEquals(v.himportdiscard(Key("n")).decodeRESP2(Num(1L)), true)
     assertEquals(v.himportdiscardall.frames, frame("HIMPORT", "DISCARDALL"))
-    assertEquals(v.hashmaps.himportdiscardall.decode(Num(2L)), NonNegInt(2))
+    assertEquals(v.hashmaps.himportdiscardall.decodeRESP2(Num(2L)), NonNegInt(2))
     assert(compileErrors("""redis_8_8.himportdiscardall""").nonEmpty)
   }
 
@@ -1317,8 +1435,8 @@ final class VersionImportsSpec extends BaseSpec {
     )
 
     val step = v.clusterscan(ClusterScanCursor.start)
-    assertEquals(step.decode(Arr(Bulk("0-{06S}-0"), Arr(Nil))).map(_.finished), false)
-    val done = step.decode(Arr(Bulk("0"), Arr(Bulk("a"), Bulk("b"))))
+    assertEquals(step.decodeRESP2(Arr(Bulk("0-{06S}-0"), Arr(Nil))).map(_.finished), false)
+    val done = step.decodeRESP2(Arr(Bulk("0"), Arr(Bulk("a"), Bulk("b"))))
     assertEquals(done.map(_.finished), true)
     assertEquals(done.map(_.keys), Seq(Key("a"), Key("b")))
     assert(compileErrors("""valkey_9_0.clusterscan(valkey_9_1.clustertypes.ClusterScanCursor.start)""").nonEmpty)
@@ -1358,7 +1476,7 @@ final class VersionImportsSpec extends BaseSpec {
       Bulk("subcommands"),
       Arr(Bulk("set|sub"), Arr(Bulk("summary"), Bulk("Sub")))
     )
-    val docs = redis_7_0.command.docs.decode(Arr(Bulk("set"), doc, Bulk("vadd"), Arr(Bulk("module"), Bulk("vectorset"))))
+    val docs = redis_7_0.command.docs.decodeRESP2(Arr(Bulk("set"), doc, Bulk("vadd"), Arr(Bulk("module"), Bulk("vectorset"))))
 
     assert(docs.isRight, docs)
     val Seq(set, vadd) = docs.toOption.get: @unchecked
@@ -1510,7 +1628,6 @@ final class VersionImportsSpec extends BaseSpec {
     assert(compileErrors("""laserdisc.redis_8_10.servertypes.aclDragonflyRules""").nonEmpty)
     assert(compileErrors("""laserdisc.dragonfly_2_0.servertypes.aclRules""").nonEmpty)
     assert(compileErrors("""laserdisc.dragonfly_2_0.servertypes.clientFilter""").nonEmpty)
-    assert(compileErrors("""laserdisc.dragonfly_2_0.servertypes.trackingOptions""").nonEmpty)
     assert(compileErrors("""laserdisc.dragonfly_2_0.servertypes.unblockMode""").nonEmpty)
     assert(compileErrors("""laserdisc.dragonfly_2_0.servertypes.commandFilter""").nonEmpty)
     assert(compileErrors("""laserdisc.dragonfly_2_0.clustertypes.ClusterFailoverMode""").nonEmpty)
@@ -1609,10 +1726,10 @@ final class VersionImportsSpec extends BaseSpec {
     // an array is the type `other` names array: older imports send and read it as that, and Redis 8.8's import names it
     assert(compileErrors("""laserdisc.redis_8_6.keytypes.KeyType.array""").nonEmpty)
     val array = laserdisc.redis_8_8.keytypes.KeyType.array
-    assertEquals(laserdisc.redis_6_2.typeof("k").decode(Str("array")), Some(laserdisc.redis_6_2.keytypes.KeyType.other("array")))
-    assertEquals(laserdisc.redis_8_8.typeof("k").decode(Str("array")), Some(array))
+    assertEquals(laserdisc.redis_6_2.typeof("k").decodeRESP2(Str("array")), Some(laserdisc.redis_6_2.keytypes.KeyType.other("array")))
+    assertEquals(laserdisc.redis_8_8.typeof("k").decodeRESP2(Str("array")), Some(array))
     assertEquals(laserdisc.redis_8_8.scan(0L, array).frames, frame("SCAN", "0", "TYPE", "array"))
-    laserdisc.redis_6_2.typeof("k").decode(Str("array")) match {
+    laserdisc.redis_6_2.typeof("k").decodeRESP2(Str("array")) match {
       case Right(Some(laserdisc.redis_6_2.keytypes.KeyType.other(name))) => assertEquals(name, Key("array"))
       case other                                                         => fail(s"expected other, was $other")
     }

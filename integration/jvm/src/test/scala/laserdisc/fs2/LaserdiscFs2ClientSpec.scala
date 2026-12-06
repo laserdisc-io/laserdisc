@@ -213,7 +213,7 @@ sealed abstract class LaserdiscFs2ClientSpec(p: Port, dest: String) extends Lase
     val k: Key = "multi-watched-key"
 
     val out = run(
-      RedisClient[IO].to("127.0.0.1", p).use { other =>
+      LiveServers.connector.to("127.0.0.1", p).use { other =>
         for {
           _   <- client.send(watch(OneOrMoreKeys.unsafeFrom(List(k))))
           _   <- other.send(set(k, "changed"))

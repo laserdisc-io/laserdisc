@@ -28,19 +28,19 @@ final class ArrSpec extends BaseSpec {
     val request  = "id" *: EmptyTuple
 
     assertLeftEquals(
-      protocol(request).decode(Arr(Bulk("1"), Num(2L), Bulk("x"))).leftMap(_.getMessage),
+      protocol(request).decodeRESP2(Arr(Bulk("1"), Num(2L), Bulk("x"))).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error Read[Arr.Of, Seq] error at element 2: Unexpected element. Was Num(2), reading Arr(Bulk(1),Num(2),Bulk(x))"
     )
-    assertLeftEquals(protocol(request).decode(Arr(Bulk("1"), Bulk("x"))).leftMap(_.getMessage.contains("element 2")), true)
+    assertLeftEquals(protocol(request).decodeRESP2(Arr(Bulk("1"), Bulk("x"))).leftMap(_.getMessage.contains("element 2")), true)
   }
 
   test("decoding Arr.Of[OrNullBulk[Bulk]] reads NullBulk as None, and names the first element that fails") {
     def protocol = Protocol("CUSTOM", _: String *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[Long]]]
     val request  = "id" *: EmptyTuple
 
-    assertEquals(protocol(request).decode(Arr(Bulk("1"), NullBulk)), Seq(Some(1L), None))
+    assertEquals(protocol(request).decodeRESP2(Arr(Bulk("1"), NullBulk)), Seq(Some(1L), None))
     assertLeftEquals(
-      protocol(request).decode(Arr(Bulk("1"), NullBulk, Num(3L), NullBulk)).leftMap(_.getMessage),
+      protocol(request).decodeRESP2(Arr(Bulk("1"), NullBulk, Num(3L), NullBulk)).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error Read[Arr.Of, Seq] error at element 3: Unexpected element. Was Num(3), reading Arr(Bulk(1),NullBulk,Num(3),NullBulk)"
     )
   }
@@ -49,8 +49,8 @@ final class ArrSpec extends BaseSpec {
     def protocol = Protocol("CUSTOM", _: String *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(String, Long)]]
     val request  = "id" *: EmptyTuple
 
-    assertEquals(protocol(request).decode(Arr(Bulk("a"), Bulk("1"), Bulk("b"), Bulk("2"))), Seq("a" -> 1L, "b" -> 2L))
-    assertEquals(protocol(request).decode(Arr(Nil)), Seq.empty[(String, Long)])
+    assertEquals(protocol(request).decodeRESP2(Arr(Bulk("a"), Bulk("1"), Bulk("b"), Bulk("2"))), Seq("a" -> 1L, "b" -> 2L))
+    assertEquals(protocol(request).decodeRESP2(Arr(Nil)), Seq.empty[(String, Long)])
   }
 
   test("decoding Arr.OfPairs[Bulk, Bulk] with the wrong encoding names the pair, and which of its elements, that fails") {
@@ -58,15 +58,15 @@ final class ArrSpec extends BaseSpec {
     val request  = "id" *: EmptyTuple
 
     assertLeftEquals(
-      protocol(request).decode(Arr(Bulk("a"), Bulk("1"), Bulk("b"), Bulk("x"))).leftMap(_.getMessage),
+      protocol(request).decodeRESP2(Arr(Bulk("a"), Bulk("1"), Bulk("b"), Bulk("x"))).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error Read[Arr.OfPairs, Seq] error in the second element of pair 2: Read Error: expected Bulk(Long) but was Bulk(x), reading Arr(Bulk(a),Bulk(1),Bulk(b),Bulk(x))"
     )
     assertLeftEquals(
-      protocol(request).decode(Arr(Num(1L), Bulk("1"))).leftMap(_.getMessage),
+      protocol(request).decodeRESP2(Arr(Num(1L), Bulk("1"))).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error Read[Arr.OfPairs, Seq] error in the first element of pair 1: Unexpected element. Was Num(1), reading Arr(Num(1),Bulk(1))"
     )
     assertLeftEquals(
-      protocol(request).decode(Arr(Bulk("a"), Bulk("1"), Bulk("b"))).leftMap(_.getMessage),
+      protocol(request).decodeRESP2(Arr(Bulk("a"), Bulk("1"), Bulk("b"))).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error Read[Arr.OfPairs, Seq] error: odd number of elements, the last being Bulk(b), reading Arr(Bulk(a),Bulk(1),Bulk(b))"
     )
   }
@@ -76,12 +76,12 @@ final class ArrSpec extends BaseSpec {
     val request  = "id" *: EmptyTuple
 
     assertEquals(
-      protocol(request).decode(Arr(Bulk("a"), Num(1L), Bulk("b"), Arr(Bulk("c")), Bulk("d"), NullBulk)),
+      protocol(request).decodeRESP2(Arr(Bulk("a"), Num(1L), Bulk("b"), Arr(Bulk("c")), Bulk("d"), NullBulk)),
       Map[String, RESP]("a" -> Num(1L), "b" -> Arr(Bulk("c")), "d" -> NullBulk)
     )
     assertLeftEquals(
       protocol(request)
-        .decode(Arr(Bulk("a"), Err("ERR")))
+        .decodeRESP2(Arr(Bulk("a"), Err("ERR")))
         .leftMap(_.getMessage.contains("error in the second element of pair 1: Unexpected element")),
       true
     )
@@ -106,9 +106,9 @@ final class ArrSpec extends BaseSpec {
     def protocol                            = Protocol("CUSTOM", _: String *: EmptyTuple).as[Records, Seq[Long]]
     val request                             = "id" *: EmptyTuple
 
-    assertEquals(protocol(request).decode(Arr(Arr(Bulk("a"), Num(1L)), Arr(Bulk("a"), Num(2L)))), Seq(1L, 2L))
+    assertEquals(protocol(request).decodeRESP2(Arr(Arr(Bulk("a"), Num(1L)), Arr(Bulk("a"), Num(2L)))), Seq(1L, 2L))
     assertLeftEquals(
-      protocol(request).decode(Arr(Arr(Bulk("a"), Num(1L)), Arr(Bulk("a"), Bulk("x")))).leftMap(_.getMessage),
+      protocol(request).decodeRESP2(Arr(Arr(Bulk("a"), Num(1L)), Arr(Bulk("a"), Bulk("x")))).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error Read[Arr.Of, Seq] error at element 2: thing: field a: Unexpected value. Was Bulk(x), reading Arr(Arr(Bulk(a),Num(1)),Arr(Bulk(a),Bulk(x)))"
     )
   }
@@ -127,8 +127,11 @@ final class ArrSpec extends BaseSpec {
         .as[Arr.AsTuple[Bulk *: OrNilArr[Arr.Of[Bulk]] *: EmptyTuple], NonNegLong *: Option[Seq[Int]] *: EmptyTuple]
     val request = "id" *: EmptyTuple
 
-    assertEquals(protocol(request).decode(Arr(Bulk("3"), Arr(Bulk("1"), Bulk("2")))), NonNegLong(3L) *: Option(Seq(1, 2)) *: EmptyTuple)
-    assertEquals(protocol(request).decode(Arr(Bulk("0"), NilArr)), NonNegLong(0L) *: Option.empty[Seq[Int]] *: EmptyTuple)
+    assertEquals(
+      protocol(request).decodeRESP2(Arr(Bulk("3"), Arr(Bulk("1"), Bulk("2")))),
+      NonNegLong(3L) *: Option(Seq(1, 2)) *: EmptyTuple
+    )
+    assertEquals(protocol(request).decodeRESP2(Arr(Bulk("0"), NilArr)), NonNegLong(0L) *: Option.empty[Seq[Int]] *: EmptyTuple)
   }
 
   test("decoding Arr.AsTuple with the wrong encoding names the element that fails, or says how many elements there were") {
@@ -136,16 +139,16 @@ final class ArrSpec extends BaseSpec {
     val request  = "id" *: EmptyTuple
 
     assertLeftEquals(
-      protocol(request).decode(Arr(Bulk("a"), Bulk("1"))).leftMap(_.getMessage),
+      protocol(request).decodeRESP2(Arr(Bulk("a"), Bulk("1"))).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error Read[Arr.AsTuple] error at element 2: Unexpected element. Was Bulk(1), reading Arr(Bulk(a),Bulk(1))"
     )
     assertLeftEquals(
-      protocol(request).decode(Arr(Bulk("a"))).leftMap(_.getMessage),
+      protocol(request).decodeRESP2(Arr(Bulk("a"))).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error Read[Arr.AsTuple] error: expected 2 elements, got 1, reading Arr(Bulk(a))"
     )
     assertLeftEquals(
       protocol(request)
-        .decode(Arr(Bulk("a"), NullBulk))
+        .decodeRESP2(Arr(Bulk("a"), NullBulk))
         .leftMap(_.getMessage.contains("error at element 2: Unexpected element. Was NullBulk, reading ")),
       true
     )
@@ -156,17 +159,17 @@ final class ArrSpec extends BaseSpec {
       Protocol("CUSTOM", _: String *: EmptyTuple).as[Arr.AsTupleThen[Bulk *: Num *: EmptyTuple, RESP], String *: Long *: EmptyTuple]
     val request = "id" *: EmptyTuple
 
-    assertEquals(protocol(request).decode(Arr(Bulk("a"), Num(1L))), "a" *: 1L *: EmptyTuple)
-    assertEquals(protocol(request).decode(Arr(Bulk("a"), Num(1L), Bulk("newer"), Num(2L))), "a" *: 1L *: EmptyTuple)
+    assertEquals(protocol(request).decodeRESP2(Arr(Bulk("a"), Num(1L))), "a" *: 1L *: EmptyTuple)
+    assertEquals(protocol(request).decodeRESP2(Arr(Bulk("a"), Num(1L), Bulk("newer"), Num(2L))), "a" *: 1L *: EmptyTuple)
     assertLeftEquals(
       protocol(request)
-        .decode(Arr(Bulk("a")))
+        .decodeRESP2(Arr(Bulk("a")))
         .leftMap(_.getMessage.contains("Read[Arr.AsTupleThen] error: expected at least 2 elements, got 1, reading ")),
       true
     )
     assertLeftEquals(
       protocol(request)
-        .decode(Arr(Bulk("a"), Bulk("1"), Num(2L)))
+        .decodeRESP2(Arr(Bulk("a"), Bulk("1"), Num(2L)))
         .leftMap(_.getMessage.contains("Read[Arr.AsTupleThen] error at element 2: Unexpected element. Was Bulk(1), reading ")),
       true
     )
@@ -184,17 +187,17 @@ final class ArrSpec extends BaseSpec {
         .as[Arr.AsTupleThen[Bulk *: Num *: EmptyTuple, Num], (String *: Long *: EmptyTuple, Seq[Long])]
     val request = "id" *: EmptyTuple
 
-    assertEquals(protocol(request).decode(Arr(Bulk("a"), Num(1L))), ("a" *: 1L *: EmptyTuple, Seq.empty[Long]))
-    assertEquals(protocol(request).decode(Arr(Bulk("a"), Num(1L), Num(2L), Num(3L))), ("a" *: 1L *: EmptyTuple, Seq(2L, 3L)))
+    assertEquals(protocol(request).decodeRESP2(Arr(Bulk("a"), Num(1L))), ("a" *: 1L *: EmptyTuple, Seq.empty[Long]))
+    assertEquals(protocol(request).decodeRESP2(Arr(Bulk("a"), Num(1L), Num(2L), Num(3L))), ("a" *: 1L *: EmptyTuple, Seq(2L, 3L)))
     assertLeftEquals(
       protocol(request)
-        .decode(Arr(Bulk("a")))
+        .decodeRESP2(Arr(Bulk("a")))
         .leftMap(_.getMessage.contains("Read[Arr.AsTupleThen] error: expected at least 2 elements, got 1, reading ")),
       true
     )
     assertLeftEquals(
       protocol(request)
-        .decode(Arr(Bulk("a"), Num(1L), Num(2L), Bulk("x")))
+        .decodeRESP2(Arr(Bulk("a"), Num(1L), Num(2L), Bulk("x")))
         .leftMap(
           _.getMessage
             .contains(
@@ -210,7 +213,7 @@ final class ArrSpec extends BaseSpec {
       Protocol("CUSTOM", _: String *: EmptyTuple).as[Arr.AsTupleThen[Bulk *: EmptyTuple, RESP], (String *: EmptyTuple, Seq[RESP])]
 
     assertEquals(
-      protocol("id" *: EmptyTuple).decode(Arr(Bulk("a"), Num(1L), Bulk("b"))),
+      protocol("id" *: EmptyTuple).decodeRESP2(Arr(Bulk("a"), Num(1L), Bulk("b"))),
       ("a" *: EmptyTuple, Seq[RESP](Num(1L), Bulk("b")))
     )
   }
@@ -220,21 +223,21 @@ final class ArrSpec extends BaseSpec {
     def strict  = Protocol("CUSTOM", _: String *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Int *: String *: EmptyTuple]
     val request = "id" *: EmptyTuple
 
-    assertEquals(lenient(request).decode(Arr(Bulk("36"), NullBulk)), 36 *: Option.empty[String] *: EmptyTuple)
-    assertEquals(lenient(request).decode(Arr(Bulk("36"), Bulk("ada"))), 36 *: Option("ada") *: EmptyTuple)
+    assertEquals(lenient(request).decodeRESP2(Arr(Bulk("36"), NullBulk)), 36 *: Option.empty[String] *: EmptyTuple)
+    assertEquals(lenient(request).decodeRESP2(Arr(Bulk("36"), Bulk("ada"))), 36 *: Option("ada") *: EmptyTuple)
     assertLeftEquals(
-      strict(request).decode(Arr(Bulk("36"), NullBulk)).leftMap(_.getMessage),
+      strict(request).decodeRESP2(Arr(Bulk("36"), NullBulk)).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error Read[Arr.Of] error at element 2: Read[OneOf] error: missing value, reading Arr(Bulk(36),NullBulk)"
     )
     assertLeftEquals(
       strict(request)
-        .decode(Arr(Bulk("x"), Bulk("ada")))
+        .decodeRESP2(Arr(Bulk("x"), Bulk("ada")))
         .leftMap(_.getMessage.contains("error at element 1: Read[OneOf] error: Read Error: expected Bulk(Int) but was Bulk(x), reading ")),
       true
     )
     assertLeftEquals(
       strict(request)
-        .decode(Arr(Bulk("36"), Bulk("ada"), Bulk("extra")))
+        .decodeRESP2(Arr(Bulk("36"), Bulk("ada"), Bulk("extra")))
         .leftMap(_.getMessage.contains("expected 2 elements, got 3, reading ")),
       true
     )

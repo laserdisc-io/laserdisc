@@ -27,7 +27,7 @@ import scala.concurrent.duration.*
 
 // on the JVM, upper-casing follows the default locale, which turns a typed `wait` into `WAİT` in Turkish
 final class TurkishLocaleSpec extends munit.FunSuite {
-  private def typed(words: String*): Protocol.Single[RESP] = Protocol(words.head, words.tail.toList).using(RESPRead.raw)
+  private def typed(words: String*): Protocol.Single[RESP] = Protocol(words.head, words.tail.toList).as(using RESPRead.raw)
 
   test("a command with an i in its name, typed in lower case, gets its wait on a machine whose locale is Turkish") {
     val before = Locale.getDefault

@@ -32,14 +32,14 @@ import scala.concurrent.duration.*
 
 // on the JVM, upper-casing follows the default locale, which turns a typed `multi` into `MULTİ` in Turkish
 final class TurkishLocaleSpec extends CatsEffectSuite {
-  private def typed(words: String*): Protocol[RESP] = Protocol(words.head, words.tail.toList).using(RESPRead.raw)
+  private def typed(words: String*): Protocol[RESP] = Protocol(words.head, words.tail.toList).as(using RESPRead.raw)
 
   test("a transaction typed in lower case on a machine whose locale is Turkish is still known, so what follows a lost one isn't sent") {
     // the first connection answers multi and closes, the others answer everything
     val server = FakeRedisServer((n, requests) => if (n == 1) requests.take(1).as("+OK\r\n") else requests.as("+OK\r\n"))
     IO(Locale.getDefault).flatMap { before =>
       (IO(Locale.setDefault(Locale.forLanguageTag("tr"))) >> server.use { port =>
-        RedisClient[IO].to("127.0.0.1", port).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
           for {
             multi <- client.send(typed("multi"))
             set   <- IO.sleep(300.millis) >> client.send(typed("set", "a", "1"), 5.seconds)

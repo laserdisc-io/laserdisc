@@ -37,7 +37,7 @@ final class RedisClientRawTransactionSpec extends CatsEffectSuite {
 
   override val munitIOTimeout: Duration = 30.seconds
 
-  private def typed(words: String*): Protocol[RESP] = Protocol(words.head, words.tail.toList).using(RESPRead.raw)
+  private def typed(words: String*): Protocol[RESP] = Protocol(words.head, words.tail.toList).as(using RESPRead.raw)
 
   private def words(command: RESP): List[String] =
     command match {
@@ -73,7 +73,7 @@ final class RedisClientRawTransactionSpec extends CatsEffectSuite {
       else requests.as(bulk("v"))
     }
     server.use { port =>
-      RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(5.seconds, 5.seconds)).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(5.seconds, 5.seconds), cluster = ClusterMode.Standalone).use { client =>
         for {
           multi   <- client.send(typed("MULTI"))
           discard <- after(client, typed("DISCARD"))
@@ -89,7 +89,7 @@ final class RedisClientRawTransactionSpec extends CatsEffectSuite {
 
   test("what's typed after MULTI on a connection that's gone fails with TransactionLost until EXEC or DISCARD, without being sent") {
     closingFirst(answered = 2).use { case (port, later) =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         for {
           multi  <- client.send(typed("MULTI"))
           queued <- client.send(typed("SET", "a", "1"))
@@ -111,7 +111,7 @@ final class RedisClientRawTransactionSpec extends CatsEffectSuite {
 
   test("MULTI typed after a WATCH on a connection that's gone fails with WatchLost, and what follows it until EXEC isn't sent") {
     closingFirst(answered = 1).use { case (port, later) =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         for {
           watch <- client.send(typed("WATCH", "k"))
           multi <- after(client, typed("MULTI"))

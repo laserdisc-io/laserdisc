@@ -33,17 +33,24 @@ private[protocol] trait ReadLabelledInstances {
   inline implicit final def productRead[P <: Product](
       implicit m: Mirror.ProductOf[P],
       @nowarn ev: NotGiven[P <:< Tuple]
-  ): Read[Arr.OfPairs[Bulk, Bulk], P] = {
+  ): Read[Arr.OfPairs[Bulk, Bulk], P] = ProductRead(fromFields[P])
+
+  /** The same, from a map, as RESP3 sends it */
+  inline implicit final def productReadFromMap[P <: Product](
+      implicit m: Mirror.ProductOf[P],
+      @nowarn ev: NotGiven[P <:< Tuple]
+  ): Read[Dict.Of[Bulk, Bulk], P] = ProductRead.fromMap(fromFields[P])
+
+  inline private final def fromFields[P <: Product](implicit m: Mirror.ProductOf[P]): Map[String, Bulk] => Either[RESPDecErr, P] = {
     val labels  = constValueTuple[m.MirroredElemLabels].toList.asInstanceOf[List[String]]
     val readers = summonAll[Tuple.Map[m.MirroredElemTypes, FieldRead]].toList.asInstanceOf[List[FieldRead[Any]]]
 
-    ProductRead { fields =>
+    fields =>
       labels
         .lazyZip(readers)
         .foldRight[Either[RESPDecErr, List[Any]]](Right(Nil)) { case ((label, reader), acc) =>
           reader.read(label, fields).flatMap(a => acc.map(a :: _))
         }
         .map(values => m.fromProduct(Tuple.fromArray(values.toArray)))
-    }
   }
 }

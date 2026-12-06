@@ -1,8 +1,7 @@
 # Commands
 
-A command is a value of type `Protocol[A]`, where `A` is the type of its
-reply. Building one doesn't send anything; you send it with a
-[client](client.md).
+A command is a `Protocol[A]`, where `A` is the type of its reply. Building one
+sends nothing: you send it with a [client](client.md).
 
 ```scala mdoc:compile-only
 import laserdisc.*
@@ -13,12 +12,10 @@ val setA: Protocol[OK]             = set("a", 23)
 val getA: Protocol[Option[PosInt]] = get[PosInt]("a")
 ```
 
-`laserdisc.redis_8_10.*` brings every command of Redis 8.10 into scope. Use the
-import for your server: see
-[The version of your server](#the-version-of-your-server).
+`laserdisc.redis_8_10.*` gives you every command of Redis 8.10. Use the import
+for your server: see [The version of your server](#the-version-of-your-server).
 
-To import a single family, the commands for one kind of data or one part of the
-server, add its name:
+To import only one family of commands, add its name:
 
 | Family | Import |
 | --- | --- |
@@ -42,46 +39,42 @@ server, add its name:
 | Blocking commands with no time limit: see [Client](client.md#waiting-for-as-long-as-it-takes) | `laserdisc.redis_8_10.blocking.forever.*` |
 | Dragonfly's own commands: see [Dragonfly](#dragonfly) | `laserdisc.dragonfly_2_0.dragonfly.*` |
 
-Within an import, commands that share their first word, such as `CLIENT LIST`
-and `ACL SETUSER`, are in a group named after it: `client.list`,
-`acl.setuser(user, rules)`. In `redis_8_10`, the groups are `acl`, `backup`,
-`client`, `command`, `config`, `function`, `hotkeys`, `latency`, `memory`,
-`migration`, `module`, `obj`, `pubsub`, `ro`, `script` and `slowlog`. `obj` is
-for `OBJECT`, as `object` is a Scala keyword, `migration` for
-`CLUSTER MIGRATION`, and `ro` for the read-only `GEORADIUS_RO` and
-`GEORADIUSBYMEMBER_RO`. The Valkey imports from 8.1 also have `commandlog`. An
-import for an older version has only the groups whose commands that version
-has.
+Commands that share their first word, such as `CLIENT LIST` and `ACL SETUSER`,
+are in a group named after it: `client.list`, `acl.setuser(user, rules)`. In
+`redis_8_10`, the groups are `acl`, `backup`, `client`, `command`, `config`,
+`function`, `hotkeys`, `latency`, `memory`, `migration`, `module`, `obj`,
+`pubsub`, `ro`, `script` and `slowlog`. `obj` is `OBJECT`, `migration` is
+`CLUSTER MIGRATION`, and `ro` has `GEORADIUS_RO` and `GEORADIUSBYMEMBER_RO`.
+Valkey from 8.1 also has `commandlog`. Older versions have only the groups they
+have commands for.
 
-The other commands of `CLUSTER`, `XGROUP` and `XINFO` aren't in a group: each
-is one word, such as `clusterinfo`, `keyslot`, `xgroupcreate` and
-`xinfostream`.
+The other commands of `CLUSTER`, `XGROUP` and `XINFO` are one word each, such as
+`clusterinfo`, `keyslot`, `xgroupcreate` and `xinfostream`.
 
-To find a command's name and arguments, browse the
+To find a command's name and arguments, see the
 [API documentation](https://javadoc.io/doc/io.laserdisc/laserdisc-core_3/latest/index.html):
 the commands of `redis_8_10`, for example, are the members of
-`laserdisc.redis_8_10`. The client's is under
+`laserdisc.redis_8_10`. The client is under
 [laserdisc-fs2](https://javadoc.io/doc/io.laserdisc/laserdisc-fs2_3/latest/index.html).
 
 ## Arguments
 
-Arguments use types that only accept valid values. For example, a `Key` is a
-non-empty string, a `PosInt` is an `Int` greater than zero, and a `Port` is an
-`Int` between 1 and 65535.
+Arguments have types that only accept valid values. A `Key` is a string that
+isn't empty, a `PosInt` an `Int` above zero, and a `Port` an `Int` from 1 to
+65535.
 
-Keys, like other names, are text, sent as UTF-8, so a `Key` can't hold half of
-a character, as an emoji cut in two does. A name another client wrote
-that isn't valid UTF-8 is read with those bytes replaced, as in a `scan`'s
-keys, and so can't be used to reach that key again.
+Keys and other names are sent as UTF-8 text, so a `Key` can't hold half a
+character. A name that isn't valid UTF-8, written by another client, is read
+with those bytes replaced, so it can't be used to reach that key again.
 
-With `laserdisc.auto.*` imported, you can pass literal values directly. They're
+With `laserdisc.auto.*` imported, you can pass literals directly. They're
 checked when your code compiles, so this doesn't compile:
 
 ```scala
 set("", 23) // doesn't compile: a key can't be empty
 ```
 
-Values that are only known at runtime go through `from`, which returns an
+For values only known when your program runs, use `from`, which gives an
 `Either` with an error message on the left:
 
 ```scala mdoc:compile-only
@@ -90,12 +83,11 @@ import laserdisc.*
 def keyOf(name: String): Either[String, Key] = Key.from(name)
 ```
 
-`unsafeFrom` returns the value directly and throws an
-`IllegalArgumentException` if it isn't valid. To get the plain value back, use
-`.value`.
+`unsafeFrom` gives the value directly, and throws an `IllegalArgumentException`
+if it isn't valid. `.value` gives the plain value back.
 
-A command's options are in the `types` object of its family, such as
-`stringtypes` for strings or `servertypes` for the server's commands:
+A command's options are in its family's `types` object, such as `stringtypes`
+for strings or `servertypes` for the server:
 
 ```scala mdoc:compile-only
 import laserdisc.*
@@ -106,9 +98,9 @@ import laserdisc.auto.*
 val setIfOne = set("a", 2, stringtypes.ifEq(1))
 ```
 
-The rules of `ACL SETUSER` start from `servertypes` too. You add them one after
-the other, and the server applies them in that order. Where they start depends
-on the import:
+The rules of `ACL SETUSER` start from `servertypes` too, added one after the
+other, and the server applies them in that order. Where they start depends on
+the import:
 
 | Import | Start from | Which adds |
 | --- | --- | --- |
@@ -138,24 +130,25 @@ val app = acl.setuser(
 
 ## Replies
 
-Commands that return a value let you choose its type. `get[PosInt]("a")` reads
-the value at `a` as a `PosInt`; `get[String]("a")` reads it as a `String`.
+You choose the type a reply is read as: `get[PosInt]("a")` reads the value at
+`a` as a `PosInt`, and `get[String]("a")` as a `String`. If the reply can't be
+read as that type, you get an error, not a wrong value. If the key doesn't
+exist, `get` gives `None`.
 
-If the reply can't be read as that type, the result is an error rather than a
-wrong value. If the key doesn't exist, `get` gives `None`.
+Replies come in a few kinds: `Str` is a short status such as `OK`, `Bulk` a
+string, `Num` an integer, `Arr` an array, `Err` an error, and `NullBulk` and
+`NilArr` are nil. You need them to read a type of your own, and for scripts.
 
-The server's replies come in a few kinds, which LaserDisc names after the Redis
-protocol, RESP: `Str` is a short status such as `OK`, `Bulk` a string, `Num` an
-integer, `Arr` an array, `Err` an error, and `NullBulk` and `NilArr` stand for
-nil. The kinds matter when you read a type of your own, and for scripts.
-
-LaserDisc reads replies in RESP2, version 2 of that protocol, which every server
-speaks. It doesn't read RESP3, version 3, which some features need.
+A [client speaking RESP3](client.md#resp2-and-resp3) also gets `Dict`, a map,
+`Uniq`, a set, `Dbl`, a decimal, `Bool`, `BigNum`, a big integer, `Verbatim`,
+text, and `NullReply`, nil. Commands read them into the same types as before.
+To read your own, `OrNull[Bulk]` is a string or RESP3's nil, as `OrNullBulk[Bulk]`
+is under RESP2.
 
 ## Your own types
 
-To store values of your own types, give LaserDisc a `Show` to write them and a
-`Read` to read them back:
+To store values of your own types, give a `Show` to write them and a `Read` to
+read them back:
 
 ```scala mdoc:compile-only
 import laserdisc.*
@@ -172,10 +165,10 @@ val save = set("user", UserId(42L))
 val load = get[UserId]("user")
 ```
 
-`contramap` writes a value as one of another type is written, and `map` reads it
-from one. For a value that isn't like any other, `Show.instance` turns it into
-the text Redis stores. `Read.instance` lets you read a reply yourself, and fail
-with a `RESPDecErr` when a value doesn't fit:
+`contramap` writes a value as another type is written, and `map` reads it as
+another type is read. `Show.instance` writes it as any text you like.
+`Read.instance` reads the reply yourself, and fails with a `RESPDecErr` when it
+doesn't fit:
 
 ```scala mdoc:compile-only
 import laserdisc.*
@@ -192,9 +185,9 @@ implicit val scoreRead: Read[Bulk, Score] = Read.instance { bulk =>
 
 ## Commands of your own
 
-To send a command LaserDisc doesn't have, such as a module's or one of KeyDB's
-own, build it with `Protocol`: its name and its arguments, then the kind of
-reply the server sends and the type to read it as, as for a script:
+To send a command LaserDisc doesn't have, such as a module's, build it with
+`Protocol`: its name and arguments, then the kind of reply and the type to read
+it as:
 
 ```scala mdoc:compile-only
 import laserdisc.*
@@ -203,12 +196,32 @@ import laserdisc.*
 val expireMember: Protocol[Long] = Protocol("EXPIREMEMBER", "tags" *: "old" *: 10 *: EmptyTuple).as[Num, Long]
 ```
 
-The arguments are written as the text the server gets, each with its `Show`.
+Each argument is written with its `Show`.
+
+A [client speaking RESP3](client.md#resp2-and-resp3) reads the reply the same
+way, unless the command replies differently under RESP3. Then give the RESP3
+kind with `whenRESP3`:
+
+```scala mdoc:compile-only
+import laserdisc.*
+
+// pairs under RESP2, and a map under RESP3
+val config: Protocol[Map[String, String]] =
+  Protocol("CONFIG", "GET" *: "maxmemory*" *: EmptyTuple)
+    .as[Arr.OfPairs[Bulk, Bulk], Map[String, String]]
+    .whenRESP3[Dict.Of[Bulk, Bulk]]
+```
+
+To read the reply with a `RESPRead` of your own, pass it: `as(using reader)`,
+and `whenRESP3(using reader)`.
+
+For a command that only works with RESP3, use `asRESP3` instead of `as`: only a
+client speaking RESP3 then sends it.
 
 ## Hashes
 
-You can store a case class in a hash, one field per field of the class, and
-read it back:
+You can store a case class in a hash, a field for each of its fields, and read
+it back:
 
 ```scala mdoc:compile-only
 import laserdisc.*
@@ -221,20 +234,18 @@ val save = hset("user:1", User("ada", 36, None))
 val load = hgetall[User]("user:1")
 ```
 
-Fields are found by name, so their order in the hash doesn't matter, and fields
-the class doesn't have are ignored. An `Option` field that's `None` isn't
-written, and one that's missing from the hash is read as `None`. Any other
-missing field is an error that names it.
+Fields are found by name, so their order doesn't matter, and other fields in the
+hash are ignored. An `Option` field that's `None` isn't written, and one missing
+from the hash is read as `None`. Any other missing field is an error naming it.
 
-Each field is written as one value, so its type needs a `Show`. A field that is
-itself a case class or a tuple needs a `Show` written for it.
+Each field's type needs a `Show`, including one that is itself a case class or a
+tuple.
 
 `hgetall` also reads a hash as a `Map`, like `hgetall[Map[Key, String]]`, or as
-a list of pairs, like `hgetall[Seq[(Key, Int)]]`.
+pairs, like `hgetall[Seq[(Key, Int)]]`.
 
-`hmget` reads the fields you name, in the same order, each as its own type.
-Use an `Option` for a field that may be missing; any other missing field is an
-error that says which one:
+`hmget` reads the fields you name, each as its own type. Use an `Option` for a
+field that may be missing: any other missing field is an error naming it:
 
 ```scala mdoc:compile-only
 import laserdisc.*
@@ -255,16 +266,15 @@ val fields  = OneOrMoreKeys.unsafeFrom(List(Key("age"), Key("email")))
 val profile = hmget[Int *: Option[String] *: EmptyTuple](Key("user:1"), fields)
 ```
 
-`mget` works the same way for keys. When you don't know how many keys you'll
-have, it can also read them into a `Seq`, like `mget[Seq[Option[Int]]](keys)`.
+`mget` works the same for keys, and can also read them into a `Seq`, like
+`mget[Seq[Option[Int]]](keys)`.
 
 ## Scripts
 
 A script can return anything, so `eval`, `evalsha` and `fcall` take two types:
-the kind of reply the script sends, and the type to read it as. The keys and the
-arguments are the script's `KEYS` and `ARGV`. The arguments are `Value`s: a
-value of any type that has a `Show`, such as a number or a string, becomes
-one, as `1` and `"two"` do here:
+the kind of reply, and the type to read it as. The keys and the arguments are
+the script's `KEYS` and `ARGV`. Any value with a `Show`, such as a number or a
+string, can be an argument:
 
 ```scala mdoc:compile-only
 import laserdisc.*
@@ -283,8 +293,7 @@ val value: Protocol[Option[String]] = eval[OrNullBulk[Bulk], Option[String]]("re
 val done: Protocol[Unit] = evalargs[NullBulk, Unit]("redis.log(redis.LOG_NOTICE, ARGV[1])", args)
 ```
 
-The server turns what the script returns into one of the kinds of reply in
-[Replies](#replies):
+What the script returns comes as one of these kinds:
 
 | The script returns | The reply is |
 | --- | --- |
@@ -292,26 +301,37 @@ The server turns what the script returns into one of the kinds of reply in
 | A string | `Bulk` |
 | A table | `Arr`, with the table's elements up to the first nil |
 | `true` | `Num`, 1 |
-| `false` or `nil` | `NullBulk`, which stands for nil |
+| `false` or `nil` | `NullBulk`, nil |
 | `redis.status_reply(...)` | `Str` |
 | `redis.error_reply(...)` | `Err`, which gives a `Left` |
 
-Dragonfly differs in two ways: a number that isn't whole comes as a `Bulk`
-holding it, such as `"3.7"`, and a table keeps its nils, as `NullBulk`s, up to
-its last element.
+On Dragonfly, a decimal comes as a `Bulk`, such as `"3.7"`, and a table keeps
+its nils, as `NullBulk`s.
 
-When the script may return nil instead of a value, say so in the reply's kind:
-`OrNullBulk[Bulk]` for a string, `OrNullBulk[Num]` for a number, and
-`OrNilArr[Arr.Of[Num]]` for a table. Then read it as an `Option`, which is
-`None` for nil.
+When the script may return nil, say so in the kind: `OrNullBulk[Bulk]` for a
+string, `OrNullBulk[Num]` for a number, and `OrNilArr[Arr.Of[Num]]` for a table.
+Then read it as an `Option`.
+
+Under RESP3, `false` and `nil` come as `NullReply`. On Dragonfly, a decimal
+comes as a `Dbl`, and a table's nils as `NullReply`s. Give the RESP3 kind with
+`whenRESP3`, as for [commands of your own](#commands-of-your-own):
+
+```scala mdoc:compile-only
+import laserdisc.*
+import laserdisc.redis_8_10.*
+
+val keys = OneOrMoreKeys.unsafeFrom(List(Key("a")))
+
+val value: Protocol[Option[String]] =
+  eval[OrNullBulk[Bulk], Option[String]]("return redis.call('GET', KEYS[1])", keys).whenRESP3[OrNull[Bulk]]
+```
 
 Without keys, use `evalargs`, `evalshaargs` or `fcallargs`.
 
 ## Transactions
 
-`multi` runs several commands as a transaction: Redis runs them one after the
-other, with no command from anyone else in between. You send it like any other
-command:
+`multi` runs commands as a transaction, with nobody else's commands in between.
+You send it like any other command:
 
 ```scala mdoc:compile-only
 import cats.effect.IO
@@ -327,31 +347,25 @@ def setAndIncrement(client: RedisClient[IO]): IO[Maybe[Option[(Maybe[OK], Maybe[
 
 The result is:
 
-- `Right(Some(...))` with one result per command. Redis runs every command even
-  if one of them fails, and doesn't undo the ones before it, so each result is a
-  `Maybe` of its own: a `Right`, or a `Left` with the error, as for a `send`.
-- `Right(None)` when nothing ran because a watched key changed (see below).
-- `Left` when Redis refuses one of the commands, for example one it doesn't
-  know. Nothing runs, and the error says why.
+- `Right(Some(...))`, with one result per command. Each is a `Right`, or a
+  `Left` with its error: a failed command doesn't stop or undo the others.
+- `Right(None)` when nothing ran because a watched key changed.
+- `Left` when the server refused a command, such as one it doesn't know.
+  Nothing ran.
 
-To make a transaction depend on values you read first, send `watch` with
-their keys before reading them. If anyone changes one of those keys before
-the transaction runs, nothing runs and you get `None`, so you can read the
-values again and retry.
+To run a transaction only if the values you read are unchanged, send `watch`
+with their keys before reading them. If one changes before the transaction
+runs, you get `None`: read them again and retry.
 
-A watch belongs to the connection, and a client sends everything over one
-connection. Other commands sent through the same client between your `watch`
-and your `multi` can cancel the watch, so give code that uses `watch` a client
-of its own.
+A watch is for the whole connection, which the client shares. Other commands
+sent on the same client can cancel it, so give code that watches a client of its
+own.
 
-If you decide not to send the transaction after all, send `unwatch`.
-Otherwise the watch stays, and the next transaction sent through that client
-can get `None`, or fail with `WatchLost`, because of keys it never watched.
+If you don't send the transaction after all, send `unwatch`. Otherwise the next
+transaction on that client can get `None`, or fail with `WatchLost`.
 
-If the connection closes between your `watch` and your `multi`, the server
-drops the watch with it, even if you watch more keys after that. The client
-then cancels the transaction before any of its commands are sent, and `multi`
-fails with `WatchLost`: send `watch` again, read the values again and retry.
+If the connection closes between `watch` and `multi`, the watch is lost, and
+`multi` fails with `WatchLost` without running anything: watch, read and retry.
 
 ## The version of your server
 
@@ -365,9 +379,9 @@ import laserdisc.auto.*
 val setIfOne = set("a", 2, stringtypes.ifEq(1))
 ```
 
-A command or option your server doesn't have won't compile. For example,
-`stringtypes.ifEq` arrived in Valkey 8.1 and Redis 8.4, so the same line doesn't
-compile with `laserdisc.redis_8_2.*`.
+A command or option your server doesn't have doesn't compile. `stringtypes.ifEq`,
+for example, came in Valkey 8.1 and Redis 8.4, so the same line doesn't compile
+with `laserdisc.redis_8_2.*`.
 
 | Server | Import |
 | --- | --- |
@@ -376,71 +390,61 @@ compile with `laserdisc.redis_8_2.*`.
 | Dragonfly 2.0 | `laserdisc.dragonfly_2_0.*` |
 | KeyDB | `laserdisc.redis_6_2.*` |
 
-Each import matches the latest patch release of its version, so a command added
-in a patch release needs that release or a later one. For example, `HOTKEYS HELP`
-in `laserdisc.redis_8_6.*` needs Redis 8.6.1 or later.
+Each import matches the latest patch release of its version. `HOTKEYS HELP` in
+`laserdisc.redis_8_6.*`, for example, needs Redis 8.6.1 or later.
 
-KeyDB's latest release is based on Redis 6.2, so use `laserdisc.redis_6_2.*`. It
-doesn't have `LOLWUT`, and LaserDisc doesn't have KeyDB's own commands: send
-them as [commands of your own](#commands-of-your-own).
+For KeyDB, use `laserdisc.redis_6_2.*`. It doesn't have `LOLWUT`. Send KeyDB's
+own commands as [commands of your own](#commands-of-your-own).
 
-An import also works with later versions of its server, so use the import for
-the oldest version you run. When you upgrade, upgrade your servers first and
-change the import afterwards. A later import can send commands an older server
-doesn't have, and can't read some of its replies. For example,
-`laserdisc.redis_7_0.*` can't read `XAUTOCLAIM` from Redis 6.2.
+An import works with later versions of its server too, so use the one for the
+oldest version you run. When you upgrade, upgrade the servers first, then the
+import: a later import may send commands an older server doesn't have, or fail
+to read its replies.
 
-One command was removed in a later version: Redis 7.0 replaced `STRALGO` with
-`LCS`. So `stralgolcs`, `stralgolcslen` and
-`stralgolcsidx` in `laserdisc.redis_6_2.*` fail on Redis 7.0 and later. Once all
-your servers run Redis 7.0 or later, switch to `laserdisc.redis_7_0.*` and use
-`lcs`, `lcslen` and `lcsidx` instead. `LCS` only compares the values at two
-keys, so to compare two values directly, store them at keys first.
+Redis 7.0 replaced `STRALGO` with `LCS`, so `stralgolcs`, `stralgolcslen` and
+`stralgolcsidx` fail on Redis 7.0 and later. Once all your servers run 7.0 or
+later, switch to `laserdisc.redis_7_0.*`, and use `lcs`, `lcslen` and `lcsidx`.
+They compare the values at two keys, so store values at keys first.
 
 ## Dragonfly
 
-`laserdisc.dragonfly_2_0.*` has only what Dragonfly accepts. That leaves out, for
-example, `MIGRATE`, `OBJECT`, `SWAPDB`, `FUNCTION` and most of `CLUSTER`. It also
+`laserdisc.dragonfly_2_0.*` has only what Dragonfly accepts, which leaves out
+`MIGRATE`, `OBJECT`, `SWAPDB`, `FUNCTION` and most of `CLUSTER`, for example. It
 adds Dragonfly's own commands: `prepend`, `saddex`, `fieldexpire`, `fieldttl`,
 `stick`, `clthrottle`, `rm` and `repltakeover`.
 
-Its rules for `ACL SETUSER` leave out `reset`, `hashedPassword` and
-`removeHashedPassword`, which Dragonfly refuses. `shutdown` takes `now` or
-`force` alone, as Dragonfly refuses them together or with `save` or `nosave`.
+Its `ACL SETUSER` rules don't have `reset`, `hashedPassword` or
+`removeHashedPassword`. `shutdown` takes `now` or `force` only on their own.
 
-Some things still behave differently from Redis:
+Other differences from Redis:
 
-- `CLUSTER` only works when Dragonfly runs in cluster mode, with
-  `--cluster_mode=emulated` or `--cluster_mode=yes`.
-- `role` replies with Dragonfly's own type, which has each server's state and no
-  replication offsets.
-- `SORT` ignores `BY`, and `GET` gives an empty value for a missing key.
-- `INFO` with the `default` or `everything` section replies with nothing. Use
-  `info` with no section, or the `all` section.
-- `ACL LOAD`, `ACL SAVE` and `CONFIG REWRITE` need Dragonfly to have been started
-  with those files.
-- `PUBSUB SHARDCHANNELS` and `PUBSUB SHARDNUMSUB` need cluster mode.
-- `CLIENT TRACKING` isn't available, because Dragonfly only allows it with RESP3,
-  and LaserDisc reads RESP2.
+- `CLUSTER` needs Dragonfly in cluster mode, with `--cluster_mode=emulated` or
+  `--cluster_mode=yes`. So do `PUBSUB SHARDCHANNELS` and `PUBSUB SHARDNUMSUB`.
+- `role` gives Dragonfly's own type.
+- `SORT` ignores `BY`, and its `GET` gives an empty value for a missing key.
+- `INFO` with `default` or `everything` gives nothing: use `info` with no
+  section, or `all`.
+- `ACL LOAD`, `ACL SAVE` and `CONFIG REWRITE` need Dragonfly started with those
+  files.
+- `client.tracking` and `client.caching` need
+  [RESP3](subscribing.md#knowing-when-keys-change).
 
 ## Commands LaserDisc doesn't send
 
-These commands aren't available on purpose, because they're meant for servers
-talking to each other, because they would break or stall your connection, or
-because they have no use on a connection shared by all your calls:
+These commands aren't available, on purpose:
 
 | Command | Why |
 | --- | --- |
-| `PSYNC`, `SYNC`, `REPLCONF` | They turn the connection into a replication link |
-| `ASKING` | It's only for the command right after a cluster sends you to another node, which LaserDisc doesn't follow |
+| `PSYNC`, `SYNC`, `REPLCONF` | They're for replicas |
+| `ASKING` | The client sends it when a cluster says `ASK` |
 | `RESTORE-ASKING`, `CLUSTER SYNCSLOTS`, `XIDMPRECORD` | Servers send these to each other |
-| `SCRIPT DEBUG` | It takes over the connection with an interactive debugger |
-| `UNSUBSCRIBE`, `PUNSUBSCRIBE`, `SUNSUBSCRIBE` | Closing a [subscription](subscribing.md) ends it |
-| `HELLO 3` | LaserDisc reads RESP2, so `hello` only asks for that |
-| `AUTH`, `SELECT`, `HELLO` with `AUTH` | A connection the client opens again wouldn't have them: pass `credentials` and `database` when you [connect](client.md) |
-| `QUIT` | Closing the client closes its connections |
-| `DISCARD` | A transaction is sent whole, so there's never an open one to cancel |
-| `RESET` | It would log out and change the database for everyone sharing the connection |
-| `CLIENT REPLY` | Replies are matched to requests by their order, so a missing reply breaks the connection |
-| Dragonfly's `SHRINK`, `ADDREPLICAOF` | They aren't documented, so what they take and reply can't be relied on |
-| `DEBUG`, `PFDEBUG` | They can crash or stall a server, and their replies can change between versions |
+| `SCRIPT DEBUG` | It takes over the connection |
+| `UNSUBSCRIBE`, `PUNSUBSCRIBE`, `SUNSUBSCRIBE` | Close a [subscription](subscribing.md) instead |
+| `HELLO 3` | [Open the client](client.md#resp2-and-resp3) with RESP3 instead |
+| `AUTH`, `SELECT`, `HELLO` with `AUTH` | Pass `credentials` and `database` when you [connect](client.md#logging-in-and-choosing-a-database) |
+| `QUIT` | Close the client instead |
+| `DISCARD` | A transaction is sent whole, so there's never one to cancel |
+| `RESET` | It would log out and change the database for everyone on the connection |
+| `CLIENT REPLY` | A missing reply breaks the connection |
+| Dragonfly's `SHRINK`, `ADDREPLICAOF` | They aren't documented |
+| `DEBUG`, `PFDEBUG` | They can crash or stall a server |

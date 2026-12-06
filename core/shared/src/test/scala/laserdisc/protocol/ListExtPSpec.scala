@@ -29,28 +29,28 @@ final class ListExtPSpec extends ListPSpec with ExtPArguments {
     forAll { (k: Key, v1: Int, pi: PosInt) =>
       val protocol = lpush(k, v1)
       assertEquals(protocol.encode, Arr(Bulk("LPUSH"), Bulk(k), Bulk(v1)))
-      assertEquals(protocol.decode(Num(pi.value.toLong)), pi)
+      assertEquals(protocol.decodeRESP2(Num(pi.value.toLong)), pi)
     }
   }
   property("The List extended protocol using lpush roundtrips successfully given key and value1, value2") {
     forAll { (k: Key, v1: Int, v2: Int, pi: PosInt) =>
       val protocol = lpush(k, v1, v2)
       assertEquals(protocol.encode, Arr(Bulk("LPUSH"), Bulk(k), Bulk(v1), Bulk(v2)))
-      assertEquals(protocol.decode(Num(pi.value.toLong)), pi)
+      assertEquals(protocol.decodeRESP2(Num(pi.value.toLong)), pi)
     }
   }
   property("The List extended protocol using rpush roundtrips successfully given key and value1") {
     forAll { (k: Key, v1: Int, pi: PosInt) =>
       val protocol = rpush(k, v1)
       assertEquals(protocol.encode, Arr(Bulk("RPUSH"), Bulk(k), Bulk(v1)))
-      assertEquals(protocol.decode(Num(pi.value.toLong)), pi)
+      assertEquals(protocol.decodeRESP2(Num(pi.value.toLong)), pi)
     }
   }
   property("The List extended protocol using rpush roundtrips successfully given key and value1, value2") {
     forAll { (k: Key, v1: Int, v2: Int, pi: PosInt) =>
       val protocol = rpush(k, v1, v2)
       assertEquals(protocol.encode, Arr(Bulk("RPUSH"), Bulk(k), Bulk(v1), Bulk(v2)))
-      assertEquals(protocol.decode(Num(pi.value.toLong)), pi)
+      assertEquals(protocol.decodeRESP2(Num(pi.value.toLong)), pi)
     }
   }
 

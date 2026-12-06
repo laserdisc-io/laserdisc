@@ -46,21 +46,55 @@ private[cli] object RESPFormat {
   }
 
   private final def lines(resp: RESP): List[String] = resp match {
-    case Str(value)        => printable(value) :: Nil
-    case bulk: Bulk        => quote(bulk.bytes) :: Nil
-    case Num(value)        => s"(integer) $value" :: Nil
-    case Err(message)      => s"(error) ${printable(message)}" :: Nil
-    case NullBulk | NilArr => "(nil)" :: Nil
-    case Arr(Nil)          => "(empty array)" :: Nil
-    case Arr(elements)     =>
-      val width = elements.size.toString.length
-      elements.zipWithIndex.flatMap { case (element, i) =>
-        val prefix = s"${(i + 1).toString.reverse.padTo(width, ' ').reverse}) "
-        lines(element) match {
-          case first :: rest => (prefix + first) :: rest.map(" " * prefix.length + _)
-          case Nil           => prefix :: Nil
-        }
+    case Str(value)                    => printable(value) :: Nil
+    case bulk: Bulk                    => quote(bulk.bytes) :: Nil
+    case Num(value)                    => s"(integer) $value" :: Nil
+    case Err(message)                  => s"(error) ${printable(message)}" :: Nil
+    case NullBulk | NilArr | NullReply => "(nil)" :: Nil
+    case Dbl(value)                    => s"(double) ${Dbl.text(value)}" :: Nil
+    case Bool(value)                   => s"($value)" :: Nil
+    case BigNum(value)                 => s"(big number) $value" :: Nil
+    case Verbatim(_, text)             => text.split("\r?\n").toList.map(printable)
+    case Arr(Nil)                      => "(empty array)" :: Nil
+    case Dict(Nil)                     => "(empty hash)" :: Nil
+    case Uniq(Nil)                     => "(empty set)" :: Nil
+    case Push(Nil)                     => "(empty push)" :: Nil
+    case Arr(elements)                 => numbered(elements.map(lines), ')')
+    case Uniq(elements)                => numbered(elements.map(lines), '~')
+    case Push(elements)                => numbered(elements.map(lines), ')')
+    case Dict(entries)                 => numbered(entries.map { case (key, value) => entry(key, value) }, '#')
+  }
+
+  // each element after its number, and its next lines lined up under its first
+  private final def numbered(elements: List[List[String]], separator: Char): List[String] = {
+    val width = elements.size.toString.length
+    elements.zipWithIndex.flatMap { case (element, i) =>
+      val prefix = s"${(i + 1).toString.reverse.padTo(width, ' ').reverse}$separator "
+      element match {
+        case first :: rest => (prefix + first) :: rest.map(" " * prefix.length + _)
+        case Nil           => prefix :: Nil
       }
+    }
+  }
+
+  // a map's key, then its value after =>, on the lines below when it takes more than one
+  private final def entry(key: RESP, value: RESP): List[String] = {
+    val keys   = lines(key)
+    val values = lines(value)
+    if (multiline(value)) keys.init ::: (keys.last + " => ") :: values
+    else keys.init ::: (keys.last + " => " + values.head) :: values.tail
+  }
+
+  private final def multiline(resp: RESP): Boolean = resp match {
+    case Arr(one :: Nil)         => multiline(one)
+    case Uniq(one :: Nil)        => multiline(one)
+    case Push(one :: Nil)        => multiline(one)
+    case Arr(_ :: _ :: _)        => true
+    case Uniq(_ :: _ :: _)       => true
+    case Push(_ :: _ :: _)       => true
+    case Dict((_, value) :: Nil) => multiline(value)
+    case Dict(_ :: _ :: _)       => true
+    case _                       => false
   }
 
   // text from the server with its control characters as \xHH, so that it can't move the cursor, clear the screen or change the terminal

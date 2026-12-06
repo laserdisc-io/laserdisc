@@ -44,12 +44,12 @@ final class StreamPSpec extends BaseSpec with StreamP {
     val max                              = StreamId(StreamIdPart.max, StreamIdPart.max)
 
     assertEquals(xadd(Key("s"), big, fields).encode, bulks("XADD", "s", "1-9223372036854775808", "a", "1", "b", "2"))
-    assertEquals(xadd(Key("s"), big, fields).decode(Bulk("1-9223372036854775808")), big)
-    assertEquals(xadd(Key("s"), max, fields).decode(Bulk("18446744073709551615-18446744073709551615")), max)
+    assertEquals(xadd(Key("s"), big, fields).decodeRESP2(Bulk("1-9223372036854775808")), big)
+    assertEquals(xadd(Key("s"), max, fields).decodeRESP2(Bulk("18446744073709551615-18446744073709551615")), max)
     assertEquals(Show[StreamId].show(max), "18446744073709551615-18446744073709551615")
     assertEquals(max.milliseconds.toBigInt, (BigInt(1) << 64) - 1)
     assertEquals(StreamIdPart.from(BigInt(Long.MaxValue) + 1), part("9223372036854775808"))
-    assert(xadd(Key("s"), fields).decode(Bulk("18446744073709551616-0")).isLeft)
+    assert(xadd(Key("s"), fields).decodeRESP2(Bulk("18446744073709551616-0")).isLeft)
     assert(StreamIdPart.from("18446744073709551616").isLeft)
     assert(StreamIdPart.from(BigInt(-1)).isLeft)
     assert(StreamIdPart.from("1a").isLeft)
@@ -73,8 +73,8 @@ final class StreamPSpec extends BaseSpec with StreamP {
       xadd(Key("s"), StreamTrim.minId(id1), fields).encode,
       bulks("XADD", "s", "MINID", "1793590457192-0", "*", "a", "1", "b", "2")
     )
-    assertEquals(xadd(Key("s"), fields).decode(Bulk("1793590457192-0")), id1)
-    assertEquals(xadd(Key("s"), StreamNoMkStream, fields).decode(NullBulk), None)
+    assertEquals(xadd(Key("s"), fields).decodeRESP2(Bulk("1793590457192-0")), id1)
+    assertEquals(xadd(Key("s"), StreamNoMkStream, fields).decodeRESP2(NullBulk), None)
   }
 
   test("The Stream protocol using xrange and xrevrange sends the bounds and reads the entries") {
@@ -85,7 +85,7 @@ final class StreamPSpec extends BaseSpec with StreamP {
     )
     val reply = Arr(Arr(Bulk("1793590457192-0"), bulks("a", "1", "b", "2")), Arr(Bulk("9999999999999-1"), bulks("a", "4")))
     assertEquals(
-      xrange[Int](Key("s"), StreamBound.min, StreamBound.max).decode(reply),
+      xrange[Int](Key("s"), StreamBound.min, StreamBound.max).decodeRESP2(reply),
       Seq(StreamEntry(id1, Seq(Key("a") -> 1, Key("b") -> 2)), StreamEntry(id2, Seq(Key("a") -> 4)))
     )
   }
@@ -94,13 +94,13 @@ final class StreamPSpec extends BaseSpec with StreamP {
     val streams = OneOrMore.unsafeFrom(List(Key("s") -> StreamFrom.after(id1), Key("t") -> StreamFrom.latest))
     assertEquals(xread[Int](streams, PosLong(1L)).encode, bulks("XREAD", "COUNT", "1", "STREAMS", "s", "t", "1793590457192-0", "$"))
     val reply = Arr(Arr(Bulk("s"), Arr(Arr(Bulk("9999999999999-1"), bulks("a", "4")))))
-    assertEquals(xread[Int](streams).decode(reply), Some(Seq(KV(Key("s"), Seq(StreamEntry(id2, Seq(Key("a") -> 4)))))))
-    assertEquals(xread[Int](streams).decode(NilArr), None)
+    assertEquals(xread[Int](streams).decodeRESP2(reply), Some(Seq(KV(Key("s"), Seq(StreamEntry(id2, Seq(Key("a") -> 4)))))))
+    assertEquals(xread[Int](streams).decodeRESP2(NilArr), None)
   }
 
   test("The Stream protocol using xdel, xlen and xtrim sends and reads them") {
     assertEquals(xdel(Key("s"), OneOrMore.unsafeFrom(List(id1, id2))).encode, bulks("XDEL", "s", "1793590457192-0", "9999999999999-1"))
-    assertEquals(xlen(Key("s")).decode(Num(3L)), NonNegLong(3L))
+    assertEquals(xlen(Key("s")).decodeRESP2(Num(3L)), NonNegLong(3L))
     assertEquals(xtrim(Key("s"), StreamTrim.maxLen(NonNegLong(1L))).encode, bulks("XTRIM", "s", "MAXLEN", "1"))
     assertEquals(xtrim(Key("s"), StreamTrim.minIdApprox(id1)).encode, bulks("XTRIM", "s", "MINID", "~", "1793590457192-0"))
   }
@@ -115,9 +115,9 @@ final class StreamPSpec extends BaseSpec with StreamP {
       bulks("XGROUP", "CREATE", "s", "g", "1793590457192-0", "ENTRIESREAD", "5")
     )
     assertEquals(xgroupsetid(Key("s"), Key("g"), StreamFrom.latest).encode, bulks("XGROUP", "SETID", "s", "g", "$"))
-    assertEquals(xgroupcreateconsumer(Key("s"), Key("g"), Key("c")).decode(Num(1L)), true)
-    assertEquals(xgroupdelconsumer(Key("s"), Key("g"), Key("c")).decode(Num(2L)), NonNegLong(2L))
-    assertEquals(xgroupdestroy(Key("s"), Key("g")).decode(Num(0L)), false)
+    assertEquals(xgroupcreateconsumer(Key("s"), Key("g"), Key("c")).decodeRESP2(Num(1L)), true)
+    assertEquals(xgroupdelconsumer(Key("s"), Key("g"), Key("c")).decodeRESP2(Num(2L)), NonNegLong(2L))
+    assertEquals(xgroupdestroy(Key("s"), Key("g")).decodeRESP2(Num(0L)), false)
     assertEquals(
       xack(Key("s"), Key("g"), OneOrMore.unsafeFrom(List(id1, id2))).encode,
       bulks("XACK", "s", "g", "1793590457192-0", "9999999999999-1")
@@ -138,7 +138,7 @@ final class StreamPSpec extends BaseSpec with StreamP {
         Key("g"),
         Key("c"),
         OneOrMore.unsafeFrom(List(Key("s") -> StreamGroupFrom.pendingAfter(StreamId(NonNegLong(0L), NonNegLong(0L)))))
-      ).decode(history),
+      ).decodeRESP2(history),
       Some(Seq(KV(Key("s"), Seq(StreamEntry(one, Nil), StreamEntry(two, Seq(Key("a") -> 2))))))
     )
   }
@@ -147,17 +147,17 @@ final class StreamPSpec extends BaseSpec with StreamP {
     val one = StreamId(NonNegLong(1L), NonNegLong(1L))
     val two = StreamId(NonNegLong(2L), NonNegLong(1L))
     assertEquals(
-      xpending(Key("s"), Key("g")).decode(Arr(Num(2L), Bulk("1-1"), Bulk("2-1"), Arr(bulks("c1", "2")))),
+      xpending(Key("s"), Key("g")).decodeRESP2(Arr(Num(2L), Bulk("1-1"), Bulk("2-1"), Arr(bulks("c1", "2")))),
       StreamPendingSummary(NonNegLong(2L), Some(one), Some(two), Seq(Key("c1") -> NonNegLong(2L)))
     )
     assertEquals(
-      xpending(Key("s"), Key("g")).decode(Arr(Num(0L), NullBulk, NullBulk, NilArr)),
+      xpending(Key("s"), Key("g")).decodeRESP2(Arr(Num(0L), NullBulk, NullBulk, NilArr)),
       StreamPendingSummary(NonNegLong(0L), None, None, Nil)
     )
     val detail = xpending(Key("s"), Key("g"), NonNegLong(0L), StreamBound.min, StreamBound.max, PosLong(10L), Key("c1"))
     assertEquals(detail.encode, bulks("XPENDING", "s", "g", "IDLE", "0", "-", "+", "10", "c1"))
     assertEquals(
-      detail.decode(Arr(Arr(Bulk("1-1"), Bulk("c1"), Num(19L), Num(1L)))),
+      detail.decodeRESP2(Arr(Arr(Bulk("1-1"), Bulk("c1"), Num(19L), Num(1L)))),
       Seq(StreamPending(one, Some(Key("c1")), Some(NonNegLong(19L)), NonNegLong(1L)))
     )
   }
@@ -179,19 +179,19 @@ final class StreamPSpec extends BaseSpec with StreamP {
     )
     val withNil = Arr(Arr(Bulk("1-1"), bulks("a", "1")), NullBulk)
     assertEquals(
-      redis_6_2.xclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), ids).decode(withNil),
+      redis_6_2.xclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), ids).decodeRESP2(withNil),
       Seq(StreamEntry(id(1L), Seq(Key("a") -> 1)))
     )
-    assert(redis_7_0.xclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), ids).decode(withNil).isLeft)
+    assert(redis_7_0.xclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), ids).decodeRESP2(withNil).isLeft)
     assertEquals(
-      redis_7_0.xclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), ids).decode(Arr(Arr(Bulk("1-1"), bulks("a", "1")))),
+      redis_7_0.xclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), ids).decodeRESP2(Arr(Arr(Bulk("1-1"), bulks("a", "1")))),
       Seq(StreamEntry(id(1L), Seq(Key("a") -> 1)))
     )
     assertEquals(
       xclaimjustid(Key("s"), Key("g"), Key("c"), NonNegLong(0L), ids).encode,
       bulks("XCLAIM", "s", "g", "c", "0", "1-1", "2-1", "JUSTID")
     )
-    assertEquals(xclaimjustid(Key("s"), Key("g"), Key("c"), NonNegLong(0L), ids).decode(bulks("3-1")), Seq(id(3L)))
+    assertEquals(xclaimjustid(Key("s"), Key("g"), Key("c"), NonNegLong(0L), ids).decodeRESP2(bulks("3-1")), Seq(id(3L)))
   }
 
   test(
@@ -204,21 +204,23 @@ final class StreamPSpec extends BaseSpec with StreamP {
     val newer   = redis_7_0.xautoclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), start, PosLong(10L))
     assertEquals(newer.encode, bulks("XAUTOCLAIM", "s", "g", "c", "0", "0-0", "COUNT", "10"))
     val claimed = Seq(StreamEntry(id(1L), Seq(Key("a") -> 1)))
-    assertEquals(older.decode(redis62), StreamP.AutoClaimedOf6_2(start, claimed))
-    assertEquals(older.decode(redis70), StreamP.AutoClaimedOf6_2(start, claimed))
-    assertEquals(newer.decode(redis70), StreamP.AutoClaimedOf7_0(start, claimed, Seq(id(2L))))
-    assert(compileErrors("older.decode(redis70).map(_.deleted)").nonEmpty)
-    assert(newer.decode(redis62).isLeft)
+    assertEquals(older.decodeRESP2(redis62), StreamP.AutoClaimedOf6_2(start, claimed))
+    assertEquals(older.decodeRESP2(redis70), StreamP.AutoClaimedOf6_2(start, claimed))
+    assertEquals(newer.decodeRESP2(redis70), StreamP.AutoClaimedOf7_0(start, claimed, Seq(id(2L))))
+    assert(compileErrors("older.decodeRESP2(redis70).map(_.deleted)").nonEmpty)
+    assert(newer.decodeRESP2(redis62).isLeft)
     val justIds = Arr(Bulk("0-0"), bulks("1-1", "3-1"), Arr(Nil))
     assertEquals(
-      redis_7_0.xautoclaimjustid(Key("s"), Key("g"), Key("c"), NonNegLong(0L), start).decode(justIds),
+      redis_7_0.xautoclaimjustid(Key("s"), Key("g"), Key("c"), NonNegLong(0L), start).decodeRESP2(justIds),
       StreamP.AutoClaimedOf7_0(start, Seq(id(1L), id(3L)), Nil)
     )
     assertEquals(
-      redis_6_2.xautoclaimjustid(Key("s"), Key("g"), Key("c"), NonNegLong(0L), start).decode(justIds),
+      redis_6_2.xautoclaimjustid(Key("s"), Key("g"), Key("c"), NonNegLong(0L), start).decodeRESP2(justIds),
       StreamP.AutoClaimedOf6_2(start, Seq(id(1L), id(3L)))
     )
-    assert(redis_7_0.xautoclaimjustid(Key("s"), Key("g"), Key("c"), NonNegLong(0L), start).decode(Arr(Bulk("0-0"), bulks("1-1"))).isLeft)
+    assert(
+      redis_7_0.xautoclaimjustid(Key("s"), Key("g"), Key("c"), NonNegLong(0L), start).decodeRESP2(Arr(Bulk("0-0"), bulks("1-1"))).isLeft
+    )
   }
 
   test("The Stream protocol using xinfo reads the stream, its groups and its consumers, with the newer fields when there") {
@@ -231,7 +233,7 @@ final class StreamPSpec extends BaseSpec with StreamP {
         Bulk("last-entry") :: NullBulk :: Nil
     )
     assertEquals(
-      xinfostream[Int](Key("s")).decode(stream),
+      xinfostream[Int](Key("s")).decodeRESP2(stream),
       StreamP.StreamInfo(
         NonNegLong(2L),
         NonNegLong(1L),
@@ -251,22 +253,22 @@ final class StreamPSpec extends BaseSpec with StreamP {
     val redisGroup = Arr(keydbGroup.elements ::: List(Bulk("entries-read"), Num(3L), Bulk("lag"), NullBulk))
     // Redis 6.2's import reads either reply, without what Redis 7.0 adds; Redis 7.0's needs it
     assertEquals(
-      redis_6_2.xinfogroups(Key("s")).decode(Arr(keydbGroup, redisGroup)),
+      redis_6_2.xinfogroups(Key("s")).decodeRESP2(Arr(keydbGroup, redisGroup)),
       Seq.fill(2)(StreamP.GroupInfoOf6_2(Key("g"), NonNegLong(3L), NonNegLong(3L), id(3L)))
     )
     assertEquals(
-      redis_7_0.xinfogroups(Key("s")).decode(Arr(redisGroup)),
+      redis_7_0.xinfogroups(Key("s")).decodeRESP2(Arr(redisGroup)),
       Seq(StreamP.GroupInfoOf7_0(Key("g"), NonNegLong(3L), NonNegLong(3L), id(3L), Some(NonNegLong(3L)), None))
     )
-    assert(redis_7_0.xinfogroups(Key("s")).decode(Arr(keydbGroup)).isLeft)
+    assert(redis_7_0.xinfogroups(Key("s")).decodeRESP2(Arr(keydbGroup)).isLeft)
     val consumer =
       Arr(Bulk("name") :: Bulk("c1") :: Bulk("pending") :: Num(0L) :: Bulk("idle") :: Num(29L) :: Bulk("inactive") :: Num(-1L) :: Nil)
     assertEquals(
-      xinfoconsumers(Key("s"), Key("g")).decode(Arr(consumer)),
+      xinfoconsumers(Key("s"), Key("g")).decodeRESP2(Arr(consumer)),
       Seq(StreamP.ConsumerInfoOf7_2(Key("c1"), NonNegLong(0L), NonNegLong(29L), -1L))
     )
     assertEquals(
-      redis_7_0.xinfoconsumers(Key("s"), Key("g")).decode(Arr(consumer)),
+      redis_7_0.xinfoconsumers(Key("s"), Key("g")).decodeRESP2(Arr(consumer)),
       Seq(StreamP.ConsumerInfoOf6_2(Key("c1"), NonNegLong(0L), NonNegLong(29L)))
     )
     assertEquals(
@@ -288,7 +290,7 @@ final class StreamPSpec extends BaseSpec with StreamP {
     assertEquals(xdelex(Key("s"), ids, StreamRefPolicy.delRef).encode, bulks("XDELEX", "s", "DELREF", "IDS", "2", "1-1", "9-1"))
     assertEquals(xackdel(Key("s"), Key("g"), ids).encode, bulks("XACKDEL", "s", "g", "IDS", "2", "1-1", "9-1"))
     assertEquals(
-      xdelex(Key("s"), ids).decode(Arr(Num(1L), Num(-1L), Num(2L))),
+      xdelex(Key("s"), ids).decodeRESP2(Arr(Num(1L), Num(-1L), Num(2L))),
       Seq(StreamDeleteResult.Deleted, StreamDeleteResult.NotFound, StreamDeleteResult.Referenced)
     )
   }
@@ -311,8 +313,8 @@ final class StreamPSpec extends BaseSpec with StreamP {
       xadd(Key("s"), StreamNoMkStream, at, t, StreamRefPolicy.acked, fields).encode,
       bulks("XADD", "s", "NOMKSTREAM", "ACKED", "MAXLEN", "10", "5-*", "a", "1", "b", "2")
     )
-    assertEquals(xadd(Key("s"), at, fields).decode(Bulk("5-0")), StreamId(NonNegLong(5L), NonNegLong(0L)))
-    assertEquals(xadd(Key("s"), StreamNoMkStream, at, fields).decode(NullBulk), None)
+    assertEquals(xadd(Key("s"), at, fields).decodeRESP2(Bulk("5-0")), StreamId(NonNegLong(5L), NonNegLong(0L)))
+    assertEquals(xadd(Key("s"), StreamNoMkStream, at, fields).decodeRESP2(NullBulk), None)
   }
 
   test("The Stream protocol using idempotent XADD sends NOMKSTREAM and the policy before IDMP, and the trim after it") {
@@ -334,7 +336,7 @@ final class StreamPSpec extends BaseSpec with StreamP {
       xadd(Key("s"), StreamNoMkStream, idmp, t, StreamRefPolicy.keepRef, fields).encode,
       bulks("XADD", "s", "NOMKSTREAM", "KEEPREF", "IDMP", "p", "i", "MAXLEN", "10", "*", "a", "1", "b", "2")
     )
-    assertEquals(xadd(Key("s"), StreamNoMkStream, idmp, fields).decode(NullBulk), None)
+    assertEquals(xadd(Key("s"), StreamNoMkStream, idmp, fields).decodeRESP2(NullBulk), None)
   }
 
   test("The Stream protocol using Redis 8.6's idempotent XADD and XCFGSET sends them") {
@@ -360,10 +362,10 @@ final class StreamPSpec extends BaseSpec with StreamP {
       xnack(Key("s"), Key("g"), StreamNackMode.fatal, ids, StreamNackOptions.retryCount(NonNegLong(5L)).force).encode,
       bulks("XNACK", "s", "g", "FATAL", "IDS", "2", "1-1", "9-1", "RETRYCOUNT", "5", "FORCE")
     )
-    assertEquals(xnack(Key("s"), Key("g"), StreamNackMode.fail, ids).decode(Num(1L)), NonNegLong(1L))
+    assertEquals(xnack(Key("s"), Key("g"), StreamNackMode.fail, ids).decodeRESP2(Num(1L)), NonNegLong(1L))
     assertEquals(
       xpending(Key("s"), Key("g"), StreamBound.min, StreamBound.max, PosLong(1L))
-        .decode(Arr(Arr(Bulk("1-1"), Bulk(""), Num(-1L), Num(2L)))),
+        .decodeRESP2(Arr(Arr(Bulk("1-1"), Bulk(""), Num(-1L), Num(2L)))),
       Seq(StreamPending(StreamId(NonNegLong(1L), NonNegLong(1L)), None, None, NonNegLong(2L)))
     )
   }
@@ -442,7 +444,7 @@ final class StreamPSpec extends BaseSpec with StreamP {
       Arr(c1, neverActive)
     )
     assertEquals(
-      xinfostreamfull[Int](Key("s")).decode(Arr(fullStream ++ List(Bulk("groups"), Arr(group)))),
+      xinfostreamfull[Int](Key("s")).decodeRESP2(Arr(fullStream ++ List(Bulk("groups"), Arr(group)))),
       StreamP.StreamInfoFullOf7_2(
         NonNegLong(2L),
         NonNegLong(1L),
@@ -492,7 +494,7 @@ final class StreamPSpec extends BaseSpec with StreamP {
       Arr(Arr(Bulk("name"), Bulk("c"), Bulk("seen-time"), Num(5L), Bulk("pel-count"), Num(0L), Bulk("pending"), Arr(Nil)))
     )
     assertEquals(
-      redis_6_2.xinfostreamfull[Int](Key("s")).decode(Arr(fullStream ++ List(Bulk("groups"), Arr(group)))).map(_.groups),
+      redis_6_2.xinfostreamfull[Int](Key("s")).decodeRESP2(Arr(fullStream ++ List(Bulk("groups"), Arr(group)))).map(_.groups),
       Seq(
         StreamP.GroupInfoFullOf6_2(
           Key("g"),
@@ -504,7 +506,7 @@ final class StreamPSpec extends BaseSpec with StreamP {
         )
       )
     )
-    assert(xinfostreamfull[Int](Key("s")).decode(Arr(fullStream ++ List(Bulk("groups"), Arr(group)))).isLeft)
+    assert(xinfostreamfull[Int](Key("s")).decodeRESP2(Arr(fullStream ++ List(Bulk("groups"), Arr(group)))).isLeft)
   }
 
   private val keys = OneOrMoreKeys.unsafeFrom(List(Key("s"), Key("t")))
@@ -530,10 +532,10 @@ final class StreamPSpec extends BaseSpec with StreamP {
     )
     assertEquals(
       xreadgroupclaim[Int](Key("g"), Key("c"), keys, NonNegLong(50L))
-        .decode(Arr(Arr(Bulk("s"), Arr(Arr(Bulk("1-1"), bulks("a", "1"), Num(60L), Num(2L)))))),
+        .decodeRESP2(Arr(Arr(Bulk("s"), Arr(Arr(Bulk("1-1"), bulks("a", "1"), Num(60L), Num(2L)))))),
       Some(Seq(KV(Key("s"), Seq(StreamClaimedEntry(idA, Seq(Key("a") -> 1), NonNegLong(60L), NonNegLong(2L))))))
     )
-    assertEquals(xreadgroupclaim[Int](Key("g"), Key("c"), keys, NonNegLong(50L)).decode(NilArr), None)
+    assertEquals(xreadgroupclaim[Int](Key("g"), Key("c"), keys, NonNegLong(50L)).decodeRESP2(NilArr), None)
   }
 
   test("The Stream protocol sends a COUNT above MAXCOUNT as MAXCOUNT, which the server would refuse and which reads no more") {
@@ -601,6 +603,71 @@ final class StreamPSpec extends BaseSpec with StreamP {
         ">",
         ">"
       )
+    )
+  }
+
+  test("The Stream protocol reads the replies RESP3 sends, which only it sends") {
+    val v                            = RESPVersion.RESP3
+    def dict(pairs: (String, RESP)*) = Dict(pairs.toList.map { case (k, r) => Bulk(k) -> r })
+    val streams                      = OneOrMore.unsafeFrom(List(Key("s") -> StreamFrom.after(id1)))
+    assertEquals(
+      xread[Int](streams).decode(Dict(List(Bulk("s") -> Arr(Arr(Bulk("9999999999999-1"), bulks("a", "4"))))), v),
+      Some(Seq(KV(Key("s"), Seq(StreamEntry(id2, Seq(Key("a") -> 4))))))
+    )
+    assertEquals(xread[Int](streams).decode(NullReply, v), None)
+    // a deleted entry XREADGROUP gives back has RESP3's nil for its fields
+    val group = OneOrMore.unsafeFrom(List(Key("s") -> StreamGroupFrom.newEntries))
+    assertEquals(
+      xreadgroup[Int](Key("g"), Key("c"), group).decode(Dict(List(Bulk("s") -> Arr(Arr(Bulk("1-1"), NullReply)))), v),
+      Some(Seq(KV(Key("s"), Seq(StreamEntry(id(1L), Nil)))))
+    )
+    assertEquals(xadd(Key("s"), StreamNoMkStream, fields).decode(NullReply, v), None)
+    assertEquals(
+      xpending(Key("s"), Key("g")).decode(Arr(Num(0L), NullReply, NullReply, NullReply), v),
+      StreamP.PendingSummary(NonNegLong(0L), None, None, Nil)
+    )
+    assertEquals(
+      redis_6_2.xclaim[Int](Key("s"), Key("g"), Key("c"), NonNegLong(0L), OneOrMore.unsafeFrom(List(id(1L)))).decode(Arr(NullReply), v),
+      Nil
+    )
+    val stream = dict(
+      "length"            -> Num(2L),
+      "radix-tree-keys"   -> Num(1L),
+      "radix-tree-nodes"  -> Num(2L),
+      "last-generated-id" -> Bulk("3-1"),
+      "groups"            -> Num(1L),
+      "first-entry"       -> Arr(Bulk("1-1"), bulks("a", "1")),
+      "last-entry"        -> NullReply
+    )
+    assertEquals(
+      xinfostream[Int](Key("s")).decode(stream, v),
+      StreamP.StreamInfo(
+        NonNegLong(2L),
+        NonNegLong(1L),
+        NonNegLong(2L),
+        id(3L),
+        NonNegLong(1L),
+        Some(StreamEntry(id(1L), Seq(Key("a") -> 1))),
+        None,
+        Map.empty
+      )
+    )
+    val group7 = dict(
+      "name"              -> Bulk("g"),
+      "consumers"         -> Num(3L),
+      "pending"           -> Num(3L),
+      "last-delivered-id" -> Bulk("3-1"),
+      "entries-read"      -> Num(3L),
+      "lag"               -> NullReply
+    )
+    assertEquals(
+      redis_7_0.xinfogroups(Key("s")).decode(Arr(group7), v),
+      Seq(StreamP.GroupInfoOf7_0(Key("g"), NonNegLong(3L), NonNegLong(3L), id(3L), Some(NonNegLong(3L)), None))
+    )
+    assertEquals(
+      xinfoconsumers(Key("s"), Key("g"))
+        .decode(Arr(dict("name" -> Bulk("c1"), "pending" -> Num(0L), "idle" -> Num(29L), "inactive" -> Num(-1L))), v),
+      Seq(StreamP.ConsumerInfoOf7_2(Key("c1"), NonNegLong(0L), NonNegLong(29L), -1L))
     )
   }
 }

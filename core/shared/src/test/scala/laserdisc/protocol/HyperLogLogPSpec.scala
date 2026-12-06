@@ -30,7 +30,7 @@ abstract class HyperLogLogPSpec extends BaseSpec with HyperLogLogP {
     forAll { (k: Key, es: OneOrMoreKeys, b: Boolean) =>
       val protocol = pfadd(k, es)
       assertEquals(protocol.encode, Arr(Bulk("PFADD") :: Bulk(k) :: es.value.map(Bulk(_))))
-      assertEquals(protocol.decode(boolToNum(b)), b)
+      assertEquals(protocol.decodeRESP2(boolToNum(b)), b)
     }
   }
 
@@ -38,19 +38,19 @@ abstract class HyperLogLogPSpec extends BaseSpec with HyperLogLogP {
     forAll { (ks: OneOrMoreKeys, nnl: NonNegLong) =>
       val protocol = pfcount(ks)
       assertEquals(protocol.encode, Arr(Bulk("PFCOUNT") :: ks.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Num(nnl.value)), nnl)
+      assertEquals(protocol.decodeRESP2(Num(nnl.value)), nnl)
     }
   }
 
   test("The HyperLogLog protocol reads a pfcount above the largest Int") {
-    assertEquals(pfcount(OneOrMoreKeys.unsafeFrom(List(Key("h")))).decode(Num(3000000000L)), NonNegLong(3000000000L))
+    assertEquals(pfcount(OneOrMoreKeys.unsafeFrom(List(Key("h")))).decodeRESP2(Num(3000000000L)), NonNegLong(3000000000L))
   }
 
   property("The HyperLogLog protocol using pfmerge roundtrips successfully given two or more source keys and a destination key") {
     forAll { (sks: TwoOrMoreKeys, dk: Key) =>
       val protocol = pfmerge(sks, dk)
       assertEquals(protocol.encode, Arr(Bulk("PFMERGE") :: Bulk(dk) :: sks.value.map(Bulk(_))))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 }

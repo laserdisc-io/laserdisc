@@ -117,10 +117,10 @@ final class AclPSpec extends BaseSpec with ServerP {
       Bulk("channels"),
       bulks("*")
     )
-    redis_6_2.acl.getuser(Key("u")).decode(redis62).onRight {
+    redis_6_2.acl.getuser(Key("u")).decodeRESP2(redis62).onRight {
       _ == Some(AclUserOf6_2(Seq("on", "allchannels"), Seq(hash), "-@all +get +set", "~app:* ~other:*", "&*"))
     }
-    assert(acl.getuser(Key("u")).decode(redis62).isLeft)
+    assert(acl.getuser(Key("u")).decodeRESP2(redis62).isLeft)
     val valkey = Arr(
       Bulk("flags"),
       bulks("on"),
@@ -138,7 +138,7 @@ final class AclPSpec extends BaseSpec with ServerP {
       Arr(bulks("commands", "-@all +set", "keys", "~b:*", "channels", "", "databases", "db=1"))
     )
     // Valkey 9.1's import reads the databases of the user and of its selectors
-    acl.getuser(Key("u")).decode(valkey).onRight {
+    acl.getuser(Key("u")).decodeRESP2(valkey).onRight {
       _ == Some(
         AclUserOfValkey9_1(
           Seq("on"),
@@ -152,15 +152,15 @@ final class AclPSpec extends BaseSpec with ServerP {
       )
     }
     // the imports before read the same reply without what they don't have
-    redis_7_0.acl.getuser(Key("u")).decode(valkey).onRight {
+    redis_7_0.acl.getuser(Key("u")).decodeRESP2(valkey).onRight {
       _ == Some(AclUserOf7_0(Seq("on"), Seq(hash), "-@all +get", "~a:*", "&c:*", Seq(AclSelectorOf7_0("-@all +set", "~b:*", ""))))
     }
-    redis_6_2.acl.getuser(Key("u")).decode(valkey).onRight {
+    redis_6_2.acl.getuser(Key("u")).decodeRESP2(valkey).onRight {
       _ == Some(AclUserOf6_2(Seq("on"), Seq(hash), "-@all +get", "~a:*", "&c:*"))
     }
-    assert(compileErrors("redis_7_0.acl.getuser(Key(\"u\")).decode(valkey).map(_.map(_.databases))").nonEmpty)
-    assertEquals(acl.getuser(Key("nosuch")).decode(NullBulk), None)
-    assert(acl.getuser(Key("nosuch")).decode(NilArr).isLeft)
+    assert(compileErrors("redis_7_0.acl.getuser(Key(\"u\")).decodeRESP2(valkey).map(_.map(_.databases))").nonEmpty)
+    assertEquals(acl.getuser(Key("nosuch")).decodeRESP2(NullBulk), None)
+    assert(acl.getuser(Key("nosuch")).decodeRESP2(NilArr).isLeft)
   }
 
   test("The ACL protocol using log reads Redis 6.2's entries and Redis 7.2's, which have an id and timestamps") {
@@ -181,11 +181,11 @@ final class AclPSpec extends BaseSpec with ServerP {
       ).elements ::: extra
     )
     val withIds = entry(List(Bulk("entry-id"), Num(0L), Bulk("timestamp-created"), Num(17L), Bulk("timestamp-last-updated"), Num(18L)))
-    redis_6_2.acl.log.decode(Arr(entry(Nil), withIds)).onRight {
+    redis_6_2.acl.log.decodeRESP2(Arr(entry(Nil), withIds)).onRight {
       _ == Seq.fill(2)(AclLogEntryOf6_2(1L, "auth", "toplevel", "AUTH", "u", 0.5, "id=1"))
     }
-    acl.log(PosInt(1)).decode(Arr(withIds)).onRight(_.map(e => (e.entryId, e.createdAt, e.updatedAt)) == Seq((0L, 17L, 18L)))
-    assert(acl.log.decode(Arr(entry(Nil))).isLeft)
+    acl.log(PosInt(1)).decodeRESP2(Arr(withIds)).onRight(_.map(e => (e.entryId, e.createdAt, e.updatedAt)) == Seq((0L, 17L, 18L)))
+    assert(acl.log.decodeRESP2(Arr(entry(Nil))).isLeft)
   }
 
   test("The ACL protocol using log on Dragonfly reads its entries, in simple strings and with when they were created") {
@@ -194,23 +194,101 @@ final class AclPSpec extends BaseSpec with ServerP {
         List(Str("timestamp-created"), Num(created))
     )
     assertEquals(
-      dragonfly_2_0.acl.log.decode(Arr(entry("AUTH", 17L), entry("COMMAND", 18L))),
+      dragonfly_2_0.acl.log.decodeRESP2(Arr(entry("AUTH", 17L), entry("COMMAND", 18L))),
       Seq(
         AclLogEntryOfDragonfly("AUTH", "AUTH", "nobody", 0.903047, "id=1", 17L),
         AclLogEntryOfDragonfly("COMMAND", "AUTH", "nobody", 0.903047, "id=1", 18L)
       )
     )
-    assertEquals(dragonfly_2_0.acl.log(PosInt(1)).decode(Arr(Nil)), Seq.empty)
-    assert(dragonfly_2_0.acl.log.decode(Arr(Arr(Str("reason"), Str("AUTH")))).isLeft)
+    assertEquals(dragonfly_2_0.acl.log(PosInt(1)).decodeRESP2(Arr(Nil)), Seq.empty)
+    assert(dragonfly_2_0.acl.log.decodeRESP2(Arr(Arr(Str("reason"), Str("AUTH")))).isLeft)
+    // the same under RESP3, and only in simple strings
+    assertEquals(dragonfly_2_0.acl.log.decode(Arr(entry("AUTH", 17L)), RESPVersion.RESP3).map(_.map(_.createdAt)), Seq(17L))
+    val inBulks = Arr(entry("AUTH", 17L).elements.map {
+      case Str(s) => Bulk(s)
+      case other  => other
+    })
+    assert(dragonfly_2_0.acl.log.decodeRESP2(Arr(inBulks)).isLeft)
+  }
+
+  test("The ACL protocol reads GETUSER and LOG as RESP3 sends them, as maps with sets, doubles and nils") {
+    val v = RESPVersion.RESP3
+    // as Redis 7.2 replies
+    val redis = Dict(
+      List(
+        Bulk("flags")     -> Uniq(List(Bulk("on"))),
+        Bulk("passwords") -> bulks(hash),
+        Bulk("commands")  -> Bulk("-@all +get"),
+        Bulk("keys")      -> Bulk("~k*"),
+        Bulk("channels")  -> Bulk(""),
+        Bulk("selectors") -> Arr(
+          Dict(List(Bulk("commands") -> Bulk("-@all +set"), Bulk("keys") -> Bulk("~s*"), Bulk("channels") -> Bulk("")))
+        )
+      )
+    )
+    assertEquals(
+      redis_7_2.acl.getuser(Key("u")).decode(redis, v),
+      Some(AclUserOf7_0(Seq("on"), Seq(hash), "-@all +get", "~k*", "", Seq(AclSelectorOf7_0("-@all +set", "~s*", ""))))
+    )
+    assertEquals(redis_7_2.acl.getuser(Key("u")).decode(NullReply, v), None)
+    assert(redis_7_2.acl.getuser(Key("u")).decode(NullBulk, v).isLeft)
+    // as KeyDB replies, with bare patterns
+    val keydb = Dict(
+      List(
+        Bulk("flags")     -> Uniq(List(Bulk("on"), Bulk("allchannels"))),
+        Bulk("passwords") -> bulks(hash),
+        Bulk("commands")  -> Bulk("-@all +get"),
+        Bulk("keys")      -> bulks("k*"),
+        Bulk("channels")  -> bulks("*")
+      )
+    )
+    assertEquals(
+      redis_6_2.acl.getuser(Key("u")).decode(keydb, v),
+      Some(AclUserOf6_2(Seq("on", "allchannels"), Seq(hash), "-@all +get", "~k*", "&*"))
+    )
+    val entry = Dict(
+      List[(RESP, RESP)](
+        Bulk("count")                  -> Num(2L),
+        Bulk("reason")                 -> Bulk("auth"),
+        Bulk("context")                -> Bulk("toplevel"),
+        Bulk("object")                 -> Bulk("AUTH"),
+        Bulk("username")               -> Bulk("u"),
+        Bulk("age-seconds")            -> Dbl(0.002),
+        Bulk("client-info")            -> Bulk("id=1"),
+        Bulk("entry-id")               -> Num(406L),
+        Bulk("timestamp-created")      -> Num(17L),
+        Bulk("timestamp-last-updated") -> Num(18L)
+      )
+    )
+    assertEquals(
+      redis_7_2.acl.log(PosInt(1)).decode(Arr(entry), v),
+      Seq(AclLogEntryOf7_2(2L, "auth", "toplevel", "AUTH", "u", 0.002, "id=1", 406L, 17L, 18L))
+    )
+    assertEquals(redis_6_2.acl.log.decode(Arr(entry), v).map(_.map(_.ageSeconds)), Seq(0.002))
+  }
+
+  test("The ACL protocol reads text as each server sends it: bulk strings, or simple strings on Dragonfly under either protocol") {
+    for (version <- List(RESPVersion.RESP2, RESPVersion.RESP3)) {
+      assertEquals(redis_8_10.acl.cat.decode(bulks("read"), version), Seq("read"))
+      assert(redis_8_10.acl.cat.decode(Arr(Str("read")), version).isLeft)
+      assertEquals(dragonfly_2_0.acl.cat.decode(Arr(Str("READ")), version), Seq("READ"))
+      assert(dragonfly_2_0.acl.cat.decode(bulks("READ"), version).isLeft)
+      assertEquals(redis_8_10.acl.genpass.decode(Bulk("ab"), version), "ab")
+      assert(redis_8_10.acl.genpass.decode(Str("ab"), version).isLeft)
+      assertEquals(dragonfly_2_0.acl.genpass(PosInt(8)).decode(Str("ab"), version), "ab")
+      assertEquals(dragonfly_2_0.acl.users.decode(Arr(Str("default")), version), Seq("default"))
+      assertEquals(dragonfly_2_0.acl.list.decode(Arr(Str("user default on")), version), Seq("user default on"))
+      assert(dragonfly_2_0.acl.list.decode(bulks("user default on"), version).isLeft)
+    }
   }
 
   test("The ACL protocol using dryrun sends the command it is given and reads OK as None and a reason as Some") {
     import laserdisc.auto.*
     val del = redis_8_10.keys.del("app:1")
     assertEquals(acl.dryrun("u", del).encode, bulks("ACL", "DRYRUN", "u", "DEL", "app:1"))
-    assertEquals(acl.dryrun("u", del).decode(Str("OK")), None)
+    assertEquals(acl.dryrun("u", del).decodeRESP2(Str("OK")), None)
     assertEquals(
-      acl.dryrun("u", del).decode(Bulk("User u has no permissions to run the 'del' command")),
+      acl.dryrun("u", del).decodeRESP2(Bulk("User u has no permissions to run the 'del' command")),
       Some("User u has no permissions to run the 'del' command")
     )
   }

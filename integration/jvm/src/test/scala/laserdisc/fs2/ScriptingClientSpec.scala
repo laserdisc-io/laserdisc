@@ -61,11 +61,17 @@ abstract class ScriptingClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
     assert(failure(eval[Num, Long]("return 'not a number'")).nonEmpty)
 
     assertEquals(send(eval[Arr.Of[Num], Seq[Long]]("return {#KEYS, #ARGV}", scriptKeys, args)), Seq(2L, 3L))
-    assertEquals(send(eval[NullBulk, Unit]("return nil")), ())
+    assertEquals(send(eval[NullBulk, Unit]("return nil").whenRESP3[NullReply]), ())
     send(del("s:a"))
-    assertEquals(send(eval[OrNullBulk[Bulk], Option[String]]("return redis.call('GET', KEYS[1])", scriptKeys)), None)
+    assertEquals(
+      send(eval[OrNullBulk[Bulk], Option[String]]("return redis.call('GET', KEYS[1])", scriptKeys).whenRESP3[OrNull[Bulk]]),
+      None
+    )
     send(set("s:a", "here"))
-    assertEquals(send(eval[OrNullBulk[Bulk], Option[String]]("return redis.call('GET', KEYS[1])", scriptKeys)), Some("here"))
+    assertEquals(
+      send(eval[OrNullBulk[Bulk], Option[String]]("return redis.call('GET', KEYS[1])", scriptKeys).whenRESP3[OrNull[Bulk]]),
+      Some("here")
+    )
 
     send(script.flush)
     val sha = send(script.load(counts))

@@ -72,4 +72,62 @@ final class RESPFormatSpec extends FunSuite {
     )
     assertEquals(RESPFormat.formatRaw(Num(1L)), "(integer) 1")
   }
+
+  // each expected output is what redis-cli -3 8.10.3 prints for the same reply
+  test("formats protocol 3 values like redis-cli") {
+    assertEquals(RESPFormat.format(Dbl(2d)), "(double) 2")
+    assertEquals(RESPFormat.format(Dbl(1.5)), "(double) 1.5")
+    assertEquals(RESPFormat.format(Dbl(Double.NegativeInfinity)), "(double) -inf")
+    assertEquals(RESPFormat.format(Bool(true)), "(true)")
+    assertEquals(RESPFormat.format(Bool(false)), "(false)")
+    assertEquals(RESPFormat.format(NullReply), "(nil)")
+    assertEquals(
+      RESPFormat.format(BigNum(BigInt("3492890328409238509324850943850943825024385"))),
+      "(big number) 3492890328409238509324850943850943825024385"
+    )
+    assertEquals(RESPFormat.format(Verbatim("txt", "id=4840 addr=127.0.0.1:51652")), "id=4840 addr=127.0.0.1:51652")
+    assertEquals(RESPFormat.format(Dict(Nil)), "(empty hash)")
+    assertEquals(RESPFormat.format(Uniq(Nil)), "(empty set)")
+    assertEquals(RESPFormat.format(Push(Nil)), "(empty push)")
+  }
+
+  test("formats maps with # and =>, and sets with ~, like redis-cli") {
+    assertEquals(
+      RESPFormat.format(Dict(List(Bulk("a") -> Bulk("1"), Bulk("b") -> Bulk("2")))),
+      List("1# \"a\" => \"1\"", "2# \"b\" => \"2\"").mkString("\n")
+    )
+    assertEquals(RESPFormat.format(Uniq(List(Bulk("m"), Bulk("n")))), List("1~ \"m\"", "2~ \"n\"").mkString("\n"))
+    assertEquals(
+      RESPFormat.format(Arr(Arr(Bulk("x"), Dbl(1.5)), Arr(Bulk("y"), Dbl(2d)))),
+      List("1) 1) \"x\"", "   2) (double) 1.5", "2) 1) \"y\"", "   2) (double) 2").mkString("\n")
+    )
+  }
+
+  test("puts a map's value on the lines below its key when it takes more than one, like redis-cli") {
+    val xread = Dict(List(Bulk("ld:x") -> Arr(Arr(Bulk("1-1"), Arr(Bulk("f"), Bulk("v"))))))
+    assertEquals(
+      RESPFormat.format(xread),
+      List("1# \"ld:x\" => ", "   1) 1) \"1-1\"", "      2) 1) \"f\"", "         2) \"v\"").mkString("\n")
+    )
+  }
+
+  test("puts a map's value on the lines below its key when it's a set, a push or a map that takes more than one") {
+    val two                = List(Bulk("a"), Bulk("b"))
+    def under(value: RESP) = RESPFormat.format(Dict(List(Bulk("k") -> value)))
+
+    assertEquals(under(Uniq(two)), List("1# \"k\" => ", "   1~ \"a\"", "   2~ \"b\"").mkString("\n"))
+    assertEquals(under(Push(two)), List("1# \"k\" => ", "   1) \"a\"", "   2) \"b\"").mkString("\n"))
+    assertEquals(under(Uniq(List(Arr(two)))), List("1# \"k\" => ", "   1~ 1) \"a\"", "      2) \"b\"").mkString("\n"))
+    assertEquals(under(Push(List(Arr(two)))), List("1# \"k\" => ", "   1) 1) \"a\"", "      2) \"b\"").mkString("\n"))
+    assertEquals(
+      under(Dict(List(Bulk("x") -> Arr(two)))),
+      List("1# \"k\" => ", "   1# \"x\" => ", "      1) \"a\"", "      2) \"b\"").mkString("\n")
+    )
+    assertEquals(
+      under(Dict(List(Bulk("x") -> Num(1), Bulk("y") -> Num(2)))),
+      List("1# \"k\" => ", "   1# \"x\" => (integer) 1", "   2# \"y\" => (integer) 2").mkString("\n")
+    )
+    // one that takes a line stays on the key's
+    assertEquals(under(Uniq(List(Bulk("a")))), "1# \"k\" => 1~ \"a\"")
+  }
 }

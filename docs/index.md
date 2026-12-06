@@ -4,24 +4,22 @@ LaserDisc is a Scala client for [Redis](https://redis.io/) and for servers that
 speak the same protocol, such as [Valkey](https://valkey.io/),
 [KeyDB](https://docs.keydb.dev/) and [Dragonfly](https://www.dragonflydb.io/).
 
-Every command takes arguments whose types only accept valid values, so a key
-can't be empty and a port can't be out of range. Mistakes in literal values are
-caught when your code compiles, and you choose the type each reply is read
-into.
+Arguments only accept valid values, so a key can't be empty and a port can't be
+out of range, and literals are checked when your code compiles. You choose the
+type each reply is read as.
 
 LaserDisc works with Scala 2.12, 2.13 and 3.9 or newer, and on the JVM with Java
 17 or newer.
 
 | Module | What it gives you | JVM | Scala.js | Scala Native |
 | --- | --- | --- | --- | --- |
-| `laserdisc-core` | The commands, and how they're written and their replies read | ✓ | ✓ | ✓ |
+| `laserdisc-core` | The commands and their replies | ✓ | ✓ | ✓ |
 | `laserdisc-fs2` | A client built on [fs2](https://fs2.io/) and [Cats Effect](https://typelevel.org/cats-effect/) | ✓ | ✓ | ✓ |
 | `laserdisc-circe` | Store and read values as JSON with [circe](https://circe.github.io/circe/) | ✓ | ✓ | ✓ |
-| `laserdisc-cli` | An interactive prompt, like `redis-cli` | ✓ | ✓ | ✓ |
+| `laserdisc-cli` | A prompt, like `redis-cli` | ✓ | ✓ | ✓ |
 
-To add LaserDisc to your build and connect for the first time, see
-[Getting started](getting-started.md). With Redis running on `localhost:6379`,
-this sets a key and reads it back:
+To add LaserDisc to your build, see [Getting started](getting-started.md). With
+Redis running on `localhost:6379`, this sets a key and reads it back:
 
 ```scala mdoc:compile-only
 import cats.effect.{IO, IOApp}
@@ -52,5 +50,5 @@ object Main extends IOApp.Simple {
 ## Why the name
 
 "A LaserDisc" is an anagram of "Scala Redis". LaserDiscs were also the first
-optical discs to offer random access, which suits a key-value store. More on
+optical discs with random access, which suits a key-value store. See
 [Wikipedia](https://en.wikipedia.org/wiki/LaserDisc).

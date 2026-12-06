@@ -36,6 +36,9 @@ object ClusterP {
   object Info {
     implicit val infoRead: Read[Bulk, Info] =
       KVPS.contramap[Bulk](_.value.split(CRLF).toList).map(kv => new Info(kv.toMap))
+    // as RESP3 sends it, as verbatim text
+    implicit val infoRead3: Read[Verbatim, Info] =
+      KVPS.contramap[Verbatim](_.value.split(CRLF).toList).map(kv => new Info(kv.toMap))
   }
 
   /** A node of CLUSTER NODES. `address` is `None` when the server doesn't know where the node is. `ping` and `pong` are when the last ping
@@ -45,7 +48,7 @@ object ClusterP {
     def id: NodeId
     def address: Option[Address6_2]
     def flags: Seq[Flag]
-    def maybeMaster: Option[NodeId]
+    def maybePrimary: Option[NodeId]
     def ping: NonNegLong
     def pong: NonNegLong
     def configEpoch: NonNegLong
@@ -62,7 +65,7 @@ object ClusterP {
       id: NodeId,
       address: Option[Address6_2],
       flags: Seq[Flag],
-      maybeMaster: Option[NodeId],
+      maybePrimary: Option[NodeId],
       ping: NonNegLong,
       pong: NonNegLong,
       configEpoch: NonNegLong,
@@ -73,7 +76,7 @@ object ClusterP {
       id: NodeId,
       address: Option[Address7_0],
       flags: Seq[Flag],
-      maybeMaster: Option[NodeId],
+      maybePrimary: Option[NodeId],
       ping: NonNegLong,
       pong: NonNegLong,
       configEpoch: NonNegLong,
@@ -97,7 +100,7 @@ object ClusterP {
         n.id,
         n.address.map(a => AddressOf6_2(a.host, a.port, a.clusterPort)),
         n.flags,
-        n.maybeMaster,
+        n.maybePrimary,
         n.ping,
         n.pong,
         n.configEpoch,
@@ -177,7 +180,7 @@ object ClusterP {
         case other                                               =>
           Left(
             RESPDecErr(
-              s"Unexpected encoding for a cluster node. Expected [node id, address, [flags], master id, pings, pongs, epoch, link status, slots] but was $other"
+              s"Unexpected encoding for a cluster node. Expected [node id, address, [flags], primary id, pings, pongs, epoch, link status, slots] but was $other"
             )
           )
       })
@@ -196,6 +199,9 @@ object ClusterP {
     // CLUSTER NODES sends one text with a line for each node
     private[protocol] final val nodes7_0: Read[Bulk, Nodes7_0] = Read.instance { case Bulk(s) => nodesOf(s.split(LF_CH).toList) }
     private[protocol] final val nodes6_2: Read[Bulk, Nodes6_2] = nodes7_0.map(n => NodesOf6_2(n.nodes.map(to6_2)))
+    // as RESP3 sends it, as verbatim text
+    private[protocol] final val nodes7_0RESP3: Read[Verbatim, Nodes7_0] = Read.instance(text => nodesOf(text.value.split(LF_CH).toList))
+    private[protocol] final val nodes6_2RESP3: Read[Verbatim, Nodes6_2] = nodes7_0RESP3.map(n => NodesOf6_2(n.nodes.map(to6_2)))
 
     // CLUSTER REPLICAS sends an array with a text for each node
     private[protocol] final val nodesOfArr7_0: Read[Arr.Of[Bulk], Nodes7_0] = Read.instance { lines =>
@@ -215,7 +221,7 @@ object ClusterP {
     }
   }
 
-  /** A flag of a node in CLUSTER NODES. `nofailover` is a replica that won't take over from its master, and `other` is a flag laserdisc
+  /** A flag of a node in CLUSTER NODES. `nofailover` is a replica that won't take over from its primary, and `other` is a flag laserdisc
     * doesn't name, like one a later version adds
     */
   sealed trait Flag
@@ -310,20 +316,20 @@ object ClusterP {
     }
   }
 
-  /** Who serves a range of slots: the master, then the replicas */
+  /** Who serves a range of slots: the primary, then the replicas */
   sealed trait SlotInfo6_2 {
-    def master: SlotNode6_2
+    def primary: SlotNode6_2
     def replicas: Seq[SlotNode6_2]
   }
 
   /** Who serves a range of slots, from Redis 7.0, with each node's metadata */
   sealed trait SlotInfo7_0 extends SlotInfo6_2 {
-    override def master: SlotNode7_0
+    override def primary: SlotNode7_0
     override def replicas: Seq[SlotNode7_0]
   }
 
-  private[laserdisc] final case class SlotInfoOf6_2(master: SlotNode6_2, replicas: Seq[SlotNode6_2]) extends SlotInfo6_2
-  private[laserdisc] final case class SlotInfoOf7_0(master: SlotNode7_0, replicas: Seq[SlotNode7_0]) extends SlotInfo7_0
+  private[laserdisc] final case class SlotInfoOf6_2(primary: SlotNode6_2, replicas: Seq[SlotNode6_2]) extends SlotInfo6_2
+  private[laserdisc] final case class SlotInfoOf7_0(primary: SlotNode7_0, replicas: Seq[SlotNode7_0]) extends SlotInfo7_0
 
   sealed trait SlotType
   object SlotType {
@@ -358,7 +364,9 @@ object ClusterP {
     private type NodeReply6_2 = Arr.AsTuple[Bulk *: Num *: Bulk *: EmptyTuple]
     // the node of Redis 7.0 and Valkey: also its metadata, with a null host when the server says to use the one you connected to
     private type NodeReply7_0 = Arr.AsTuple[OrNullBulk[Bulk] *: Num *: Bulk *: Arr.OfPairs[Bulk, Bulk] *: EmptyTuple]
-    // the first and last slot and the master, then the replicas
+    // the same as RESP3 sends it, with RESP3's nil and the metadata as a map
+    private type NodeReply7_0RESP3 = Arr.AsTuple[OrNull[Bulk] *: Num *: Bulk *: Dict.Of[Bulk, Bulk] *: EmptyTuple]
+    // the first and last slot and the primary, then the replicas
     private type Assigned[N] = Arr.AsTupleThen[Num *: Num *: N *: EmptyTuple, N]
 
     // an empty host, like a null one, means the server doesn't know it, so use the one you connected to. A ? is what Redis sends for a
@@ -384,14 +392,21 @@ object ClusterP {
         case host *: port *: id *: metadata *: _ =>
           SlotNodeOf7_0(host.flatMap(_.host), port, id, metadata)
       }
+    private implicit final val node7_0RESP3Read: Read[NodeReply7_0RESP3, SlotNode7_0] =
+      Read[NodeReply7_0RESP3, Option[NodeHost] *: Port *: NodeId *: Map[String, String] *: EmptyTuple].map {
+        case host *: port *: id *: metadata *: _ =>
+          SlotNodeOf7_0(host.flatMap(_.host), port, id, metadata)
+      }
+    private implicit final val node7_0RESP3As6_2Read: Read[NodeReply7_0RESP3, SlotNode6_2] =
+      node7_0RESP3Read.map(n => SlotNodeOf6_2(n.host, n.port, n.nodeId))
 
     private final def slotsRead[N, SN, I, S](info: (SN, Seq[SN]) => I, all: Map[Range, I] => S)(
         implicit S: RESPSub[N],
         R: Read[N, SN]
     ): Read[Arr.Of[Assigned[N]], S] = {
       implicit val assigned: Read[Assigned[N], (Range, I)] =
-        Read[Assigned[N], (Slot *: Slot *: SN *: EmptyTuple, Seq[SN])].map { case (from *: to *: master *: _, replicas) =>
-          Range(from, to) -> info(master, replicas)
+        Read[Assigned[N], (Slot *: Slot *: SN *: EmptyTuple, Seq[SN])].map { case (from *: to *: primary *: _, replicas) =>
+          Range(from, to) -> info(primary, replicas)
         }
       Read[Arr.Of[Assigned[N]], Seq[(Range, I)]].map(slots => all(slots.toMap))
     }
@@ -400,6 +415,14 @@ object ClusterP {
       slotsRead[OneOf[NodeReply6_2 *: NodeReply7_0 *: EmptyTuple], SlotNode6_2, SlotInfo6_2, Slots6_2](SlotInfoOf6_2(_, _), SlotsOf6_2(_))
     private[protocol] final val nodesWithMetadata: Read[Arr.Of[Assigned[NodeReply7_0]], Slots7_0] =
       slotsRead[NodeReply7_0, SlotNode7_0, SlotInfo7_0, Slots7_0](SlotInfoOf7_0(_, _), SlotsOf7_0(_))
+    // as RESP3 sends them, with each node's metadata as a map
+    private[protocol] final val anyNodesRESP3: Read[Arr.Of[Assigned[OneOf[NodeReply6_2 *: NodeReply7_0RESP3 *: EmptyTuple]]], Slots6_2] =
+      slotsRead[OneOf[NodeReply6_2 *: NodeReply7_0RESP3 *: EmptyTuple], SlotNode6_2, SlotInfo6_2, Slots6_2](
+        SlotInfoOf6_2(_, _),
+        SlotsOf6_2(_)
+      )
+    private[protocol] final val nodesWithMetadataRESP3: Read[Arr.Of[Assigned[NodeReply7_0RESP3]], Slots7_0] =
+      slotsRead[NodeReply7_0RESP3, SlotNode7_0, SlotInfo7_0, Slots7_0](SlotInfoOf7_0(_, _), SlotsOf7_0(_))
   }
 
   /** The types of the replies every cluster sends */
@@ -463,20 +486,39 @@ trait ClusterCoreP extends Features {
 
   final val clusterhelp: Single[Seq[String]] = Protocol.help("CLUSTER")
 
-  final val clusterinfo: Single[ClusterInfo] = Protocol("CLUSTER", "INFO").as[Bulk, ClusterInfo]
+  val clusterinfo: Single[ClusterInfo] = Protocol("CLUSTER", "INFO").as[Bulk, ClusterInfo].whenRESP3[Verbatim]
 
   final def keyslot(key: Key): Single[Slot] = Protocol("CLUSTER", "KEYSLOT" *: key *: EmptyTuple).as[Num, Slot]
 
-  val nodes: Single[ClusterP.Nodes6_2] = Protocol("CLUSTER", "NODES").using(RESPRead.instance(ClusterP.Nodes.nodes6_2))
+  val nodes: Single[ClusterP.Nodes6_2] =
+    Protocol("CLUSTER", "NODES")
+      .as(using RESPRead.instance(ClusterP.Nodes.nodes6_2))
+      .whenRESP3(using RESPRead.instance(ClusterP.Nodes.nodes6_2RESP3))
 
   final val readonly: Single[OK] = Protocol("READONLY", EmptyTuple).as[Str, OK]
 
   final val readwrite: Single[OK] = Protocol("READWRITE", EmptyTuple).as[Str, OK]
 
   // the nodes of CLUSTER SLOTS as Redis 6.2 and KeyDB send them, or with the metadata servers send from Redis 7.0
-  val slots: Single[ClusterP.Slots6_2] = Protocol("CLUSTER", "SLOTS").using(RESPRead.instance(ClusterP.Slots.anyNodes))
+  val slots: Single[ClusterP.Slots6_2] =
+    Protocol("CLUSTER", "SLOTS")
+      .as(using RESPRead.instance(ClusterP.Slots.anyNodes))
+      .whenRESP3(using RESPRead.instance(ClusterP.Slots.anyNodesRESP3))
 
-  final val myid: Single[NodeId] = Protocol("CLUSTER", "MYID").using(RESPRead.instance(ClusterManagement.nodeIdOfText))
+  val myid: Single[NodeId] = Protocol("CLUSTER", "MYID").as(using RESPRead.instance(ClusterManagement.nodeId))
+}
+
+/** CLUSTER INFO, NODES, MYID and SHARDS as Dragonfly replies: text as a bulk string, the id as a simple string, and the shards as arrays,
+  * under either protocol
+  */
+trait ClusterDragonflyP extends ClusterCoreP with ClusterShardsCoreP {
+  import ClusterP.internal.*
+
+  override val clusterinfo: Single[ClusterInfo] = Protocol("CLUSTER", "INFO").as[Bulk, ClusterInfo]
+  override val nodes: Single[ClusterP.Nodes6_2] = Protocol("CLUSTER", "NODES").as(using RESPRead.instance(ClusterP.Nodes.nodes6_2))
+  override val myid: Single[NodeId]             = Protocol("CLUSTER", "MYID").as(using RESPRead.instance(ClusterManagement.nodeIdOfStr))
+  override val shards: Single[Seq[ClusterManagement.Shard7_0]] =
+    Protocol("CLUSTER", "SHARDS").as(using RESPRead.instance(ClusterManagement.shards7_0))
 }
 
 trait ClusterBaseP extends ClusterCoreP {
@@ -530,7 +572,7 @@ trait ClusterBaseP extends ClusterCoreP {
   final def meet(ip: IpAddress, port: Port): Single[OK] = Protocol("CLUSTER", "MEET" *: ip *: port *: EmptyTuple).as[Str, OK]
 
   def replicas(nodeId: NodeId): Single[ClusterP.Nodes6_2] =
-    Protocol("CLUSTER", "REPLICAS" *: nodeId *: EmptyTuple).using(RESPRead.instance(ClusterP.Nodes.nodesOfArr6_2))
+    Protocol("CLUSTER", "REPLICAS" *: nodeId *: EmptyTuple).as(using RESPRead.instance(ClusterP.Nodes.nodesOfArr6_2))
 
   final def replicate(nodeId: NodeId): Single[OK] = Protocol("CLUSTER", "REPLICATE" *: nodeId *: EmptyTuple).as[Str, OK]
 
@@ -547,7 +589,7 @@ trait ClusterBaseP extends ClusterCoreP {
     Protocol("CLUSTER", "SETSLOT" *: slot *: mode *: node *: EmptyTuple).as[Str, OK]
 
   def slaves(nodeId: NodeId): Single[ClusterP.Nodes6_2] =
-    Protocol("CLUSTER", "SLAVES" *: nodeId *: EmptyTuple).using(RESPRead.instance(ClusterP.Nodes.nodesOfArr6_2))
+    Protocol("CLUSTER", "SLAVES" *: nodeId *: EmptyTuple).as(using RESPRead.instance(ClusterP.Nodes.nodesOfArr6_2))
 
   /** Gives this node a new config epoch, and replies with the server's message: BUMPED or STILL, with the epoch */
   final val bumpepoch: Single[String] = Protocol("CLUSTER", "BUMPEPOCH").as[Str, String]
@@ -558,13 +600,18 @@ trait ClusterBaseP extends ClusterCoreP {
 
 /** CLUSTER NODES, REPLICAS and SLAVES with the hostname each node announces, and CLUSTER SLOTS with each node's metadata: Redis 7.0 */
 trait ClusterSlotsMetadataP extends ClusterBaseP {
-  override val nodes: Single[ClusterP.Nodes7_0] = Protocol("CLUSTER", "NODES").using(RESPRead.instance(ClusterP.Nodes.nodes7_0))
+  override val nodes: Single[ClusterP.Nodes7_0] =
+    Protocol("CLUSTER", "NODES")
+      .as(using RESPRead.instance(ClusterP.Nodes.nodes7_0))
+      .whenRESP3(using RESPRead.instance(ClusterP.Nodes.nodes7_0RESP3))
   override val slots: Single[ClusterP.Slots7_0] =
-    Protocol("CLUSTER", "SLOTS").using(RESPRead.instance(ClusterP.Slots.nodesWithMetadata))
+    Protocol("CLUSTER", "SLOTS")
+      .as(using RESPRead.instance(ClusterP.Slots.nodesWithMetadata))
+      .whenRESP3(using RESPRead.instance(ClusterP.Slots.nodesWithMetadataRESP3))
   override def replicas(nodeId: NodeId): Single[ClusterP.Nodes7_0] =
-    Protocol("CLUSTER", "REPLICAS" *: nodeId *: EmptyTuple).using(RESPRead.instance(ClusterP.Nodes.nodesOfArr7_0))
+    Protocol("CLUSTER", "REPLICAS" *: nodeId *: EmptyTuple).as(using RESPRead.instance(ClusterP.Nodes.nodesOfArr7_0))
   override def slaves(nodeId: NodeId): Single[ClusterP.Nodes7_0] =
-    Protocol("CLUSTER", "SLAVES" *: nodeId *: EmptyTuple).using(RESPRead.instance(ClusterP.Nodes.nodesOfArr7_0))
+    Protocol("CLUSTER", "SLAVES" *: nodeId *: EmptyTuple).as(using RESPRead.instance(ClusterP.Nodes.nodesOfArr7_0))
 }
 
 trait ClusterP

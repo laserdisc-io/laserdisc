@@ -29,7 +29,7 @@ final class ConnectionPSpec extends BaseSpec with ConnectionP {
     forAll { (s: String) =>
       val protocol = echo(s)
       assertEquals(protocol.encode, Arr(Bulk("ECHO"), Bulk(s)))
-      assertEquals(protocol.decode(Bulk(s)), s)
+      assertEquals(protocol.decodeRESP2(Bulk(s)), s)
     }
   }
 
@@ -37,7 +37,7 @@ final class ConnectionPSpec extends BaseSpec with ConnectionP {
     forAll { (i: Int) =>
       val protocol = echo(i)
       assertEquals(protocol.encode, Arr(Bulk("ECHO"), Bulk(i)))
-      assertEquals(protocol.decode(Bulk(i)), i)
+      assertEquals(protocol.decodeRESP2(Bulk(i)), i)
     }
   }
 
@@ -45,7 +45,7 @@ final class ConnectionPSpec extends BaseSpec with ConnectionP {
     forAll { (s: String) =>
       val protocol = ping(s)
       assertEquals(protocol.encode, Arr(Bulk("PING"), Bulk(s)))
-      assertEquals(protocol.decode(Bulk(s)), s)
+      assertEquals(protocol.decodeRESP2(Bulk(s)), s)
     }
   }
 
@@ -53,14 +53,14 @@ final class ConnectionPSpec extends BaseSpec with ConnectionP {
     forAll { (i: Int) =>
       val protocol = ping(i)
       assertEquals(protocol.encode, Arr(Bulk("PING"), Bulk(i)))
-      assertEquals(protocol.decode(Bulk(i)), i)
+      assertEquals(protocol.decodeRESP2(Bulk(i)), i)
     }
   }
 
   property("The Connection protocol using ping roundtrips successfully using val to get back PONG message") {
     val protocol = ping
     assertEquals(protocol.encode, Arr(Bulk("PING")))
-    assertEquals(protocol.decode(Str(PONG.value)), PONG)
+    assertEquals(protocol.decodeRESP2(Str(PONG.value)), PONG)
   }
 
   test("The Connection protocol has no auth, select, quit or hello logging in, as a connection the client opens again wouldn't have them") {
@@ -75,7 +75,7 @@ final class ConnectionPSpec extends BaseSpec with ConnectionP {
     forAll { (dbi1: DbIndex, dbi2: DbIndex) =>
       val protocol = swapdb(dbi1, dbi2)
       assertEquals(protocol.encode, Arr(Bulk("SWAPDB"), Bulk(dbi1), Bulk(dbi2)))
-      assertEquals(protocol.decode(Str(OK.value)), OK)
+      assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)
     }
   }
 }

@@ -1,0 +1,341 @@
+/*
+ * Copyright (c) 2018-2026 LaserDisc
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to
+ * use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ * the Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ * IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package laserdisc
+package fs2
+
+import cats.effect.IO
+import cats.syntax.all.*
+import laserdisc.auto.*
+
+import scala.annotation.tailrec
+import scala.concurrent.duration.*
+
+// Redis 6.2 doesn't say which commands are meant for every node either, and has no shard channels
+final class RedisShardedClusterSpec
+    extends ShardedClusterSpec(
+      LiveServers.port(7200),
+      LiveServers.redis,
+      saysEveryNode = LiveServers.redis ne redis_6_2,
+      shards = LiveServers.redis ne redis_6_2
+    )
+
+// KeyDB doesn't say which commands are meant for every node, and has no shard channels
+final class KeyDbShardedClusterSpec extends ShardedClusterSpec(LiveServers.port(7210), redis_6_2, saysEveryNode = false, shards = false)
+
+final class ValkeyShardedClusterSpec
+    extends ShardedClusterSpec(LiveServers.port(7220), LiveServers.valkey, saysEveryNode = true, shards = true)
+
+// three primaries sharing the slots, made a cluster as their container starts, which the tests may begin before it has done
+abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boolean, shards: Boolean) extends LaserdiscFs2Suite(p) {
+  import server.*
+
+  // the test of a failover waits for the cluster to fail over, and back
+  override val munitTimeout: FiniteDuration = 2.minutes
+
+  private val ports = List(p, Port.unsafeFrom(p.value + 1), Port.unsafeFrom(p.value + 2))
+
+  private def send[A](protocol: Protocol[A]): Maybe[A] = client.send(protocol).unsafeRunSync()(using runtime)
+
+  private lazy val ready: Unit = {
+    @tailrec def retry(attempts: Int): Unit =
+      if (!send(cluster.clusterinfo).flatMap(_.get[String]("cluster_state")).contains("ok"))
+        if (attempts == 0) fail("the cluster wasn't made")
+        else {
+          Thread.sleep(100L)
+          retry(attempts - 1)
+        }
+    retry(300)
+  }
+
+  // the replica of the third primary, which the container adds once the cluster is made, and which the tests may begin before it has done.
+  // The container starts the third again 15 seconds after it stops
+  private val replica = Port.unsafeFrom(p.value + 3)
+
+  // a command to the node at port alone, or why it couldn't be sent, as when the node is down
+  private def at[A](port: Port)(protocol: Protocol[A]): Maybe[A] =
+    LiveServers.connector
+      .to("127.0.0.1", port, cluster = ClusterMode.Standalone)
+      .use(_.send(protocol))
+      .attempt
+      .map(_.flatten)
+      .unsafeRunSync()(using runtime)
+
+  @tailrec private def until(what: String, attempts: Int = 300)(check: =>Boolean): Unit =
+    if (!check)
+      if (attempts == 0) fail(s"never $what")
+      else {
+        Thread.sleep(100L)
+        until(what, attempts - 1)(check)
+      }
+
+  private def replicating(port: Port, primary: Port): Unit =
+    until(s"$port replicating $primary") {
+      at(port)(role) match {
+        case Right(following: protocol.ServerP.Role.Replica) =>
+          following.primaryPort == primary.value && following.primaryViewReplicaStatus == protocol.ServerP.Role.connected
+        case _ => false
+      }
+    }
+
+  // until the first two primaries say the third's slots are served by the node at port
+  private def servedBy(port: Port): Unit =
+    until(s"the third's slots served by $port") {
+      ports.take(2).forall { primary =>
+        at(primary)(cluster.slots).exists(_.slots.exists { case (range, info) => range.to.value == 16383 && info.primary.port == port })
+      }
+    }
+
+  test("three primaries share the slots, each at the address the tests reach it at") {
+    ready
+    val slots = send(cluster.slots).fold(e => fail(e.getMessage), _.slots).toList.sortBy(_._1.from.value)
+
+    assertEquals(slots.map(_._1.from.value), List(0, 5461, 10923))
+    assertEquals(slots.map(_._1.to.value), List(5460, 10922, 16383))
+    assertEquals(slots.map(_._2.primary.host), List.fill(3)(Some("127.0.0.1")))
+    assertEquals(slots.map(_._2.primary.port), ports)
+  }
+
+  // a key in each primary's slots: b in the first's, c in the second's and foo in the third's
+  private val spread = List[Key]("b", "c", "foo")
+
+  test("a client routes each command to the primary that serves its key's slot, and a send's replies come in its order") {
+    ready
+    spread.foreach(key => assertEquals(send(set(key, key.value)), Right(OK)))
+    val replies = client.send(get[String]("foo"), get[String]("b"), get[String]("c"), del("foo", "foo")).unsafeRunSync()(using runtime)
+    assertEquals(replies, (Right(Some("foo")), Right(Some("b")), Right(Some("c")), Right(NonNegInt(1))))
+  }
+
+  test("a command whose keys are in different slots isn't sent, and one whose keys share a tag is") {
+    ready
+    val refused = send(mget[String, String]("b", "c")).fold(identity, ok => fail(s"MGET was sent: $ok"))
+    assertEquals(refused, CrossSlotRefused("MGET", List(3300, 7365)))
+    assertEquals(send(mset(OneOrMore.unsafeFrom(List(Key("{t}a") -> 1, Key("{t}b") -> 2)))), Right(OK))
+    assertEquals(send(mget[Int, Int]("{t}a", "{t}b")), Right(1 -> 2))
+  }
+
+  test("a transaction runs on the primary of the slot keys were watched in, and one with keys in another slot isn't sent") {
+    ready
+    assertEquals(send(watch("{t}a")), Right(OK))
+    assertEquals(send(multi(set("{t}a", 1), get[Int]("{t}a"))), Right(Some((Right(OK), Right(Some(1))))))
+    assertEquals(send(watch("foo")), Right(OK))
+    assertEquals(send(multi(get[String]("b"))), Left(CrossSlotRefused("MULTI", List(12182, 3300))))
+    assertEquals(send(unwatch), Right(OK))
+  }
+
+  test("a MULTI typed after a WATCH, as at the CLI, runs what's typed after it on the primary of the watched slot") {
+    ready
+    def raw(words: String*) = send(Protocol(words.head, words.toList.tail).as(using protocol.RESPRead.raw))
+    assertEquals(raw("WATCH", "{t}a"), Right(Str("OK")))
+    assertEquals(raw("MULTI"), Right(Str("OK")))
+    assertEquals(raw("SET", "{t}b", "2"), Right(Str("QUEUED")))
+    assertEquals(raw("EXEC"), Right(Arr(List(Str("OK")))))
+    assertEquals(send(get[Int]("{t}b")), Right(Some(2)))
+  }
+
+  test("a client's primaries serve the cluster's slots, and a command meant for every node is sent to each with a client of one node") {
+    ready
+    val primaries = client.primaries.unsafeRunSync()(using runtime)
+    assertEquals(primaries, ports.map(RedisAddress("127.0.0.1", _)))
+    val each = primaries.traverse(address => client.node(address).send(dbsize)).unsafeRunSync()(using runtime)
+    assert(each.forall(_.isRight), each.toString)
+    if (saysEveryNode) {
+      assertEquals(send(dbsize), Left(EveryNodeCommandRefused("DBSIZE")))
+      assertEquals(send(script.load("return 1")).left.map(_.getMessage.take(11)), Left("SCRIPT LOAD"))
+    } else assert(send(dbsize).isRight)
+    assertEquals(send(ping), Right(PONG))
+  }
+
+  test("a client speaking RESP3 gets the tracking notices of every primary, and names its connection to each") {
+    ready
+    val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>
+      own.invalidations.take(2).compile.toList.start.flatMap { reading =>
+        IO.sleep(200.millis) >> own.send(server.client.setname("tracked")).flatMap(IO.fromEither) >>
+          own.send(server.client.tracking(server.servertypes.trackingOptions.here)).flatMap(IO.fromEither) >>
+          own.send(get[String]("b"), get[String]("foo")) >> IO(send(set("b", 1))) >>
+          IO(send(set("foo", 2))) >> reading.joinWithNever
+            .timeout(10.seconds)
+            .product(own.primaries.flatMap { primaries =>
+              primaries.traverse(address => own.node(address).send(server.client.getname))
+            })
+      }
+    }
+    val (notices, names) = seen.unsafeRunSync()(using runtime)
+    assertEquals(
+      notices.toSet,
+      Set[Either[protocol.Feed.Unreadable, protocol.Feed.Invalidation]](
+        Right(protocol.Feed.Invalidation.Keys(Seq(Key("b")))),
+        Right(protocol.Feed.Invalidation.Keys(Seq(Key("foo"))))
+      )
+    )
+    assertEquals(names.map(_.map(_.map(_.value))), List.fill(3)(Right(Some("tracked"))))
+  }
+
+  test("a dedicated client waits for as long as it takes for an element on the primary of its key") {
+    ready
+    send(del("foo"))
+    val popped = LiveServers.connector
+      .dedicated("127.0.0.1", p)
+      .use { dedicated =>
+        for {
+          waiting <- dedicated.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("foo"))))).start
+          _       <- IO.sleep(500.millis)
+          _       <- client.send(rpush("foo", OneOrMore.unsafeFrom(List("x"))))
+          popped  <- waiting.joinWithNever
+        } yield popped
+      }
+      .timeout(10.seconds)
+      .unsafeRunSync()(using runtime)
+    assertEquals(popped, Right(Some(KV(Key("foo"), "x"))))
+  }
+
+  // the shard channel c is in slot 7365, which the second primary serves
+  private val channel                = OneOrMoreKeys.unsafeFrom(List(Key("c")))
+  private def publish(value: String) = IO(send(laserdisc.redis_7_0.spublish("c", value)))
+
+  // every primary is told that the third serves c's slot, which has no keys, or the second again. The one that serves it then takes a newer
+  // config epoch, so that the replica, which isn't told, learns of it too: otherwise, taking over from the third, it would claim the slot
+  private def moveSlotOfC(toThird: Boolean): Unit = {
+    val ids  = ports.map(port => LiveServers.connector.to("127.0.0.1", port, cluster = ClusterMode.Standalone).use(_.send(cluster.myid)))
+    val all  = ids.sequence.unsafeRunSync()(using runtime).map(_.fold(e => fail(e.getMessage), identity))
+    val to   = if (toThird) ports(2) else ports(1)
+    val goes = if (toThird) all(2) else all(1)
+    ports.reverse.foreach { port =>
+      val set = cluster.setslot(Slot(7365), cluster.clustertypes.ClusterSetSlotMode.node, goes)
+      assertEquals(client.node(RedisAddress("127.0.0.1", port)).send(set).unsafeRunSync()(using runtime), Right(OK))
+    }
+    assert(at(to)(cluster.bumpepoch).isRight)
+    until(s"the replica seeing c's slot served by $to") {
+      at(replica)(cluster.slots).exists(_.slots.exists { case (range, info) =>
+        range.from.value <= 7365 && range.to.value >= 7365 && info.primary.port == to
+      })
+    }
+  }
+
+  test("a shard channel's subscription opened on a primary that doesn't serve its slot follows MOVED to the one that does") {
+    assume(shards, "no shard channels")
+    ready
+    val read = RedisSubscriber[IO].to("127.0.0.1", p, laserdisc.redis_7_0.ssubscribe[String](channel)).use { messages =>
+      messages.take(1).compile.toList.start.flatMap(reading => IO.sleep(300.millis) >> publish("x") >> reading.joinWithNever)
+    }
+    assertEquals(read.timeout(10.seconds).unsafeRunSync()(using runtime), List(Right(protocol.Feed.ShardMessage(Key("c"), "x"))))
+  }
+
+  test("a subscriber resubscribing follows a shard channel whose slot the cluster moved, saying so in its stream") {
+    assume(shards, "no shard channels")
+    ready
+    send(del("c"))
+    val subscribing = RedisSubscriber[IO].resubscribing.to("127.0.0.1", p, laserdisc.redis_7_0.ssubscribe[String](channel))
+    val read        = subscribing.use { messages =>
+      messages.take(2).compile.toList.start.flatMap { reading =>
+        IO.sleep(300.millis) >> IO(moveSlotOfC(toThird = true)) >> IO.sleep(1.second) >> publish("y") >> reading.joinWithNever
+      }
+    }
+    val result = read.timeout(15.seconds).attempt.unsafeRunSync()(using runtime)
+    moveSlotOfC(toThird = false)
+    result match {
+      case Right(List(Left(protocol.Feed.Unreadable(moved, _)), message)) =>
+        assertEquals(moved, ShardChannelMoved("c"))
+        assertEquals(message, Right(protocol.Feed.ShardMessage(Key("c"), "y")))
+      case other => fail(s"expected the move then y, got $other")
+    }
+  }
+
+  test("a client of one node sends to it as it is, so a primary that doesn't serve a key's slot says where it's served") {
+    ready
+    val moved = client.node(RedisAddress("127.0.0.1", ports.head)).send(get[String]("foo")).unsafeRunSync()(using runtime)
+    assertEquals(moved.left.map(_.getMessage), Left(s"MOVED 12182 127.0.0.1:${ports(2).value}"))
+  }
+
+  test("a client opened as on a server on its own sends to the node it's connected to, which says where a key is served") {
+    ready
+    val moved = LiveServers.connector
+      .to("127.0.0.1", p, cluster = ClusterMode.Standalone)
+      .use(_.send(set("foo", "bar")))
+      .unsafeRunSync()(using runtime)
+    assertEquals(moved.fold(_.getMessage, ok => fail(s"the first primary stored foo: $ok")), s"MOVED 12182 127.0.0.1:${ports(2).value}")
+  }
+
+  test("the keys found for a command are those COMMAND GETKEYS says, or the first of them") {
+    ready
+    val samples = List(
+      "GET a",
+      "MSET a 1 b 2",
+      "DEL a b c",
+      "EVAL x 2 a b c",
+      "ZUNIONSTORE d 2 a b WEIGHTS 1 2",
+      "XREAD COUNT 1 STREAMS a b 0 0",
+      "OBJECT ENCODING a",
+      "SORT a BY w GET g",
+      "MIGRATE h 1 k 0 5",
+      "GEORADIUS a 0 0 1 km STORE b",
+      "BITOP AND d a b",
+      "LMPOP 2 a b LEFT",
+      "SINTERCARD 2 a b",
+      "XINFO STREAM a",
+      "MEMORY USAGE a",
+      "RENAME a b",
+      "PFMERGE d a b"
+    )
+    def raw(words: List[String]) = send(Protocol(words.head, words.tail).as(using protocol.RESPRead.raw))
+    samples.map(_.split(' ').toList).foreach { words =>
+      val info = raw(List("COMMAND", "INFO", words.head)).fold(e => fail(e.getMessage), identity)
+      protocol.Routing.commands(info, if (LiveServers.resp3) RESPVersion.RESP3 else RESPVersion.RESP2) match {
+        case Right(Seq(Some(command))) =>
+          val keys = raw("COMMAND" :: "GETKEYS" :: words).toOption.collect { case Arr(ks) => ks.collect { case Bulk(k) => k } }
+          command.keys(words.map(Bulk(_)).toIndexedSeq) match {
+            case protocol.Routing.Keys.All(found) => assertEquals(Some(found.map(_.value)), keys, words)
+            case protocol.Routing.Keys.First(key) => assertEquals(Some(key.value), keys.flatMap(_.headOption), words)
+            case protocol.Routing.Keys.Empty      => assert(keys.forall(_.isEmpty), s"$words has keys $keys")
+            case protocol.Routing.Keys.AskServer  => ()
+          }
+        case Right(_)    => () // not a command of this server
+        case Left(error) => fail(s"COMMAND INFO ${words.head} wasn't read: ${error.getMessage}")
+      }
+    }
+  }
+
+  test("a client goes on with a key's commands on the replica that took over from its primary, once the primary failed") {
+    ready
+    replicating(replica, ports(2))
+    servedBy(ports(2))
+    val (own, close)          = LiveServers.connector.to("127.0.0.1", p).allocated.unsafeRunSync()(using runtime)
+    def sent[A](io: IO[A]): A = io.unsafeRunSync()(using runtime)
+    try {
+      assertEquals(sent(own.send(set("foo", "x"))), Right(OK))
+      assertEquals(sent(own.node(RedisAddress("127.0.0.1", ports(2))).send(server.wait(1, 5000L))), Right(NonNegInt(1)))
+      // the third stops without answering, and its replica takes over at once, rather than once the cluster finds it failed, and without
+      // the primaries' votes, which they don't give again for a while
+      at(ports(2))(shutdown(protocol.ServerP.ShutdownFlag.nosave))
+      assertEquals(at(replica)(cluster.failover(cluster.clustertypes.ClusterFailoverMode.takeover)), Right(OK))
+      // well before the third is back, when it would say MOVED to a client that hadn't read the slots again
+      until("read foo on the replica that took over", attempts = 50)(sent(own.send(get[String]("foo"))) == Right(Some("x")))
+      assertEquals(sent(own.primaries), ports.take(2).map(RedisAddress("127.0.0.1", _)) :+ RedisAddress("127.0.0.1", replica))
+    } finally {
+      sent(own.send(del("foo")).attempt >> close)
+      // the third, started again, follows the replica that took over, and takes over from it again
+      replicating(ports(2), replica)
+      assertEquals(at(ports(2))(cluster.failover(cluster.clustertypes.ClusterFailoverMode.takeover)), Right(OK))
+      replicating(replica, ports(2))
+      servedBy(ports(2))
+    }
+  }
+}

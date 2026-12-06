@@ -98,12 +98,12 @@
       <main class="content">
 
         <h1 id="json-with-circe" class="title">JSON with circe</h1>
-        <p><code>laserdisc-circe</code> stores values as JSON and reads them back, using
+        <p><code>laserdisc-circe</code> stores values as JSON, with
         <a href="https://circe.github.io/circe/">circe</a>.</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="identifier">libraryDependencies</span><span> += </span><span class="string-literal">&quot;io.laserdisc&quot;</span><span> %% </span><span class="string-literal">&quot;laserdisc-circe&quot;</span><span> % </span><span class="string-literal">&quot;0.7.5&quot;</span></code></pre>
         <p>In a Scala.js or Scala Native project, use <code>%%%</code> instead of <code>%%</code>.</p>
-        <p>Import <code>laserdisc.interop.circe.*</code>. To store a value as JSON, turn it into a
-        circe <code>Json</code> with <code>asJson</code>, and read it back as <code>Json</code>:</p>
+        <p>Import <code>laserdisc.interop.circe.*</code>. Then store a circe <code>Json</code>, and read it back
+        as one:</p>
         <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">io</span><span>.</span><span class="identifier">circe</span><span>.{</span><span class="type-name">Decoder</span><span>, </span><span class="type-name">Encoder</span><span>, </span><span class="type-name">Json</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">io</span><span>.</span><span class="identifier">circe</span><span>.</span><span class="identifier">syntax</span><span>.*
 
@@ -122,8 +122,8 @@
 
 </span><span class="comment">// once the reply is in, turn the Json back into a User with its Decoder
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">user</span><span>(</span><span class="identifier">json</span><span>: </span><span class="type-name">Json</span><span>): </span><span class="type-name">Decoder</span><span>.</span><span class="type-name">Result</span><span>[</span><span class="type-name">User</span><span>] = </span><span class="identifier">json</span><span>.</span><span class="identifier">as</span><span>[</span><span class="type-name">User</span><span>]</span></code></pre>
-        <p>To write and read a type as JSON without turning it into <code>Json</code> each time, give
-        it a <code>Show</code> and a <code>Read</code> made from its <code>Encoder</code> and <code>Decoder</code>:</p>
+        <p>To store a type as JSON directly, give it a <code>Show</code> and a <code>Read</code> made from its
+        <code>Encoder</code> and <code>Decoder</code>:</p>
         <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">io</span><span>.</span><span class="identifier">circe</span><span>.{</span><span class="type-name">Decoder</span><span>, </span><span class="type-name">Encoder</span><span>}
 
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
@@ -141,15 +141,12 @@
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">save</span><span> = </span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;user&quot;</span><span>, </span><span class="type-name">User</span><span>(</span><span class="string-literal">&quot;Ada&quot;</span><span>, </span><span class="number-literal">36</span><span>))
 </span><span class="keyword">val</span><span> </span><span class="identifier">load</span><span> = </span><span class="identifier">get</span><span>[</span><span class="type-name">User</span><span>](</span><span class="string-literal">&quot;user&quot;</span><span>)</span></code></pre>
-        <p>Only <code>Json</code> and the types you choose are written as JSON. Other values, such as
-        a <code>String</code> or an <code>Int</code>, are written and read as they are.</p>
-        <p>Values are written as compact JSON, without spaces or line breaks. If a stored
-        value isn&#39;t valid JSON, or doesn&#39;t match the <code>Decoder</code>, reading it gives an
-        error.</p>
-        <p>On Scala.js, circe reads JSON&#39;s numbers as JavaScript reads them, as a
-        <code>Double</code>: a whole number above 9007199254740992, or one with more digits than a
-        <code>Double</code> holds, comes back changed, and is stored changed if you write it back.
-        Store such a number as a JSON string instead.</p>
+        <p>Only <code>Json</code> and the types you choose are stored as JSON: a <code>String</code> or an <code>Int</code>
+        is stored as it is. A stored value that isn&#39;t valid JSON, or doesn&#39;t match the
+        <code>Decoder</code>, gives an error.</p>
+        <p>On Scala.js, numbers in JSON are <code>Double</code>s, so whole numbers above
+        9007199254740992, or with more digits than a <code>Double</code> holds, come back changed.
+        Store such numbers as JSON strings.</p>
 
         
 <hr class="footer-rule"/>

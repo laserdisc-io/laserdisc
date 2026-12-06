@@ -100,38 +100,30 @@
       <main class="content">
 
         <h1 id="platform-notes" class="title">Platform notes</h1>
-        <p>The API is the same on every Scala version and platform. These are the places
-        where they differ.</p>
+        <p>The API is the same on every Scala version and platform, except for the
+        following.</p>
         
         <h2 id="scala-2-and-scala-3" class="section"><a class="anchor-link left" href="#scala-2-and-scala-3"><i class="icofont-laika link">&#xef71;</i></a>Scala 2 and Scala 3</h2>
-        <p>On Scala 2, the argument types such as <code>Key</code> and <code>PosInt</code> come from
-        <a href="https://github.com/fthomas/refined">refined</a>. On Scala 3, they come from
-        <a href="https://github.com/Iltotore/iron">Iron</a>. Code that uses them through
-        LaserDisc, with <code>from</code>, <code>unsafeFrom</code> and <code>.value</code>, works on both.</p>
-        <p>If you write your own types with constraints, like <code>Key</code>, for use with
-        LaserDisc, write them with refined on Scala 2 and with Iron on Scala 3.</p>
-        <p>The examples in these pages use <code>*</code> imports, such as <code>import laserdisc.*</code>. On
-        Scala 2 they need <code>scalacOptions += &quot;-Xsource:3&quot;</code>, or <code>_</code> in place of <code>*</code>. On
-        Scala 2.12, they also need <code>&quot;-Ypartial-unification&quot;</code>, as cats does there, for
-        <code>stream</code> to know the kind of stream to give.</p>
+        <p>Types such as <code>Key</code> and <code>PosInt</code> come from
+        <a href="https://github.com/fthomas/refined">refined</a> on Scala 2, and from
+        <a href="https://github.com/Iltotore/iron">Iron</a> on Scala 3. <code>from</code>, <code>unsafeFrom</code> and
+        <code>.value</code> work on both. Write types of your own like these with refined on Scala
+        2, and with Iron on Scala 3.</p>
+        <p>The examples use <code>*</code> imports, such as <code>import laserdisc.*</code>. On Scala 2, add
+        <code>scalacOptions += &quot;-Xsource:3&quot;</code>, or write <code>_</code> instead. On Scala 2.12, also add
+        <code>&quot;-Ypartial-unification&quot;</code>.</p>
+        <p>On Scala 2.12, add <code>&quot;-Yrangepos&quot;</code> too, so that the error for a command that
+        needs <a href="client.html#resp2-and-resp3">RESP3</a> shows the command.</p>
         
         <h2 id="scala-js-and-scala-native" class="section"><a class="anchor-link left" href="#scala-js-and-scala-native"><i class="icofont-laika link">&#xef71;</i></a>Scala.js and Scala Native</h2>
         <p><code>laserdisc-core</code>, <code>laserdisc-circe</code>, <code>laserdisc-fs2</code> and <code>laserdisc-cli</code> work on
         the JVM, Scala.js and Scala Native.</p>
-        <p>On Scala.js, <code>laserdisc-fs2</code> and <code>laserdisc-cli</code> run on Node.js, not in browsers,
-        because they need network sockets.</p>
-        <p>On Scala Native, connecting with TLS needs <a href="https://github.com/aws/s2n-tls">s2n-tls</a>
-        installed where your program is built and where it runs, as fs2 uses it for
-        TLS. Without TLS, you don&#39;t need it, except for <code>laserdisc-cli</code>, which needs it
-        on Scala Native whether you use <code>--tls</code> or not.</p>
-        <p>On Scala Native, a connection whose server certificate fails a check takes 10
-        to 30 seconds to fail, as s2n-tls waits that long on purpose before saying so.
-        Commands sent meanwhile wait, and may time out, and closing the client waits
-        for that time to pass.</p>
-        <p>On Node.js 26, the connection can stop receiving replies when several arrive
-        at once. The commands waiting for those replies time out, and the client then
-        reconnects on its own. A subscription&#39;s stream stops getting messages the same
-        way, and fails with <code>ServerNotResponding</code> once its ping goes unanswered. Node.js 25 and earlier aren&#39;t affected.</p>
+        <p>On Scala.js, <code>laserdisc-fs2</code> and <code>laserdisc-cli</code> run on Node.js, not in
+        browsers.</p>
+        <p>On Scala Native, TLS needs <a href="https://github.com/aws/s2n-tls">s2n-tls</a> installed
+        where your program is built and where it runs. <code>laserdisc-cli</code> always needs it.
+        A server certificate that fails a check takes 10 to 30 seconds to fail, and
+        commands sent meanwhile wait, and may time out.</p>
 
         
 <hr class="footer-rule"/>

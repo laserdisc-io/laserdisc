@@ -90,7 +90,8 @@
 
   <ul class="nav-list">
     <li class="level1 nav-leaf"><a href="#what-to-expect">What to expect</a></li>
-    <li class="level1 nav-leaf"><a href="#knowing-when-keys-change">Knowing when keys change</a></li>
+    <li class="level1 nav-node"><a href="#knowing-when-keys-change">Knowing when keys change</a></li>
+    <li class="level2 nav-leaf"><a href="#tracking-with-resp2">Tracking with RESP2</a></li>
   </ul>
 
   <p class="footer"></p>
@@ -100,11 +101,10 @@
       <main class="content">
 
         <h1 id="subscribing" class="title">Subscribing</h1>
-        <p>With pub/sub (publish/subscribe), clients send messages to named channels, and
-        every client subscribed to a channel receives them. The messages don&#39;t answer a
-        request: the server keeps sending them, as does <code>MONITOR</code>. A connection doing
-        this can&#39;t be used for other commands, so <code>RedisSubscriber</code> opens one just for
-        that. You keep using <code>RedisClient</code> for everything else, including <code>publish</code>.</p>
+        <p>With pub/sub, clients publish messages to channels, and every client subscribed
+        to a channel receives them. A subscription needs a connection of its own, so
+        <code>RedisSubscriber</code> opens one. Keep using <code>RedisClient</code> for everything else,
+        including <code>publish</code>.</p>
         <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
@@ -122,11 +122,10 @@
 </span><span>      </span><span class="keyword">case</span><span> </span><span class="type-name">Left</span><span>(</span><span class="identifier">unreadable</span><span>) =&gt; </span><span class="type-name">IO</span><span>.</span><span class="identifier">println</span><span>(</span><span class="string-literal">s&quot;couldn&#39;t read </span><span class="substitution">${unreadable.message}</span><span class="string-literal">: </span><span class="substitution">${unreadable.error.getMessage}</span><span class="string-literal">&quot;</span><span>)
     }.</span><span class="identifier">compile</span><span>.</span><span class="identifier">drain</span><span>
   }</span></code></pre>
-        <p>Once the resource is open the server has confirmed the subscription, so anything
-        published from then on reaches you.</p>
+        <p>Once the resource is open, you receive everything published from then on.</p>
         <p>Each message comes as a <code>Right</code>. One that can&#39;t be read as the type you asked
-        for comes as a <code>Left</code> of <code>Unreadable</code>, with the reason and the message as it
-        arrived, and the stream goes on to the next one.</p>
+        for comes as a <code>Left</code> of <code>Unreadable</code>, with why and the message as it came, and
+        the stream goes on.</p>
         <table>
           <thead>
             <tr>
@@ -159,39 +158,31 @@
           </tbody>
         </table>
         <p>To name these types, as in a <code>case</code>, import <code>laserdisc.protocol.Feed.*</code>.</p>
-        <p>Shard channels, for <code>ssubscribe</code>, are channels that live on a single node of a
-        Redis Cluster, instead of on every node. <code>monitor</code> reports every command from
-        every client. It slows the server down, so use it for debugging.</p>
+        <p>Shard channels, for <code>ssubscribe</code>, live on one node of a cluster, and those of
+        one subscription must be in one slot. Connect to any node: the subscriber goes
+        on to the one that holds them. When the cluster moves their slot, the stream
+        fails with <code>ShardChannelMoved</code>, as messages may have been lost. To go on where
+        the slot went instead, open the subscription with
+        <code>RedisSubscriber[IO].resubscribing</code>: the stream gives <code>ShardChannelMoved</code> as an
+        <code>Unreadable</code> and goes on.</p>
+        <p><code>monitor</code> shows every command from every client. It slows the server down, so
+        use it for debugging.</p>
         
         <h2 id="what-to-expect" class="section"><a class="anchor-link left" href="#what-to-expect"><i class="icofont-laika link">&#xef71;</i></a>What to expect</h2>
         <ul>
-          <li><strong>The subscription is fixed.</strong> You choose the channels when you open it, and
-          closing it unsubscribes. To listen to more, open another and merge the streams.</li>
-          <li><strong>Use the stream while the subscription is open.</strong> Once it&#39;s closed, the
-          stream fails with <code>ClientTerminated</code>, whether it was running or is run after.</li>
-          <li><strong>Each subscription uses a connection.</strong></li>
+          <li><strong>The channels are fixed.</strong> You choose them when you open the subscription,
+          and closing it unsubscribes. To listen to more, open another and merge the
+          streams.</li>
+          <li><strong>Use the stream while the subscription is open.</strong> After that, it fails with
+          <code>ClientTerminated</code>.</li>
           <li><strong>Opening fails if the server can&#39;t be reached.</strong> A subscriber doesn&#39;t try
-          again, as the client does: opening fails with why the connection couldn&#39;t be
-          made, <code>ConnectTimedOut</code> when the server doesn&#39;t answer within 10 seconds, or
-          <code>ServerNotResponding</code> when it doesn&#39;t confirm the subscription within 30.</li>
-          <li><strong>The stream fails if the connection drops.</strong> Pub/sub doesn&#39;t keep messages, so
-          anything published in the meantime is lost, and running the stream again fails
-          the same way. Whether to open a new one is up to you.</li>
-          <li><strong>The stream fails if the server stops answering</strong>, even if the connection
-          stays open, as when the network between you goes down. Every 30 seconds the
-          server is sent a <code>PING</code>, and if it says nothing before the next one, the
-          stream fails with <code>ServerNotResponding</code>. <code>monitor</code> isn&#39;t checked this way, as
-          the server would report the <code>PING</code> as a command it received: a <code>monitor</code>
-          stream only fails once the operating system gives up on the connection, which
-          takes about two hours by default on Linux and macOS.</li>
-          <li><strong>A message that can&#39;t be read doesn&#39;t stop the stream.</strong> Anyone who can
-          publish to your channels can send something that isn&#39;t the type you asked
-          for. Ask for <code>Bulk</code> to get any message&#39;s value as raw bytes. A message on a
-          channel whose name isn&#39;t a valid <code>Key</code>, like the empty one, comes as
-          <code>Unreadable</code> whatever you ask for.</li>
-          <li><strong>The stream fails if the server replies with an error.</strong></li>
-          <li><strong>In a cluster</strong>, <code>ssubscribe</code> needs a connection to the node that holds the
-          shard channel.</li>
+          again.</li>
+          <li><strong>The stream fails if the connection drops</strong>, or, except for <code>monitor</code>, if
+          the server stops answering for 30 seconds. Messages published meanwhile are
+          lost. Open a new subscription to carry on.</li>
+          <li><strong>Anyone can publish anything.</strong> To get any message as raw bytes, ask for
+          <code>Bulk</code>. A message on a channel whose name isn&#39;t a valid <code>Key</code>, like the empty
+          one, always comes as <code>Unreadable</code>.</li>
         </ul>
         <p>If the server needs a password, pass it before the subscription, with the user
         if there&#39;s one:</p>
@@ -205,10 +196,8 @@
 </span><span class="keyword">val</span><span> </span><span class="identifier">channels</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;orders&quot;</span><span>)))
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">subscription</span><span> = </span><span class="type-name">RedisSubscriber</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="type-name">Credentials</span><span>(</span><span class="string-literal">&quot;app&quot;</span><span>, </span><span class="string-literal">&quot;secret&quot;</span><span>), </span><span class="identifier">subscribe</span><span>[</span><span class="type-name">String</span><span>](</span><span class="identifier">channels</span><span>))</span></code></pre>
-        <p>If the server refuses them, opening fails with <code>ConnectionSetupRefused</code>, which
-        says why, as with the client.</p>
-        <p>To connect with TLS, start from <code>withTls</code>, with a <code>Tls</code> as for the
-        <a href="client.html">client</a>:</p>
+        <p>If the server refuses them, opening fails with <code>ConnectionSetupRefused</code>.</p>
+        <p>For TLS, start from <code>withTls</code>, with a <code>Tls</code> as for the <a href="client.html">client</a>:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
@@ -222,10 +211,43 @@
   </span><span class="type-name">Tls</span><span>.</span><span class="identifier">system</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">tls</span><span> =&gt; </span><span class="type-name">RedisSubscriber</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">withTls</span><span>(</span><span class="identifier">tls</span><span>).</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;redis.example.com&quot;</span><span>, </span><span class="number-literal">6380</span><span>, </span><span class="identifier">subscribe</span><span>[</span><span class="type-name">String</span><span>](</span><span class="identifier">channels</span><span>)))</span></code></pre>
         
         <h2 id="knowing-when-keys-change" class="section"><a class="anchor-link left" href="#knowing-when-keys-change"><i class="icofont-laika link">&#xef71;</i></a>Knowing when keys change</h2>
-        <p>Client tracking tells you when a key you&#39;ve read changes, which is how you keep a
-        local cache of it. LaserDisc reads replies in
-        <a href="commands.html#replies">RESP2</a>, where the notices can&#39;t share the connection, so
-        they go to a second one:</p>
+        <p>Client tracking tells you when a key you&#39;ve read changes, so you can keep a
+        local cache of it. On a <a href="client.html#resp2-and-resp3">client speaking RESP3</a>:</p>
+        <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">protocol</span><span>.</span><span class="type-name">Feed</span><span>.</span><span class="type-name">Invalidation</span><span>
+
+</span><span class="comment">// forget drops keys from your cache, and forgetAll empties it
+</span><span class="keyword">def</span><span> </span><span class="declaration-name">track</span><span>(</span><span class="identifier">redisClient</span><span>: </span><span class="type-name">RedisClient3</span><span>[</span><span class="type-name">IO</span><span>], </span><span class="identifier">forget</span><span>: </span><span class="type-name">Seq</span><span>[</span><span class="type-name">Key</span><span>] =&gt; </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>], </span><span class="identifier">forgetAll</span><span>: </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>] =
+  </span><span class="identifier">redisClient</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">client</span><span>.</span><span class="identifier">tracking</span><span>(</span><span class="identifier">servertypes</span><span>.</span><span class="identifier">trackingOptions</span><span>.</span><span class="identifier">here</span><span>)) *&gt;
+    </span><span class="identifier">redisClient</span><span>.</span><span class="identifier">invalidations</span><span>.</span><span class="identifier">evalMap</span><span> {
+      </span><span class="keyword">case</span><span> </span><span class="type-name">Right</span><span>(</span><span class="type-name">Invalidation</span><span>.</span><span class="type-name">Keys</span><span>(</span><span class="identifier">keys</span><span>)) =&gt; </span><span class="identifier">forget</span><span>(</span><span class="identifier">keys</span><span>)
+      </span><span class="comment">// after a command like FLUSHALL, after a reconnect, or for a notice that couldn&#39;t be read
+</span><span>      </span><span class="keyword">case</span><span> </span><span class="type-name">Right</span><span>(</span><span class="type-name">Invalidation</span><span>.</span><span class="type-name">Everything</span><span>) | </span><span class="type-name">Left</span><span>(</span><span class="identifier">_</span><span>) =&gt; </span><span class="identifier">forgetAll</span><span>
+    }.</span><span class="identifier">compile</span><span>.</span><span class="identifier">drain</span></code></pre>
+        <p>Each notice is <code>Right(Invalidation.Keys(keys))</code>, or
+        <code>Right(Invalidation.Everything)</code> when any key may have changed. Treat a
+        <code>Left</code>, a notice that couldn&#39;t be read, as <code>Everything</code>.</p>
+        <ul>
+          <li><strong>You get <code>Everything</code> after a reconnect</strong>, as changes made meanwhile are
+          unknown. The client turns tracking on again by itself.</li>
+          <li><strong>You get <code>Everything</code> if you fall behind</strong> by more than 1024 notices.</li>
+          <li><strong>Start the stream before reading the keys you cache.</strong> It only gets the
+          notices that come once it&#39;s started. Each stream from <code>invalidations</code> gets
+          every notice.</li>
+          <li><strong><code>caching</code> only applies to the next command</strong>, so send them together:
+          <code>redisClient.send(client.caching(true), get[String](&quot;key&quot;))</code>.</li>
+          <li><strong>Tracking covers the whole client.</strong> Everything any part of your program
+          reads on it is tracked. To track only some reads, use a client of their own.</li>
+          <li><strong>On Dragonfly</strong>, <code>trackingOptions.here</code> takes only <code>optin</code>, <code>optout</code> and
+          <code>noloop</code>.</li>
+        </ul>
+        
+        <h3 id="tracking-with-resp2" class="section"><a class="anchor-link left" href="#tracking-with-resp2"><i class="icofont-laika link">&#xef71;</i></a>Tracking with RESP2</h3>
+        <p>A client speaking RESP2 gets the notices on a subscriber:</p>
         <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
@@ -245,25 +267,14 @@
 </span><span>        </span><span class="keyword">case</span><span> </span><span class="type-name">Right</span><span>(</span><span class="type-name">Invalidation</span><span>.</span><span class="type-name">Everything</span><span>) | </span><span class="type-name">Left</span><span>(</span><span class="identifier">_</span><span>) =&gt; </span><span class="identifier">forgetAll</span><span>
       }.</span><span class="identifier">compile</span><span>.</span><span class="identifier">drain</span><span>
   }</span></code></pre>
-        <p>Each notice is <code>Right(Invalidation.Keys(keys))</code>, or <code>Right(Invalidation.Everything)</code>
-        after a command like <code>FLUSHALL</code>. A notice that can&#39;t be read comes as a <code>Left</code> of
-        <code>Unreadable</code>; to be safe, treat it as <code>Everything</code>.</p>
+        <p>The notices are the same as with RESP3, but:</p>
         <ul>
-          <li><strong>A reconnect stops tracking.</strong> When <code>RedisClient</code> reconnects, it doesn&#39;t turn
-          tracking on again, and logs a warning saying so: after a server restarts, or
-          on another server, the subscriber&#39;s id may belong to someone else&#39;s
-          connection. To track again, send <code>client.tracking</code> again with the id of a
-          subscriber that&#39;s still open. Nothing tells you what changed in the meantime,
-          so don&#39;t rely on a cache being fresh after a connection problem.</li>
-          <li><strong>Notices stop when the subscriber&#39;s connection goes.</strong> Its stream fails. To
-          track again, open a new subscriber and send <code>client.tracking</code> with its id.</li>
-          <li><strong><code>caching</code> only applies to the very next command</strong>, so send them together:
-          <code>redisClient.send(client.caching(true), get[String](&quot;key&quot;))</code>. Otherwise another
-          caller&#39;s command may come in between.</li>
-          <li><strong>It&#39;s for the whole connection.</strong> <code>RedisClient</code> shares one connection between all
-          your calls, so what every caller reads gets tracked. Use a <code>RedisClient</code> of its own
-          to track only some reads.</li>
-          <li><strong>Dragonfly doesn&#39;t have it.</strong> It only allows tracking with RESP3.</li>
+          <li><strong>A reconnect stops tracking.</strong> The client logs a warning. Send
+          <code>client.tracking</code> again, with the id of a subscriber that&#39;s still open, and
+          don&#39;t trust your cache until then.</li>
+          <li><strong>Notices stop if the subscriber&#39;s connection drops.</strong> Its stream fails. Open
+          a new subscriber, and send <code>client.tracking</code> with its id.</li>
+          <li><strong>Dragonfly doesn&#39;t have it.</strong> Use RESP3.</li>
         </ul>
 
         

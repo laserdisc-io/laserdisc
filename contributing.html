@@ -111,56 +111,54 @@
         <p>These don&#39;t need a server.</p>
         
         <h2 id="integration-tests" class="section"><a class="anchor-link left" href="#integration-tests"><i class="icofont-laika link">&#xef71;</i></a>Integration tests</h2>
-        <p>The integration tests talk to real servers. Start Redis, KeyDB, Valkey and Dragonfly with Docker, at the versions CI uses:</p>
+        <p>The integration tests need real servers. Start them with Docker, at the
+        versions CI uses:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span>docker run -p </span><span class="number-literal">6379</span><span>:</span><span class="number-literal">6379</span><span> -d redis:</span><span class="number-literal">8.10.3</span><span>-alpine
 docker run -p </span><span class="number-literal">6380</span><span>:</span><span class="number-literal">6379</span><span> -d eqalpha/keydb@sha</span><span class="number-literal">256</span><span>:6537505c42355ca1f571276bddf83f5b750f760f07b2a185a676481791e388ac
 docker run -p </span><span class="number-literal">6381</span><span>:</span><span class="number-literal">6379</span><span> -d valkey/valkey:</span><span class="number-literal">9.1.3</span><span>-alpine
 docker run -p </span><span class="number-literal">6382</span><span>:</span><span class="number-literal">6379</span><span> --</span><span class="identifier">ulimit</span><span> memlock=-</span><span class="number-literal">1</span><span> -d docker.dragonflydb.io/dragonflydb/dragonfly:v</span><span class="number-literal">2.0.2</span><span>
-docker run -p </span><span class="number-literal">6383</span><span>:</span><span class="number-literal">6379</span><span> --</span><span class="identifier">ulimit</span><span> memlock=-</span><span class="number-literal">1</span><span> -d docker.dragonflydb.io/dragonflydb/dragonfly:v</span><span class="number-literal">2.0.2</span><span> --cluster_mode=emulated</span></code></pre>
-        <p>The KeyDB is version 6.3.4. It&#39;s given by its digest because each of its version
-        tags covers only one processor type.</p>
-        <p>The TLS tests need a Redis that takes only TLS, on port 6390, with the test
-        certificates in <code>test-setup/tls</code>. From the repository&#39;s root:</p>
+docker run -p </span><span class="number-literal">6383</span><span>:</span><span class="number-literal">6383</span><span> --</span><span class="identifier">ulimit</span><span> memlock=-</span><span class="number-literal">1</span><span> -d docker.dragonflydb.io/dragonflydb/dragonfly:v</span><span class="number-literal">2.0.2</span><span> --port </span><span class="number-literal">6383</span><span> --cluster_mode=emulated --cluster_announce_ip=</span><span class="number-literal">127.0.0.1</span></code></pre>
+        <p>The KeyDB is 6.3.4, given by digest as its tags each cover one processor type.</p>
+        <p>The TLS tests need a Redis with TLS only, on port 6390, with the certificates in
+        <code>test-setup/tls</code>. From the repository&#39;s root:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span>docker run -p </span><span class="number-literal">6390</span><span>:</span><span class="number-literal">6379</span><span> -v </span><span class="string-literal">&quot;</span><span class="substitution">$PWD</span><span class="string-literal">/test-setup/tls:/tls:ro&quot;</span><span> -d redis:</span><span class="number-literal">8.10.3</span><span>-alpine --port </span><span class="number-literal">0</span><span> --tls-port </span><span class="number-literal">6379</span><span> --tls-cert-file /tls/server.crt --tls-key-file /tls/server.key --tls-ca-cert-file /tls/ca.crt --tls-auth-clients no</span></code></pre>
         <p>On Scala Native, they need s2n-tls installed, as with <code>brew install s2n</code>.</p>
-        <p>Some of them also need a cluster of each. The steps that start those are in
-        <code>.github/workflows/ci.yml</code>, named &quot;Start up a Redis cluster&quot; and so on: copy
-        their commands. The tests connect the nodes themselves.</p>
+        <p>Some tests also need clusters of each server: copy the commands of the
+        &quot;Start up a Redis cluster&quot; and &quot;Start up a Redis cluster of three primaries&quot;
+        steps, and the like, in <code>.github/workflows/ci.yml</code>.</p>
         <p>Then run them for every Scala version and platform:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span>sbt +integration/test +integrationJS/test +integrationNative/test</span></code></pre>
         
         <h3 id="one-server-version" class="section"><a class="anchor-link left" href="#one-server-version"><i class="icofont-laika link">&#xef71;</i></a>One server version</h3>
-        <p>CI also tests each version&#39;s import against a server of that version. To do the
-        same for one version, give its import to <code>test-setup/matrix.sh</code>:</p>
+        <p>CI also tests each import against its own server version. To do this for one
+        import:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span>test-setup/matrix.sh redis_</span><span class="number-literal">7</span><span>_</span><span class="number-literal">4</span></code></pre>
-        <p>It starts the server and a cluster of it in containers, runs the tests for that
-        version, and removes the containers. To keep it clear of servers you already
-        run, move its ports with <code>LASERDISC_PORT_OFFSET</code>:</p>
+        <p>It starts the servers in containers, runs the tests and removes the containers.
+        To keep clear of servers you already run, move its ports:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span>LASERDISC_PORT_OFFSET=</span><span class="number-literal">40000</span><span> test-setup/matrix.sh valkey_</span><span class="number-literal">9</span><span>_</span><span class="number-literal">0</span></code></pre>
         
         <h2 id="coverage" class="section"><a class="anchor-link left" href="#coverage"><i class="icofont-laika link">&#xef71;</i></a>Coverage</h2>
-        <p>Each published module has to reach 90% of statements and 80% of branches with
-        its own tests. Tests also
-        count towards the modules they depend on, so run them in this order:</p>
+        <p>Each published module needs 90% of statements and 80% of branches covered by
+        its own tests. Run them in this order, as tests also count towards the modules
+        they depend on:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span>sbt clean coverage \
   core/test core/coverageReport \
   circe/test circe/coverageReport \
   fs</span><span class="number-literal">2</span><span>/test fs</span><span class="number-literal">2</span><span>/coverageReport \
   cli/test cli/coverageReport \
   laws/test integration/test laserdiscJVM/coverageAggregate</span></code></pre>
-        <p>This includes the integration tests, so it needs the same servers. Each module&#39;s
-        report is written to its <code>target/scala-2.13/scoverage-report/index.html</code>, and the
-        report for all of them to <code>.jvm/target/scala-2.13/scoverage-report/index.html</code>.</p>
+        <p>This needs the servers too. Each module&#39;s report is in its
+        <code>target/scala-2.13/scoverage-report/index.html</code>, and the overall one in
+        <code>.jvm/target/scala-2.13/scoverage-report/index.html</code>.</p>
         
         <h2 id="formatting-and-license-headers" class="section"><a class="anchor-link left" href="#formatting-and-license-headers"><i class="icofont-laika link">&#xef71;</i></a>Formatting and license headers</h2>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span>sbt scalafmtAll integration/scalafmtAll scalafmtSbt headerCreateAll</span></code></pre>
-        <p>Every source file starts with the license header, which <code>headerCreateAll</code> adds.
-        To check formatting and headers without changing files, as CI does, use
-        <code>scalafmtCheckAll</code>, <code>integration/scalafmtCheckAll</code>, <code>scalafmtSbtCheck</code> and
-        <code>headerCheckAll</code>.</p>
+        <p><code>headerCreateAll</code> adds the license header every source file needs. To check
+        without changing files, as CI does, use <code>scalafmtCheckAll</code>,
+        <code>integration/scalafmtCheckAll</code>, <code>scalafmtSbtCheck</code> and <code>headerCheckAll</code>.</p>
         
         <h2 id="the-site" class="section"><a class="anchor-link left" href="#the-site"><i class="icofont-laika link">&#xef71;</i></a>The site</h2>
-        <p>This site is built from the <code>docs</code> folder. To preview it locally:</p>
+        <p>The site is built from <code>docs</code>. To preview it:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span>sbt ++</span><span class="number-literal">3.9.0</span><span> docs/tlSitePreview</span></code></pre>
         <p>Then open <a href="http://localhost:4242"><a href="http://localhost:4242">http://localhost:4242</a></a>.</p>
 

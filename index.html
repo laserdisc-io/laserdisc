@@ -102,10 +102,9 @@
         <p>LaserDisc is a Scala client for <a href="https://redis.io/">Redis</a> and for servers that
         speak the same protocol, such as <a href="https://valkey.io/">Valkey</a>,
         <a href="https://docs.keydb.dev/">KeyDB</a> and <a href="https://www.dragonflydb.io/">Dragonfly</a>.</p>
-        <p>Every command takes arguments whose types only accept valid values, so a key
-        can&#39;t be empty and a port can&#39;t be out of range. Mistakes in literal values are
-        caught when your code compiles, and you choose the type each reply is read
-        into.</p>
+        <p>Arguments only accept valid values, so a key can&#39;t be empty and a port can&#39;t be
+        out of range, and literals are checked when your code compiles. You choose the
+        type each reply is read as.</p>
         <p>LaserDisc works with Scala 2.12, 2.13 and 3.9 or newer, and on the JVM with Java
         17 or newer.</p>
         <table>
@@ -121,7 +120,7 @@
           <tbody>
             <tr>
               <td><code>laserdisc-core</code></td>
-              <td>The commands, and how they&#39;re written and their replies read</td>
+              <td>The commands and their replies</td>
               <td>✓</td>
               <td>✓</td>
               <td>✓</td>
@@ -142,16 +141,15 @@
             </tr>
             <tr>
               <td><code>laserdisc-cli</code></td>
-              <td>An interactive prompt, like <code>redis-cli</code></td>
+              <td>A prompt, like <code>redis-cli</code></td>
               <td>✓</td>
               <td>✓</td>
               <td>✓</td>
             </tr>
           </tbody>
         </table>
-        <p>To add LaserDisc to your build and connect for the first time, see
-        <a href="getting-started.html">Getting started</a>. With Redis running on <code>localhost:6379</code>,
-        this sets a key and reads it back:</p>
+        <p>To add LaserDisc to your build, see <a href="getting-started.html">Getting started</a>. With
+        Redis running on <code>localhost:6379</code>, this sets a key and reads it back:</p>
         <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">IOApp</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">LogLevels</span><span>, </span><span class="type-name">LogWriter</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="identifier">fs2</span><span>.</span><span class="type-name">SyncLogWriter</span><span>
@@ -178,7 +176,7 @@
         
         <h2 id="why-the-name" class="section"><a class="anchor-link left" href="#why-the-name"><i class="icofont-laika link">&#xef71;</i></a>Why the name</h2>
         <p>&quot;A LaserDisc&quot; is an anagram of &quot;Scala Redis&quot;. LaserDiscs were also the first
-        optical discs to offer random access, which suits a key-value store. More on
+        optical discs with random access, which suits a key-value store. See
         <a href="https://en.wikipedia.org/wiki/LaserDisc">Wikipedia</a>.</p>
 
         

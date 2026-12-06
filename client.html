@@ -93,9 +93,11 @@
     <li class="level1 nav-leaf"><a href="#sending-commands">Sending commands</a></li>
     <li class="level1 nav-leaf"><a href="#timeouts">Timeouts</a></li>
     <li class="level1 nav-leaf"><a href="#errors">Errors</a></li>
+    <li class="level1 nav-leaf"><a href="#resp2-and-resp3">RESP2 and RESP3</a></li>
     <li class="level1 nav-leaf"><a href="#logging-in-and-choosing-a-database">Logging in and choosing a database</a></li>
     <li class="level1 nav-leaf"><a href="#connecting-with-tls">Connecting with TLS</a></li>
     <li class="level1 nav-leaf"><a href="#several-servers">Several servers</a></li>
+    <li class="level1 nav-leaf"><a href="#clusters">Clusters</a></li>
     <li class="level1 nav-leaf"><a href="#reconnecting">Reconnecting</a></li>
     <li class="level1 nav-leaf"><a href="#loops">Loops</a></li>
     <li class="level1 nav-node"><a href="#blocking-commands">Blocking commands</a></li>
@@ -114,7 +116,7 @@
         commands.</p>
         
         <h2 id="connecting" class="section"><a class="anchor-link left" href="#connecting"><i class="icofont-laika link">&#xef71;</i></a>Connecting</h2>
-        <p><code>RedisClient[IO].to(host, port)</code> returns a <code>Resource</code>. The connection opens when
+        <p><code>RedisClient[IO].to(host, port)</code> gives a <code>Resource</code>. The connection opens when
         you use it and closes when you&#39;re done:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 
@@ -123,15 +125,13 @@
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] = </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>)</span></code></pre>
-        <p>A client has one connection, which every part of your program that uses the
-        client shares: commands from all of them go out on it in turn, and their replies
-        come back in the same order. Open it once and pass it around.</p>
-        <p>The host is a name or an address, IPv6 ones included, written without brackets,
-        such as <code>&quot;::1&quot;</code>.</p>
+        <p>A client has one connection, or one to each node of a cluster, which your whole
+        program shares. Open it once and pass it around.</p>
+        <p>Write IPv6 addresses without brackets, such as <code>&quot;::1&quot;</code>.</p>
         
         <h2 id="sending-commands" class="section"><a class="anchor-link left" href="#sending-commands"><i class="icofont-laika link">&#xef71;</i></a>Sending commands</h2>
-        <p><code>send</code> takes from 1 to 22 commands and sends them together. You get back one
-        result per command, in the same order:</p>
+        <p><code>send</code> takes from 1 to 22 commands and sends them together. You get one result
+        per command, in the same order:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
@@ -141,13 +141,12 @@
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">setAndGet</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[(</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">OK</span><span>], </span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">PosInt</span><span>]])] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">23</span><span>), </span><span class="identifier">get</span><span>[</span><span class="type-name">PosInt</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>))</span></code></pre>
-        <p>Each result is a <code>Maybe[A]</code>, which is an <code>Either[Throwable, A]</code>. It&#39;s a <code>Left</code>
-        when that command failed, so one failed command doesn&#39;t affect the others: see
-        <a href="#errors">Errors</a>.</p>
+        <p>Each result is a <code>Maybe[A]</code>, which is an <code>Either[Throwable, A]</code>: a <code>Left</code> if
+        that command failed. See <a href="#errors">Errors</a>.</p>
         
         <h2 id="timeouts" class="section"><a class="anchor-link left" href="#timeouts"><i class="icofont-laika link">&#xef71;</i></a>Timeouts</h2>
-        <p>A <code>send</code> times out if its replies haven&#39;t all arrived within 20 seconds. To
-        choose another timeout, pass it after the commands:</p>
+        <p>A <code>send</code> times out after 20 seconds. To choose another timeout, pass it after
+        the commands:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 </span><span class="keyword">import</span><span> </span><span class="identifier">scala</span><span>.</span><span class="identifier">concurrent</span><span>.</span><span class="identifier">duration</span><span>.*
 
@@ -158,14 +157,11 @@
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">quickGet</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]]] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">get</span><span>[</span><span class="type-name">String</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>), </span><span class="number-literal">2</span><span>.</span><span class="identifier">seconds</span><span>)</span></code></pre>
-        <p>When it times out, the whole <code>send</code> fails with <code>RequestTimedOut</code>, which names
-        the first command still without a reply. Commands that were still waiting to be
-        sent aren&#39;t sent at all. A command that was sent may still have run on the
-        server: the client only stopped waiting for its reply.</p>
+        <p>A <code>send</code> that times out fails with <code>RequestTimedOut</code>. Its commands that weren&#39;t
+        sent yet aren&#39;t sent, but those already sent may have run.</p>
         
         <h2 id="errors" class="section"><a class="anchor-link left" href="#errors"><i class="icofont-laika link">&#xef71;</i></a>Errors</h2>
-        <p>A command that fails gives a <code>Left</code> in its place in the results, holding one of
-        these:</p>
+        <p>A command that fails gives a <code>Left</code> with one of these:</p>
         <table>
           <thead>
             <tr>
@@ -176,23 +172,23 @@
           <tbody>
             <tr>
               <td><code>Err</code></td>
-              <td>The server replied with an error, such as <code>WRONGTYPE</code> for a key of another type. Its <code>message</code> is the server&#39;s.</td>
+              <td>The server replied with an error, such as <code>WRONGTYPE</code>.</td>
             </tr>
             <tr>
               <td><code>RESPDecErr</code></td>
-              <td>The reply couldn&#39;t be read as the type you asked for. Its <code>message</code> says why.</td>
+              <td>The reply couldn&#39;t be read as the type you asked for.</td>
             </tr>
             <tr>
               <td><code>ServerUnavailable</code></td>
-              <td>The client couldn&#39;t reach the server: see <a href="#reconnecting">Reconnecting</a>. Its <code>cause</code> says why.</td>
+              <td>The server couldn&#39;t be reached: see <a href="#reconnecting">Reconnecting</a>.</td>
             </tr>
             <tr>
               <td><code>ConnectionSetupRefused</code></td>
-              <td>The server refused the password or the database: see <a href="#logging-in-and-choosing-a-database">Logging in</a>.</td>
+              <td>The server refused the password, the database or RESP3: see <a href="#logging-in-and-choosing-a-database">Logging in</a>.</td>
             </tr>
             <tr>
               <td><code>ServerTerminatedConnection</code></td>
-              <td>The connection closed, or the server reset it, before the reply came. Its <code>cause</code> is the socket&#39;s error, if there was one.</td>
+              <td>The connection closed before the reply came.</td>
             </tr>
             <tr>
               <td><code>ServerNotResponding</code></td>
@@ -200,29 +196,64 @@
             </tr>
             <tr>
               <td><code>UnreadableReply</code></td>
-              <td>A reply couldn&#39;t be read, so the client closed the connection: it was bigger than 2 GiB, had a line that didn&#39;t end, or wasn&#39;t RESP2. Its <code>reason</code> says what was wrong.</td>
+              <td>A reply couldn&#39;t be read, so the client closed the connection.</td>
             </tr>
             <tr>
               <td><code>WatchLost</code></td>
-              <td>The keys of a transaction were watched on a connection that&#39;s gone: see <a href="commands.html#transactions">Transactions</a>.</td>
+              <td>The connection a transaction&#39;s keys were watched on is gone: see <a href="commands.html#transactions">Transactions</a>.</td>
             </tr>
             <tr>
               <td><code>TransactionLost</code></td>
-              <td>A transaction sent as plain commands, as from the command line, was on a connection that&#39;s gone, or lost the watch it needed. What&#39;s sent until <code>EXEC</code> or <code>DISCARD</code> ends it fails with this, and isn&#39;t sent.</td>
+              <td>The connection of a transaction typed one command at a time, as at the <a href="cli.html">command line</a>, is gone. Commands until <code>EXEC</code> or <code>DISCARD</code> fail with this and aren&#39;t sent.</td>
             </tr>
             <tr>
               <td><code>WatchCleanupRefused</code></td>
-              <td>As for <code>WatchLost</code>, and the server also refused to end the watch on the new connection, so the client closed that connection too. None of the transaction&#39;s commands ran.</td>
+              <td>As <code>WatchLost</code>, and the server also refused to end the watch. None of the transaction ran.</td>
+            </tr>
+            <tr>
+              <td><code>FeedCommandRefused</code></td>
+              <td>Commands such as <code>SUBSCRIBE</code> and <code>MONITOR</code> need a <a href="subscribing.html">subscriber</a>. It isn&#39;t sent.</td>
+            </tr>
+            <tr>
+              <td><code>CrossSlotRefused</code></td>
+              <td>The command&#39;s keys are in different slots of a cluster. It isn&#39;t sent: see <a href="#clusters">Clusters</a>.</td>
+            </tr>
+            <tr>
+              <td><code>EveryNodeCommandRefused</code></td>
+              <td>The command is meant for every node of a cluster. It isn&#39;t sent: see <a href="#clusters">Clusters</a>.</td>
+            </tr>
+            <tr>
+              <td><code>NotACluster</code></td>
+              <td>The client was opened with <code>ClusterMode.Cluster</code>, and the server doesn&#39;t run as a cluster.</td>
             </tr>
           </tbody>
         </table>
-        <p>The <code>send</code> itself fails, instead of giving results, when it times out, with
-        <code>RequestTimedOut</code>, and when the client was already closed, with
-        <code>ClientTerminated</code>.</p>
+        <p>Each error&#39;s message says why.</p>
+        <p>The whole <code>send</code> fails with <code>RequestTimedOut</code> when it times out, and with
+        <code>ClientTerminated</code> when the client is closed.</p>
+        
+        <h2 id="resp2-and-resp3" class="section"><a class="anchor-link left" href="#resp2-and-resp3"><i class="icofont-laika link">&#xef71;</i></a>RESP2 and RESP3</h2>
+        <p>Servers speak RESP2, and from Redis 6 also RESP3, which a few features need,
+        such as <a href="subscribing.html#knowing-when-keys-change">tracking keys</a>.
+        <code>RedisClient[IO]</code> speaks RESP2. To speak RESP3, use <code>RedisClient.resp3</code>:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+
+</span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient3</span><span>[</span><span class="type-name">IO</span><span>]] = </span><span class="type-name">RedisClient</span><span>.</span><span class="identifier">resp3</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>)</span></code></pre>
+        <p>Other commands work the same with either. <code>RedisClient[IO]</code> and
+        <code>RedisClient.resp2[IO]</code> give a <code>RedisClient2[IO]</code>.</p>
+        <p>A command that needs RESP3 only compiles when sent on a <code>RedisClient3</code>. So in
+        code that sends one, take a <code>RedisClient3[IO]</code>, not a <code>RedisClient[IO]</code>.
+        Otherwise you get an error such as:</p>
+        <pre><code>client.tracking(servertypes.trackingOptions.here) needs RESP3: open the client with RedisClient.resp3, and take a RedisClient3 where you send it</code></pre>
+        <p>Servers older than Redis 6 refuse RESP3, and commands then fail with
+        <code>ConnectionSetupRefused</code>.</p>
         
         <h2 id="logging-in-and-choosing-a-database" class="section"><a class="anchor-link left" href="#logging-in-and-choosing-a-database"><i class="icofont-laika link">&#xef71;</i></a>Logging in and choosing a database</h2>
-        <p>If the server needs a password, pass <code>credentials</code>. To use a database other than
-        0, pass <code>database</code>:</p>
+        <p>Pass <code>credentials</code> for a password, and <code>database</code> for a database other than 0:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
@@ -232,10 +263,8 @@
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
   </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">credentials</span><span> = </span><span class="type-name">Some</span><span>(</span><span class="type-name">Credentials</span><span>(</span><span class="string-literal">&quot;app&quot;</span><span>, </span><span class="string-literal">&quot;secret&quot;</span><span>)), </span><span class="identifier">database</span><span> = </span><span class="type-name">Some</span><span>(</span><span class="type-name">DbIndex</span><span>(</span><span class="number-literal">2</span><span>)))</span></code></pre>
         <p><code>Credentials(&quot;secret&quot;)</code>, with only a password, logs in as the default user.
-        User names and passwords are <code>Key</code>s, LaserDisc&#39;s type for a string that isn&#39;t
-        empty: see <a href="commands.html#arguments">Arguments</a>. A password from your
-        configuration is a <code>String</code>: turn it into a <code>Key</code> with <code>Key.from</code>, which gives a
-        <code>Left</code> if it&#39;s empty:</p>
+        User names and passwords are <code>Key</code>s, strings that can&#39;t be empty. To turn a
+        <code>String</code> into one, use <code>Key.from</code>, which gives a <code>Left</code> if it&#39;s empty:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
@@ -244,19 +273,14 @@
     </span><span class="identifier">name</span><span>   &lt;- </span><span class="type-name">Key</span><span>.</span><span class="identifier">from</span><span>(</span><span class="identifier">user</span><span>)
     </span><span class="identifier">secret</span><span> &lt;- </span><span class="type-name">Key</span><span>.</span><span class="identifier">from</span><span>(</span><span class="identifier">password</span><span>)
   } </span><span class="keyword">yield</span><span> </span><span class="type-name">Credentials</span><span>(</span><span class="identifier">name</span><span>, </span><span class="identifier">secret</span><span>)</span></code></pre>
-        <p>Each connection logs in and selects the database before it sends anything else,
-        and that includes the connections the client opens when it reconnects. Don&#39;t
-        send <code>AUTH</code> or <code>SELECT</code> yourself: a new connection wouldn&#39;t have them.</p>
-        <p>If the server refuses the password or the database, the client stops: every
-        command fails with <code>ConnectionSetupRefused</code>, which says why. If it refuses only
-        for now, as when it&#39;s loading its data, running a script, has too many clients,
-        or is a replica cut off from its primary, the client connects again, as when it
-        can&#39;t reach the server.</p>
+        <p>Don&#39;t send <code>AUTH</code> or <code>SELECT</code> yourself: the client logs in and selects the
+        database on every connection it opens, and a new connection wouldn&#39;t have them.</p>
+        <p>If the server refuses the password or the database, every command fails with
+        <code>ConnectionSetupRefused</code>. If it refuses only for now, as while it loads its
+        data, the client tries again.</p>
         
         <h2 id="connecting-with-tls" class="section"><a class="anchor-link left" href="#connecting-with-tls"><i class="icofont-laika link">&#xef71;</i></a>Connecting with TLS</h2>
-        <p>To encrypt the connection, pass <code>tls</code>. <code>Tls.system</code> trusts the certificates your
-        system trusts, as for a hosted Redis whose certificate a public authority
-        signed:</p>
+        <p>Pass <code>tls</code>. <code>Tls.system</code> trusts what your system trusts, as for a hosted Redis:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
@@ -265,13 +289,11 @@
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
   </span><span class="type-name">Tls</span><span>.</span><span class="identifier">system</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">tls</span><span> =&gt; </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;redis.example.com&quot;</span><span>, </span><span class="number-literal">6380</span><span>, </span><span class="identifier">tls</span><span> = </span><span class="type-name">Some</span><span>(</span><span class="identifier">tls</span><span>)))</span></code></pre>
-        <p>The client checks that a certificate it trusts signed the server&#39;s, and that the
-        server&#39;s certificate is for the host you connect to. So connect with the name on
-        the certificate. If the server&#39;s certificate fails either check, the client
-        sends nothing: your commands fail, and the client logs why and tries again.</p>
+        <p>The server&#39;s certificate has to be signed by one you trust, and be for the host
+        you connect to, so connect with the name on the certificate. If it isn&#39;t, the
+        client sends nothing: commands fail, and the client logs why and tries again.</p>
         <p>To trust a certificate authority of your own, give <code>Tls</code> an fs2 <code>TLSContext</code>
-        that trusts it. On the JVM, one comes from a Java key store holding the
-        authority&#39;s certificate:</p>
+        that trusts it. On the JVM, one comes from a Java key store:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">fs2</span><span>.</span><span class="identifier">io</span><span>.</span><span class="identifier">file</span><span>.</span><span class="type-name">Path</span><span>
 </span><span class="keyword">import</span><span> </span><span class="identifier">fs2</span><span>.</span><span class="identifier">io</span><span>.</span><span class="identifier">net</span><span>.</span><span class="type-name">Network</span><span>
@@ -285,22 +307,17 @@
     .</span><span class="identifier">eval</span><span>(</span><span class="type-name">Network</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">tlsContext</span><span>.</span><span class="identifier">fromKeyStoreFile</span><span>(</span><span class="type-name">Path</span><span>(</span><span class="string-literal">&quot;truststore.jks&quot;</span><span>), </span><span class="string-literal">&quot;changeit&quot;</span><span>.</span><span class="identifier">toCharArray</span><span>, </span><span class="string-literal">&quot;changeit&quot;</span><span>.</span><span class="identifier">toCharArray</span><span>))
     .</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">context</span><span> =&gt; </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;redis.internal&quot;</span><span>, </span><span class="number-literal">6380</span><span>, </span><span class="identifier">tls</span><span> = </span><span class="type-name">Some</span><span>(</span><span class="type-name">Tls</span><span>(</span><span class="identifier">context</span><span>))))</span></code></pre>
         <p>If the server asks for a client certificate, put yours, with its key, in the
-        same key store. On Scala.js and Scala Native, fs2 builds a <code>TLSContext</code> from
-        that platform&#39;s own settings: see
+        same key store. On Scala.js and Scala Native, see
         <a href="https://fs2.io/#/io?id=tls">fs2&#39;s TLS documentation</a>.</p>
-        <p>If you have to connect with a name or an address that the certificate doesn&#39;t
-        have, pass <code>Tls(context, checkServerName = false)</code>. The certificate still has to
-        be signed by one you trust, but any server with such a certificate could then
-        pose as yours.</p>
-        <p>On Scala Native, TLS needs s2n-tls installed, and a certificate that fails a check
-        takes 10 to 30 seconds to fail: see <a href="platform-notes.html">Platform notes</a>.</p>
+        <p>To connect with a name the certificate doesn&#39;t have, pass
+        <code>Tls(context, checkServerName = false)</code>. Any server with a certificate you
+        trust could then pose as yours.</p>
+        <p>On Scala Native, TLS needs s2n-tls: see <a href="platform-notes.html">Platform notes</a>.</p>
         
         <h2 id="several-servers" class="section"><a class="anchor-link left" href="#several-servers"><i class="icofont-laika link">&#xef71;</i></a>Several servers</h2>
-        <p><code>RedisClient[IO].toNodes</code> takes a non-empty set of addresses. The client uses
-        one server at a time, starting with the first. If it can&#39;t reach that server, or
-        the connection drops with commands waiting on it, it moves on to the next one. A
-        server closing a connection nothing was waiting on, as servers do with idle
-        clients, is connected to again:</p>
+        <p><code>RedisClient[IO].toNodes</code> takes a set of addresses. The client uses one server
+        at a time. It moves to the next when it can&#39;t reach one, or loses the
+        connection with commands waiting:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">data</span><span>.</span><span class="type-name">NonEmptySet</span><span>
 </span><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 
@@ -310,46 +327,66 @@
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
   </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">toNodes</span><span>(</span><span class="type-name">NonEmptySet</span><span>.</span><span class="identifier">of</span><span>(</span><span class="type-name">RedisAddress</span><span>(</span><span class="string-literal">&quot;redis-1&quot;</span><span>, </span><span class="number-literal">6379</span><span>), </span><span class="type-name">RedisAddress</span><span>(</span><span class="string-literal">&quot;redis-2&quot;</span><span>, </span><span class="number-literal">6379</span><span>)))</span></code></pre>
-        <p>The addresses are tried in the set&#39;s order: by host, alphabetically, so
-        <code>redis-10</code> comes before <code>redis-2</code>, then by port, unless you build the set with
-        an <code>Order</code> of your own.</p>
-        <p>When none of the servers can be reached, it waits before trying them all again,
-        as described in <a href="#reconnecting">Reconnecting</a>.</p>
-        <p><code>toNodes</code> takes <code>credentials</code>, <code>database</code>, <code>tls</code> and <code>reconnect</code> too, and uses
-        them for every server.</p>
-        <p>This doesn&#39;t make it a Redis Cluster client. A cluster spreads its keys across
-        its nodes, and a node answers a command for a key it doesn&#39;t hold with a
-        <code>MOVED</code> error naming the right node. LaserDisc doesn&#39;t send each key to the node
-        that holds it, or follow those redirects, so on a cluster such a command fails
-        with that error.</p>
-        <p>It doesn&#39;t ask Redis Sentinel which server is the primary either: give <code>toNodes</code>
-        the addresses of the servers themselves.</p>
+        <p>Servers are tried by host, then port: <code>redis-10</code> comes before <code>redis-2</code>. For
+        another order, build the set with an <code>Order</code> of your own. When none can be
+        reached, the client waits and tries again, as in <a href="#reconnecting">Reconnecting</a>.</p>
+        <p><code>toNodes</code> takes <code>credentials</code>, <code>database</code>, <code>tls</code> and <code>reconnect</code> too, for every
+        server.</p>
+        <p>It doesn&#39;t use Redis Sentinel: give it the servers&#39; own addresses. For a
+        cluster, see <a href="#clusters">Clusters</a>.</p>
+        
+        <h2 id="clusters" class="section"><a class="anchor-link left" href="#clusters"><i class="icofont-laika link">&#xef71;</i></a>Clusters</h2>
+        <p>The first command finds out whether the server runs as a cluster. If it does,
+        the client sends each command to the primary that serves its keys, and follows
+        the cluster when keys move. Give <code>to</code> any node, or <code>toNodes</code> several to start
+        from.</p>
+        <p>When a node can&#39;t be reached, the client asks another node where each slot is
+        served now. Commands that weren&#39;t sent go there. Commands that were sent and
+        got no reply fail, as they may have run.</p>
+        <p>To send every command to the server you give, as to one on its own, pass
+        <code>cluster = ClusterMode.Standalone</code>. With <code>ClusterMode.Cluster</code>, commands fail
+        with <code>NotACluster</code> when the server doesn&#39;t run as one.</p>
+        <p>A command&#39;s keys must be in one slot. Keys with the same tag, the part between
+        <code>{</code> and <code>}</code>, share a slot, as <code>{user1}:name</code> and <code>{user1}:email</code> do. A command
+        whose keys are in different slots fails with <code>CrossSlotRefused</code>, and isn&#39;t
+        sent. So does a transaction whose keys aren&#39;t in the slot of the keys watched
+        for it.</p>
+        <p>Some commands are meant for every node, such as <code>DBSIZE</code>, <code>KEYS</code>, <code>FLUSHALL</code>,
+        <code>SCRIPT LOAD</code> and <code>CONFIG SET</code>. Redis and Valkey say which, and those fail with
+        <code>EveryNodeCommandRefused</code>. Send them to each primary with <code>node</code>:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
+</span><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">syntax</span><span>.</span><span class="identifier">all</span><span>.*
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+
+</span><span class="keyword">def</span><span> </span><span class="declaration-name">keysOnEachPrimary</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">List</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">NonNegLong</span><span>]]] =
+  </span><span class="identifier">client</span><span>.</span><span class="identifier">primaries</span><span>.</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">_</span><span>.</span><span class="identifier">traverse</span><span>(</span><span class="identifier">primary</span><span> =&gt; </span><span class="identifier">client</span><span>.</span><span class="identifier">node</span><span>(</span><span class="identifier">primary</span><span>).</span><span class="identifier">send</span><span>(</span><span class="identifier">dbsize</span><span>)))</span></code></pre>
+        <p><code>primaries</code> gives the nodes that serve the slots. <code>node(address)</code> gives a
+        client of that node alone: what you send goes there as it is. It can be a
+        replica.</p>
+        <p><code>CLIENT SETNAME</code>, <code>CLIENT TRACKING</code> and <code>READONLY</code> set the connection to every
+        node. <a href="subscribing.html#knowing-when-keys-change">Tracking</a> notices come from
+        every node. A dedicated client routes its commands too, <code>blocking.forever</code>
+        ones included.</p>
+        <p>Commands go to primaries, not replicas. KeyDB and Dragonfly don&#39;t say which
+        commands are meant for every node, so nothing is refused there. On Dragonfly,
+        only a command&#39;s first key chooses its node.</p>
         
         <h2 id="reconnecting" class="section"><a class="anchor-link left" href="#reconnecting"><i class="icofont-laika link">&#xef71;</i></a>Reconnecting</h2>
-        <p>If the connection drops, commands still waiting for a reply get a <code>Left</code> right
-        away, with <code>ServerTerminatedConnection</code> when the server closed it, and the
-        client connects again at once. Those commands may have run on the server: the
-        connection went before their replies came. Commands that hadn&#39;t been sent yet
-        go out on the new connection, except the rest of a <code>send</code> that was partly sent,
-        such as the commands of a transaction waiting for <code>MULTI</code>&#39;s reply: they fail
-        with the commands sent before them.</p>
-        <p>A new connection is set up like the one before it. It logs in and selects the
-        database, then it&#39;s set again to what you last set on the connection with
-        <code>client.setname</code>, <code>hello</code> with a name, or <code>readonly</code>. If the server refuses one
-        of these on the new connection, the client logs why and carries on without it.
-        Tracking isn&#39;t turned on again: see
+        <p>When the connection drops, commands waiting for a reply fail at once, such as
+        with <code>ServerTerminatedConnection</code>. They may have run on the server. The client
+        connects again, and sends the commands that weren&#39;t sent yet on the new
+        connection. The rest of a <code>send</code> that was partly sent fails.</p>
+        <p>The new connection logs in and selects the database again. It also gets back
+        the name set with <code>client.setname</code> or <code>hello</code>, <code>readonly</code>, and tracking on a
+        RESP3 client. Tracking with RESP2 isn&#39;t turned on again: see
         <a href="subscribing.html#knowing-when-keys-change">Knowing when keys change</a>.</p>
-        <p>If the client can&#39;t reach the server, or with <code>toNodes</code> any of its servers, it
-        waits before trying again: 100 milliseconds at first, then twice as long each
-        time, up to 5 seconds. While it waits, commands fail at once with
-        <code>ServerUnavailable</code>, whose <code>cause</code> says why the last attempt failed, such as the
-        connection being refused or the TLS handshake failing. While it&#39;s connecting,
-        commands wait for the connection, up to their timeout. Once a server answers one
-        of your commands again, the next wait is short again. Each wait is cut by up to
-        half at random, so that many clients don&#39;t all reconnect at the same moment. To
-        wait differently, pass a <code>Reconnect</code> with the first and the longest wait. The
-        first has to be more than 0, and the longest at least the first, or <code>Reconnect</code>
-        throws an <code>IllegalArgumentException</code>:</p>
+        <p>If the server can&#39;t be reached, the client waits before trying again: 100
+        milliseconds at first, twice as long each time, up to 5 seconds. Meanwhile,
+        commands fail at once with <code>ServerUnavailable</code>. To wait differently, pass a
+        <code>Reconnect</code> with the first and the longest wait:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">scala</span><span>.</span><span class="identifier">concurrent</span><span>.</span><span class="identifier">duration</span><span>.*
 
@@ -359,13 +396,10 @@
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">patient</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
   </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">reconnect</span><span> = </span><span class="type-name">Reconnect</span><span>(</span><span class="number-literal">500</span><span>.</span><span class="identifier">millis</span><span>, </span><span class="number-literal">30</span><span>.</span><span class="identifier">seconds</span><span>))</span></code></pre>
-        <p>The client also reconnects when the server stops replying: once a reply is late
-        by more than its <code>send</code>&#39;s timeout, the client drops the connection and opens a
-        new one.</p>
-        <p>Connecting to a server gives up after 10 seconds, so a server that doesn&#39;t
-        answer doesn&#39;t hold the client up: commands then fail with <code>ServerUnavailable</code>,
-        whose <code>cause</code> is <code>ConnectTimedOut</code>. To choose another limit, pass
-        <code>connectTimeout</code>:</p>
+        <p>The client also reconnects when the server stops replying for longer than a
+        <code>send</code>&#39;s timeout.</p>
+        <p>Connecting gives up after 10 seconds, and commands then fail with
+        <code>ServerUnavailable</code>. To choose another limit, pass <code>connectTimeout</code>:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">scala</span><span>.</span><span class="identifier">concurrent</span><span>.</span><span class="identifier">duration</span><span>.*
 
@@ -374,18 +408,16 @@
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] = </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">connectTimeout</span><span> = </span><span class="number-literal">2</span><span>.</span><span class="identifier">seconds</span><span>)</span></code></pre>
-        <p>Each connection also asks the system for an 8 MiB buffer to hold replies until
-        they&#39;re read. Pass <code>receiveBufferSizeBytes</code> to choose another size. On
-        Scala.js, Node.js chooses the size, and this setting is ignored.</p>
+        <p>To change the 8 MiB buffer that holds replies, pass <code>receiveBufferSizeBytes</code>.
+        On Scala.js, Node.js chooses it.</p>
         
         <h2 id="loops" class="section"><a class="anchor-link left" href="#loops"><i class="icofont-laika link">&#xef71;</i></a>Loops</h2>
-        <p>Some commands are meant to be sent again and again. SCAN replies with a cursor
-        to send back until the server is done, XRANGE reads a stream a page at a time,
-        and XREAD can follow a stream as entries are added. For these there are loops:
-        <code>scanAll</code>, <code>hscanAll</code>, <code>hscannovaluesAll</code>, <code>sscanAll</code>, <code>zscanAll</code>,
-        <code>zscannoscoresAll</code>, <code>xrangeAll</code> and <code>xrevrangeAll</code>, and, among the blocking
-        commands, <code>blocking.xreadFollow</code> and <code>blocking.xreadgroupFollow</code>. <code>stream</code> runs
-        a loop and gives you its values as a <code>Stream</code>:</p>
+        <p>Some commands are sent again and again: <code>SCAN</code> until the server is done,
+        <code>XRANGE</code> a page at a time, and <code>XREAD</code> to follow a stream. For these there are
+        loops: <code>scanAll</code>, <code>hscanAll</code>, <code>hscannovaluesAll</code>, <code>sscanAll</code>, <code>zscanAll</code>,
+        <code>zscannoscoresAll</code>, <code>xrangeAll</code>, <code>xrevrangeAll</code>, <code>blocking.xreadFollow</code> and
+        <code>blocking.xreadgroupFollow</code>. <code>stream</code> runs one and gives you its values as a
+        <code>Stream</code>:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 </span><span class="keyword">import</span><span> </span><span class="identifier">fs2</span><span>.</span><span class="type-name">Stream</span><span>
 
@@ -396,12 +428,12 @@
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">userKeys</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">Stream</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">Key</span><span>] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">stream</span><span>(</span><span class="identifier">scanAll</span><span>(</span><span class="string-literal">&quot;user:*&quot;</span><span>))</span></code></pre>
-        <p>Each command is sent once the reply to the one before it is in. A failed
-        command fails the stream. Each command gets the same timeout as a <code>send</code>, or the
-        one you pass after the loop.</p>
-        <p>To make your own loop, give <code>Loop</code> where to start, the command to send from
-        there, and what to do with the reply: the values it gives, and where to go next,
-        or <code>None</code> to stop. This one reads a list 100 items at a time:</p>
+        <p>Each command waits for the reply to the one before. A failed command fails the
+        stream. Each command gets the default timeout, or the one you pass after the
+        loop.</p>
+        <p>To make your own, give <code>Loop</code> where to start, the command to send, and what to
+        do with the reply: its values, and where to go next, or <code>None</code> to stop. This
+        one reads a list 100 items at a time:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
@@ -411,9 +443,8 @@
   }</span></code></pre>
         
         <h2 id="blocking-commands" class="section"><a class="anchor-link left" href="#blocking-commands"><i class="icofont-laika link">&#xef71;</i></a>Blocking commands</h2>
-        <p>Blocking commands, under <code>blocking</code>, wait on the server for something to
-        happen. The client adds that wait to the <code>send</code>&#39;s timeout, so <code>blpop</code> with 30
-        seconds and the default timeout can take up to 50 seconds:</p>
+        <p>Commands under <code>blocking</code> wait on the server for something to happen. Their
+        wait is added to the timeout, so <code>blpop</code> with 30 seconds can take up to 50:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
@@ -426,24 +457,18 @@
 </span><span class="comment">// the wait is in seconds and can have a fraction, so it&#39;s written 30.0: None if no job came in that time
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">nextJob</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">KV</span><span>[</span><span class="type-name">String</span><span>]]]] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">blocking</span><span>.</span><span class="identifier">blpop</span><span>[</span><span class="type-name">String</span><span>](</span><span class="identifier">jobs</span><span>, </span><span class="number-literal">30.0</span><span>))</span></code></pre>
-        <p>The wait is at least 0.002 seconds and at most 4294967, about 50 days: 0 would
-        mean for as long as it takes, and KeyDB and Dragonfly wait for as long as it
-        takes on less.</p>
-        <p>A few other commands wait on the server too, and get their wait added the same
-        way, such as <code>WAIT</code>, <code>MIGRATE</code> and <code>CLUSTER SETSLOT</code>. <code>SHUTDOWN</code> gets 10 seconds,
-        as long as a server waits for its replicas unless set otherwise with
-        <code>shutdown-timeout</code>: if yours waits longer, give <code>SHUTDOWN</code> a longer timeout.</p>
-        <p>While one waits, it holds the client&#39;s connection: commands sent after it on the
-        same client, from anywhere in your program, only get their replies once it&#39;s
-        done, and may time out first. Give blocking commands, and loops that follow
-        streams, a client of their own.</p>
+        <p>The wait is from 0.002 seconds to 4294967 seconds, about 50 days. To wait with
+        no limit, see <a href="#waiting-for-as-long-as-it-takes">below</a>.</p>
+        <p><code>WAIT</code>, <code>MIGRATE</code> and <code>CLUSTER SETSLOT</code> get their wait added too. <code>SHUTDOWN</code>
+        gets 10 seconds: if your server waits longer for its replicas, give it a longer
+        timeout.</p>
+        <p>While a command waits, the other commands on that client wait too, and may time
+        out. Give blocking commands, and loops that follow streams, a client of their
+        own.</p>
         
         <h3 id="waiting-for-as-long-as-it-takes" class="section"><a class="anchor-link left" href="#waiting-for-as-long-as-it-takes"><i class="icofont-laika link">&#xef71;</i></a>Waiting for as long as it takes</h3>
-        <p>To wait with no limit, use a dedicated client and the commands under
-        <code>blocking.forever</code>. A dedicated client sends one command at a time, each once
-        the one before it has returned, so it&#39;s meant for one caller: a command&#39;s
-        timeout only starts once its turn comes. Besides those commands, it sends any
-        other:</p>
+        <p>Use the commands under <code>blocking.forever</code>, on a dedicated client. It sends one
+        command at a time, so it&#39;s for one caller. It sends other commands too:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
@@ -456,29 +481,24 @@
 </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">dedicated</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>).</span><span class="identifier">use</span><span> { </span><span class="identifier">client</span><span> =&gt;
   </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">blocking</span><span>.</span><span class="identifier">forever</span><span>.</span><span class="identifier">blpop</span><span>[</span><span class="type-name">String</span><span>](</span><span class="identifier">jobs</span><span>)).</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">job</span><span> =&gt; </span><span class="type-name">IO</span><span>.</span><span class="identifier">println</span><span>(</span><span class="identifier">job</span><span>))
 }</span></code></pre>
-        <p>A command that waits for as long as it takes has no timeout. Cancel it to stop
-        waiting: as the server is still waiting on it, the client closes the connection,
-        and the next command connects again. The shared client from <code>to</code> doesn&#39;t
-        compile with these commands.</p>
-        <p>The server may have run a command as you cancel it. A pop, such as <code>blpop</code>, can
-        then have taken an item off the list that its reply would have brought you, and
-        that item is lost. If items mustn&#39;t be lost, move them to a list of your own
-        with <code>blmove</code> instead, and take them off that list once they&#39;re done.</p>
-        <p>If the server goes away without closing the connection, as when its machine
-        loses power, a command with no timeout only fails once the operating system
-        gives up on the connection. Its keep-alive checks take about two hours by
-        default on Linux and macOS.</p>
+        <p>These commands have no timeout. To stop waiting, cancel the command: the client
+        closes the connection, and the next command opens a new one. The client from
+        <code>to</code> doesn&#39;t compile with them.</p>
+        <p>A pop such as <code>blpop</code> that&#39;s cancelled can lose its item. If items mustn&#39;t be
+        lost, move them to a list of your own with <code>blmove</code>, and remove them once
+        they&#39;re done.</p>
+        <p>If the server&#39;s machine goes away without closing the connection, the command
+        only fails when the system gives up on the connection: after about two hours on
+        Linux and macOS.</p>
         
         <h2 id="logging" class="section"><a class="anchor-link left" href="#logging"><i class="icofont-laika link">&#xef71;</i></a>Logging</h2>
         <p>The client logs through <a href="https://github.com/laserdisc-io/log-effect">log-effect</a>.
-        To see its logs, put a <code>LogWriter</code> in implicit scope, for example
-        <code>SyncLogWriter.consoleLogUpToLevel(LogLevels.Info)</code>. Without one, the client
-        doesn&#39;t log.</p>
-        <p>At info and above, the client logs its connections and their failures. At
-        trace, it also logs each command it sends and each reply it gets, but only the
-        command&#39;s name and how many arguments it has, and the kind and size of the
-        reply, or an error&#39;s message: never their values, which can be passwords or
-        your data.</p>
+        To see its logs, put a <code>LogWriter</code> in implicit scope, such as
+        <code>SyncLogWriter.consoleLogUpToLevel(LogLevels.Info)</code>. Without one, it logs
+        nothing.</p>
+        <p>At info, it logs its connections and their failures. At trace, it also logs
+        each command&#39;s name and each reply&#39;s kind and size, but never their values,
+        which can be passwords or your data.</p>
 
         
 <hr class="footer-rule"/>

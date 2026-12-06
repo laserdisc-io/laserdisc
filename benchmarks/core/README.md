@@ -7,10 +7,9 @@ commands, and reading replies from bytes.
 | --- | --- |
 | `ProtocolBenchStr` | Encoding a command with a few arguments, and decoding its simple string reply |
 | `ProtocolBenchArr` | Decoding array replies, with and without nils, nested, and as pairs |
-| `RESPBench` | Encoding and decoding each kind of reply |
-| `RESPFrameBench` | Finding where each reply ends in the bytes that arrive, including large ones |
+| `RESPBench` | Writing and reading a status, an error, a number and a long string |
+| `RESPReaderBench` | Reading replies from the bytes that arrive, at once or in chunks, with arrays nested up to five deep |
 | `RESPParamWriteBench` | Turning a command's arguments into strings |
-| `UTF8EncodingBench` | Encoding and decoding UTF-8 text, compared with the JDK's own |
 
 To run one, from the repository's root:
 

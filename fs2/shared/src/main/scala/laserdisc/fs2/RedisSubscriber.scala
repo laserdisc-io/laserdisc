@@ -22,9 +22,9 @@
 package laserdisc
 package fs2
 
-import _root_.fs2.Stream
+import _root_.fs2.{Chunk, Pull, Stream}
 import _root_.fs2.io.net.{Network, Socket}
-import cats.effect.std.Queue as CatsQueue
+import cats.effect.std.{Mutex, Queue as CatsQueue}
 import cats.effect.syntax.all.*
 import cats.effect.{Async, Deferred, Ref, Resource}
 import cats.syntax.all.*
@@ -161,26 +161,56 @@ object RedisSubscriber {
       for {
         socketAddress <- Resource.eval(address.toSocketAddress[F])
         socket        <- RedisChannel.connectedSocket(socketAddress, receiveBufferSizeBytes, secure = secure(address))
-        replies       <- Resource.eval(CatsQueue.bounded[F, Either[Throwable, RESP]](queueSize))
+        replies       <- Resource.eval(CatsQueue.bounded[F, Either[Throwable, Chunk[RESP]]](queueSize))
+        unread        <- Resource.eval(Ref.of[F, Chunk[RESP]](Chunk.empty))
+        refilling     <- Resource.eval(Mutex[F])
         heard         <- Resource.eval(Ref.of[F, Boolean](true))
         blocked       <- Resource.eval(Ref.of[F, Boolean](false))
-        // a full queue holds up reading, so while it's full the server isn't expected to be heard
+        // what one read brings is queued together. A full queue holds up reading, so while it's full the server isn't expected to be heard
         // the socket failing, as when the server resets the connection, ends it as the server closing it does
-        _ <- (socket.reads.through(RedisChannel.impl.receiveResp).attempt.map(_.leftMap(RedisClient.impl.terminated(address))) ++
-          Stream.emit(Left(ServerTerminatedConnection(address))))
+        _ <- (RedisChannel.impl
+          .reads(socket)
+          .through(RedisChannel.impl.receiveResp)
+          .chunks
+          .attempt
+          .map(_.leftMap(RedisClient.impl.terminated(address))) ++ Stream.emit(Left(ServerTerminatedConnection(address))))
           .evalMap {
-            case Right(reply) if feed.keptAlive && Feed.isPong(reply) => heard.set(true)
-            case reply => heard.set(true) >> (blocked.set(true) >> replies.offer(reply)).guarantee(blocked.set(false))
+            case Right(read) =>
+              val kept = if (feed.keptAlive) read.filter(reply => !Feed.isPong(reply)) else read
+              heard.set(true) >> queue(replies, blocked, Right(kept)).unlessA(kept.isEmpty)
+            case failed => heard.set(true) >> queue(replies, blocked, failed)
           }
           .compile
           .drain
           .background
+        // one reply: the next of the read taken last, or else the first of the next read, waiting for it with wait. Only one run takes a
+        // read at a time, so that the replies keep their order
+        reply = (wait: F[Either[Throwable, Chunk[RESP]]]) => {
+          def next: F[Either[Throwable, RESP]] =
+            unread.modify(left => if (left.isEmpty) left -> None else left.drop(1) -> left.head).flatMap {
+              case Some(reply) => Async[F].pure(Right(reply))
+              case None        =>
+                refilling.lock
+                  .surround(unread.get.flatMap { left =>
+                    if (left.nonEmpty) Async[F].pure(Option.empty[Throwable])
+                    else
+                      Async[F].uncancelable { poll =>
+                        poll(wait).flatMap {
+                          case Right(read)   => unread.set(read).as(Option.empty[Throwable])
+                          case Left(failure) => Async[F].pure(Option(failure))
+                        }
+                      }
+                  })
+                  .flatMap(_.fold(next)(failure => Async[F].pure(Left(failure))))
+            }
+          next
+        }
         write = (commands: List[RESP]) => Stream.emits(commands).through(RedisChannel.impl.send(socket.write)).compile.drain
         // the feed's command is sent once the server has agreed to what comes before it, so that it never runs as a user it didn't log in
         confirmed <- Resource.eval(
-          (write(before) >> confirm(address, replies, before.size, Set.empty, feed, Vector.empty, Vector.empty))
+          (write(before) >> confirm(address, reply(replies.take), before.size, Set.empty, feed, Vector.empty, Vector.empty))
             .flatMap { case (answers, _) =>
-              write(List(feed.command)) >> confirm(address, replies, 0, feed.confirmations, feed, answers, Vector.empty)
+              write(List(feed.command)) >> confirm(address, reply(replies.take), 0, feed.confirmations, feed, answers, Vector.empty)
             }
             .timeoutTo(
               confirmationTimeout,
@@ -199,37 +229,55 @@ object RedisSubscriber {
         // closing the subscriber ends every run, those waiting for a message included, as nothing more will come. It comes first among
         // what's closed, so a run sees it before the connection's end
         _ <- Resource.onFinalize(ended.complete(ClientTerminated).void)
-        // the stream may be run more than once: what came during confirmation goes to the first run only, and each message is taken from
-        // the queue on its own, so that a run stopping early leaves the next ones there. The connection's failure comes after the messages
-        // before it; the run that takes it ends the others, and every run after them fails with it, as nothing more will come
-        next = Async[F].race(ended.get, replies.take).flatMap {
-          case Right(Left(failure)) => ended.complete(failure) >> ended.get.flatMap(Async[F].raiseError[RESP])
-          case Right(Right(reply))  => reply.pure[F]
-          case Left(failure)        => Async[F].raiseError[RESP](failure)
+        // the stream may be run more than once: what came during confirmation goes to the first run only, and each message is taken on its
+        // own, so that a run stopping early leaves the next ones there. The connection's failure comes after the messages before it; the run
+        // that takes it ends the others, and every run after them fails with it, as nothing more will come
+        waiting = replies.tryTake.flatMap {
+          case Some(read) => Async[F].pure(read)
+          case None       => Async[F].race(ended.get, replies.take).map(_.fold(Left(_), identity))
+        }
+        next = ended.tryGet.flatMap {
+          case Some(failure) => Async[F].raiseError[RESP](failure)
+          case None          =>
+            reply(waiting).flatMap {
+              case Right(reply)  => Async[F].pure(reply)
+              case Left(failure) => ended.complete(failure) >> ended.get.flatMap(Async[F].raiseError[RESP])
+            }
         }
         // a shard channel's subscription the cluster ended, moving its slot, ends every run, unless the stream goes on with moving
         messages = {
-          def from: Stream[F, Either[Unreadable, A]] =
-            Stream.eval(next).flatMap { reply =>
+          def from: Pull[F, Either[Unreadable, A], Unit] =
+            Pull.eval(next).flatMap { reply =>
               (feed.moved(reply), moving) match {
-                case (Some(channel), Some(goOn)) => goOn(channel, reply)
+                case (Some(channel), Some(goOn)) => goOn(channel, reply).pull.echo
                 case (Some(channel), None)       =>
-                  Stream.eval(ended.complete(ShardChannelMoved(channel))) >> Stream.raiseError[F](ShardChannelMoved(channel))
-                case (None, _) => Stream.fromEither[F](feed.received(reply)).flatMap(Stream.fromOption[F](_)) ++ from
+                  Pull.eval(ended.complete(ShardChannelMoved(channel))) >> Pull.raiseError[F](ShardChannelMoved(channel))
+                case (None, _) =>
+                  feed.received(reply) match {
+                    case Left(failure)   => Pull.raiseError[F](failure)
+                    case Right(received) => received.fold(from)(Pull.output1(_) >> from)
+                  }
               }
             }
-          from
+          from.stream
         }
       } yield confirmed._1 -> Stream.eval(ended.tryGet).flatMap {
         case Some(failure) => Stream.raiseError[F](failure)
         case None          => Stream.eval(early.getAndSet(Vector.empty)).flatMap(Stream.emits) ++ messages
       }
 
+    private def queue(
+        replies: CatsQueue[F, Either[Throwable, Chunk[RESP]]],
+        blocked: Ref[F, Boolean],
+        read: Either[Throwable, Chunk[RESP]]
+    ): F[Unit] =
+      (blocked.set(true) >> replies.offer(read)).guarantee(blocked.set(false))
+
     // what arrives while the rest is being confirmed is kept for the stream. An error to what's sent before the feed's command, as to
     // AUTH, means the server refused to set up the connection
     private def confirm[A](
         address: RedisAddress,
-        replies: CatsQueue[F, Either[Throwable, RESP]],
+        nextReply: F[Either[Throwable, RESP]],
         before: Int,
         pending: Set[String],
         feed: Feed[A],
@@ -238,19 +286,19 @@ object RedisSubscriber {
     ): F[(Vector[RESP], Vector[Either[Unreadable, A]])] =
       if (before == 0 && pending.isEmpty) (answers -> early).pure[F]
       else
-        replies.take.flatMap {
+        nextReply.flatMap {
           case Left(failure)                   => Async[F].raiseError[(Vector[RESP], Vector[Either[Unreadable, A]])](failure)
           case Right(error: Err) if before > 0 =>
             Async[F].raiseError[(Vector[RESP], Vector[Either[Unreadable, A]])](ConnectionSetupRefused(address, error))
           case Right(error: Err)          => Async[F].raiseError[(Vector[RESP], Vector[Either[Unreadable, A]])](error)
-          case Right(reply) if before > 0 => confirm(address, replies, before - 1, pending, feed, answers :+ reply, early)
+          case Right(reply) if before > 0 => confirm(address, nextReply, before - 1, pending, feed, answers :+ reply, early)
           case Right(reply)               =>
             feed.confirmed(reply) match {
-              case Some(name) => confirm(address, replies, before, pending - name, feed, answers, early)
+              case Some(name) => confirm(address, nextReply, before, pending - name, feed, answers, early)
               case None       =>
                 Async[F]
                   .fromEither(feed.received(reply))
-                  .flatMap(a => confirm(address, replies, before, pending, feed, answers, early ++ a))
+                  .flatMap(a => confirm(address, nextReply, before, pending, feed, answers, early ++ a))
             }
         }
   }

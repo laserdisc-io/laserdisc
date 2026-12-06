@@ -31,7 +31,7 @@ import redis.clients.jedis.UnifiedJedis
 @Measurement(iterations = 5, time = 2)
 abstract class ClientBench {
 
-  @Param(Array("laserdisc", "lettuce", "jedis", "glide", "redis4cats"))
+  @Param(Array("laserdisc", "lettuce", "jedis", "glide", "redis4cats", "rediculous"))
   var client: String = null
 
   @Param(Array("2", "3"))

@@ -25,11 +25,10 @@ val V = new {
   val `munit-scalacheck`     = "1.3.1"
   val `parallel-collections` = "1.3.0"
   val redis4Cats             = "2.0.6"
+  val rediculous             = "0.6.0"
   val refined                = "0.11.4"
   val scalacheck             = "1.20.0"
   val `scodec-bits`          = "1.2.5"
-  val `scodec-core_scala2`   = "1.11.11"
-  val `scodec-core_scala3`   = "2.3.3"
   val shapeless              = "2.3.13"
   val iron                   = "3.4.1"
   val slf4j                  = "2.0.20"
@@ -310,10 +309,9 @@ lazy val core = laserdiscCrossModule("core", CrossType.Full)
     ),
     libraryDependencies ++= {
       if (tlIsScala3.value)
-        Seq("org.scodec" %%% "scodec-core" % V.`scodec-core_scala3`, "io.github.iltotore" %%% "iron" % V.iron)
+        Seq("io.github.iltotore" %%% "iron" % V.iron)
       else
         Seq(
-          "org.scodec"   %%% "scodec-core"        % V.`scodec-core_scala2`,
           "com.chuusai"  %%% "shapeless"          % V.shapeless,
           "eu.timepit"   %%% "refined"            % V.refined,
           "org.scala-lang" % "scala-reflect"      % scalaVersion.value,
@@ -351,7 +349,6 @@ lazy val fs2 = laserdiscCrossModule("fs2", CrossType.Full)
     libraryDependencies ++= Seq(
       "co.fs2"        %%% "fs2-core"          % V.fs2,
       "co.fs2"        %%% "fs2-io"            % V.fs2,
-      "co.fs2"        %%% "fs2-scodec"        % V.fs2,
       "io.laserdisc"  %%% "log-effect-fs2"    % V.`log-effect`,
       "org.typelevel" %%% "cats-core"         % V.cats,
       "org.typelevel" %%% "cats-effect"       % V.`cats-effect`,
@@ -429,6 +426,9 @@ lazy val `fs2-bench` = project
   .enablePlugins(JmhPlugin, NoPublishPlugin)
   .settings(commonSettings)
   .settings(
+    // rediculous isn't published for 2.12
+    crossScalaVersions := Seq(scala_213, scala_3),
+    scalaVersion       := scala_213,
     libraryDependencies ++= Seq(
       "ch.qos.logback"          % "logback-classic"         % V.logback,
       "dev.profunktor"         %% "redis4cats-effects"      % V.redis4Cats,
@@ -437,6 +437,7 @@ lazy val `fs2-bench` = project
       ("io.valkey"              % "valkey-glide"            % V.glide).classifier(glideClassifier),
       "org.slf4j"               % "slf4j-api"               % V.slf4j,
       "redis.clients"           % "jedis"                   % V.jedis,
+      "io.chrisdavenport"      %% "rediculous"              % V.rediculous,
       "org.scala-lang.modules" %% "scala-collection-compat" % V.`collection-compat`
     )
   )

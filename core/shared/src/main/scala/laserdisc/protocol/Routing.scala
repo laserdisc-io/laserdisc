@@ -32,10 +32,11 @@ private[laserdisc] object Routing {
 
   /** The slot of a key: the CRC16 of its bytes, or of those between its first `{` and the first `}` after it when there are some */
   final def slot(key: ByteVector): Int = {
-    val open  = key.indexOfSlice(OpenBrace)
-    val close = if (open < 0) -1L else key.drop(open + 1).indexOfSlice(CloseBrace)
-    val tag   = if (close > 0) key.slice(open + 1, open + 1 + close) else key
-    crc16(tag) & (Slots - 1)
+    val bytes = key.toArrayUnsafe
+    val open  = indexOf(bytes, OpenBrace, 0)
+    val close = if (open < 0) -1 else indexOf(bytes, CloseBrace, open + 1)
+    val crc   = if (close > open + 1) crc16(bytes, open + 1, close) else crc16(bytes, 0, bytes.length)
+    crc & (Slots - 1)
   }
 
   /** What a command's keys are, from what COMMAND INFO says of it and of its subcommands */
@@ -83,7 +84,11 @@ private[laserdisc] object Routing {
   final def commands(reply: RESP, speaking: RESPVersion): Maybe[Seq[Option[Command]]] = {
     def as[S, I](read: Read[S, Seq[Option[I]]])(command: I => Command)(implicit S: RESPSub[S]): () => Maybe[Seq[Option[Command]]] =
       () => RESPRead.instance(read).read(reply).map(_.map(_.map(command)))
-    def withSpecifications(info: CommandInfo7_0)            = Command(keys(info, _), everyNode(info, _))
+    // a command without subcommands is meant for every node or not whatever it's sent with
+    def withSpecifications(info: CommandInfo7_0) = {
+      val always = everyNode(info, IndexedSeq.empty)
+      Command(keys(info, _), if (info.subcommands.isEmpty) _ => always else everyNode(info, _))
+    }
     def byPositions(trusted: Boolean)(info: CommandInfo6_2) = Command(keys(info, _, trusted), _ => None)
     val attempts                                            = speaking match {
       case _: RESPVersion.RESP2 =>
@@ -140,7 +145,7 @@ private[laserdisc] object Routing {
 
   // the subcommand's information when the command has subcommands and the second word names one, as OBJECT ENCODING
   private def subcommand(info: CommandInfo7_0, words: IndexedSeq[Bulk]): CommandInfo7_0 =
-    if (words.size < 2) info
+    if (words.size < 2 || info.subcommands.isEmpty) info
     else {
       val name = s"${info.name}|${words(1).value}"
       info.subcommands.find(_.name.equalsIgnoreCase(name)).getOrElse(info)
@@ -188,8 +193,14 @@ private[laserdisc] object Routing {
     if (step <= 0 || first < 1) Nil
     else (first to last by step).takeWhile(_ < words.size).map(words).toList
 
-  private val OpenBrace  = ByteVector('{'.toByte)
-  private val CloseBrace = ByteVector('}'.toByte)
+  private final val OpenBrace  = '{'.toByte
+  private final val CloseBrace = '}'.toByte
+
+  private def indexOf(bytes: Array[Byte], byte: Byte, from: Int): Int = {
+    var at = from
+    while (at < bytes.length && bytes(at) != byte) at += 1
+    if (at < bytes.length) at else -1
+  }
 
   // CRC16-CCITT (XMODEM), as Redis Cluster's
   private val Table: Array[Int] = Array.tabulate(256) { byte =>
@@ -197,8 +208,13 @@ private[laserdisc] object Routing {
       if ((crc & 0x8000) != 0) ((crc << 1) ^ 0x1021) & 0xffff else (crc << 1) & 0xffff
     }
   }
-  private def crc16(bytes: ByteVector): Int =
-    bytes.foldLeft(0) { (crc, byte) =>
-      ((crc << 8) ^ Table(((crc >> 8) ^ byte) & 0xff)) & 0xffff
+  private def crc16(bytes: Array[Byte], from: Int, until: Int): Int = {
+    var crc = 0
+    var at  = from
+    while (at < until) {
+      crc = ((crc << 8) ^ Table(((crc >> 8) ^ bytes(at)) & 0xff)) & 0xffff
+      at += 1
     }
+    crc
+  }
 }

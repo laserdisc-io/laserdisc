@@ -25,10 +25,9 @@ package fs2
 import scala.annotation.nowarn
 
 import _root_.fs2.{Chunk, CompositeFailure, Pipe, Stream}
-import _root_.fs2.interop.scodec.CodecError
 import _root_.fs2.io.net.Network
 import cats.data.NonEmptySet
-import cats.effect.kernel.{Deferred, Ref, Temporal}
+import cats.effect.kernel.{Deferred, Poll, Ref, Temporal}
 import cats.effect.syntax.all.*
 import cats.effect.std.{Mutex, Queue, Random}
 import cats.effect.{Async, Concurrent, Fiber, Resource}
@@ -158,12 +157,15 @@ object RedisClient {
         notices: Option[Invalidations[F]],
         kept: impl.Kept
     ): Resource[F, impl.Connection[F]] = {
-      def redisChannel(address: RedisAddress, onConnected: F[Unit]): Pipe[F, RESP, RESP] =
-        stream =>
-          Stream.eval(address.toSocketAddress).flatMap { socketAddress =>
+      def redisChannel(
+          address: RedisAddress,
+          onConnected: F[Unit]
+      ): ((Chunk[RESP] => F[Unit]) => F[Unit], Chunk[RESP] => F[Unit]) => F[Unit] =
+        (sending, answer) =>
+          address.toSocketAddress.flatMap { socketAddress =>
             val secure = (socket: _root_.fs2.io.net.Socket[F]) =>
               tls.fold(Resource.pure[F, _root_.fs2.io.net.Socket[F]](socket))(_.secure(socket, address.host.value))
-            stream.through(RedisChannel(socketAddress, receiveBufferSizeBytes, connectTimeout, onConnected, secure))
+            RedisChannel(socketAddress, receiveBufferSizeBytes, connectTimeout, onConnected, secure)(sending, answer)
           }
 
       impl.connection(redisChannel, addresses, impl.setup(credentials, database, speaking), reconnect, speaking, notices, kept)
@@ -200,6 +202,10 @@ object RedisClient {
 
     private[fs2] def dueBy(now: FiniteDuration, timeout: FiniteDuration): FiniteDuration = upToNever(now, timeout)
 
+    // fa, or orElse once due, a time of the monotonic clock, has passed
+    private[fs2] def until[F[_]: Temporal, A](fa: F[A], due: FiniteDuration, orElse: F[A]): F[A] =
+      if (due >= never) fa else Temporal[F].monotonic.flatMap(now => within(fa, (due - now) max Duration.Zero, orElse))
+
     // what ends a connection closed to stop a command waiting on the server, which isn't a failure of the connection
     private[fs2] object ConnectionReset
         extends RuntimeException("Connection closed to stop a command waiting on the server", null, true, false)
@@ -226,14 +232,16 @@ object RedisClient {
       def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]]
     }
 
-    // what a client is built with, for its primaries and a client of one node, which is released with it
+    // what a client is built with, for its primaries and a client of one node, which is released with it and keeps its timeouts with the
+    // same timer
     private[fs2] trait Routed[F[_]] {
       def nodes: ClusterRouter.Nodes[F]
       def released: Ref[F, Boolean]
+      def timeouts: Timeouts[F]
     }
 
     // once released, the client refuses new commands. One made of a connection alone, as for a test, has no nodes but that one
-    def mkClient[F[_]: Concurrent, V <: RESPVersion](establishedConn: Connection[F]): Resource[F, RedisClient[F] { type Speaks = V }] =
+    def mkClient[F[_]: Temporal, V <: RESPVersion](establishedConn: Connection[F]): Resource[F, RedisClient[F] { type Speaks = V }] =
       mkClientOf[F, V](alone(establishedConn), establishedConn.invalidations)
 
     private def alone[F[_]: Concurrent](establishedConn: Connection[F]): ClusterRouter.Nodes[F] =
@@ -245,54 +253,61 @@ object RedisClient {
       }
 
     // a client whose batches go through nodes: a connection's queue, or a cluster's router
-    def mkClientOf[F[_]: Concurrent, V <: RESPVersion](
+    def mkClientOf[F[_]: Temporal, V <: RESPVersion](
         nodes: ClusterRouter.Nodes[F],
         invalidations: Stream[F, Either[Unreadable, Invalidation]]
     ): Resource[F, RedisClient[F] { type Speaks = V }] =
-      Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map(released => client[F, V](released, nodes, nodes.offer, invalidations))
+      (Resource.make(Ref.of[F, Boolean](false))(_.set(true)), Timeouts[F]).mapN { (released, timeouts) =>
+        client[F, V](released, nodes, nodes.offer, invalidations, timeouts)
+      }
 
     // a client of the batches offer takes, until released: of every node, or of one, which has no invalidations
     private[fs2] def client[F[_]: Concurrent, V <: RESPVersion](
         releasedWith: Ref[F, Boolean],
         routed: ClusterRouter.Nodes[F],
         offer: Batch[F] => F[Unit],
-        invalidations: Stream[F, Either[Unreadable, Invalidation]]
+        invalidations: Stream[F, Either[Unreadable, Invalidation]],
+        timedWith: Timeouts[F]
     ): RedisClient[F] { type Speaks = V } =
       new RedisClient[F] with Pushes[F] with Routed[F] {
         override type Speaks = V
         override final def nodes: ClusterRouter.Nodes[F]                                  = routed
         override final def released: Ref[F, Boolean]                                      = releasedWith
+        override final def timeouts: Timeouts[F]                                          = timedWith
+        private val timedOffer: Batch[F] => F[Unit]                                       = new TimedOffer(offer, timedWith)
         override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = invalidations
         override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
             implicit @nowarn ev0: Supported[V, In],
             ev1: Handler.Aux[F, Env[F], In, Out]
         ): F[Out] =
-          released.get.ifM(Concurrent[F].raiseError(ClientTerminated), ev1(offer -> timeout, in))
+          released.get.ifM(Concurrent[F].raiseError(ClientTerminated), ev1(timedOffer -> timeout, in))
       }
 
     // a dedicated client takes one command at a time, so a command waiting on the server holds up only its own caller's next one
-    def mkDedicated[F[_]: Concurrent, V <: RESPVersion](
+    def mkDedicated[F[_]: Temporal, V <: RESPVersion](
         establishedConn: Connection[F]
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
       mkDedicatedOf[F, V](alone(establishedConn), establishedConn.invalidations)
 
     // a dedicated client whose commands go through nodes, one at a time
-    def mkDedicatedOf[F[_]: Concurrent, V <: RESPVersion](
+    def mkDedicatedOf[F[_]: Temporal, V <: RESPVersion](
         routed: ClusterRouter.Nodes[F],
         notices: Stream[F, Either[Unreadable, Invalidation]]
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
-      Resource.eval(Mutex[F]).flatMap { mutex =>
+      (Resource.eval(Mutex[F]), Timeouts[F]).tupled.flatMap { case (mutex, timedWith) =>
         Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map { releasedWith =>
           new DedicatedClient[F] with Pushes[F] with Routed[F] {
             override type Speaks = V
             override final def nodes: ClusterRouter.Nodes[F]                                  = routed
             override final def released: Ref[F, Boolean]                                      = releasedWith
+            override final def timeouts: Timeouts[F]                                          = timedWith
+            private val timedOffer: Batch[F] => F[Unit]                                       = new TimedOffer(routed.offer(_), timedWith)
             override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = notices
             override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
                 implicit @nowarn ev0: Supported[V, In],
                 ev1: Handler.Aux[F, Env[F], In, Out]
             ): F[Out] =
-              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(ev1((routed.offer(_)) -> timeout, in)))
+              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(ev1(timedOffer -> timeout, in)))
 
             override final def send[A](forever: Forever[A]): F[Maybe[A]] =
               releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(routed.forever(forever.protocol)))
@@ -322,10 +337,6 @@ object RedisClient {
     }
 
     private final val setupTimeout = 30.seconds
-
-    // the commands that start a feed of messages, which a RedisSubscriber sends, and those that end one
-    private final val feedCommands: Set[String] =
-      Set("SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE", "MONITOR")
 
     // the MULTI that begins a transaction sent with Protocol.multi, told apart from one typed as a plain command
     private final val transactionMulti: Protocol[RESP] = Protocol("MULTI", EmptyTuple).as(using RESPRead.raw)
@@ -383,16 +394,31 @@ object RedisClient {
         case socket if PlatformDependent.socketError(socket)                          => ServerTerminatedConnection(address, Some(socket))
         case both: CompositeFailure if both.all.forall(PlatformDependent.socketError) => ServerTerminatedConnection(address, Some(both))
         case frame: protocol.UnknownBufferState                                       => UnreadableReply(address, frame.getMessage)
-        case decoding: CodecError => UnreadableReply(address, decoding.err.messageWithContext)
-        case other                => other
+        case other                                                                    => other
       }
 
     def refusedForNow(refused: Err): Boolean =
       refused.message == MaxClients ||
         List("LOADING", "BUSY", "MASTERDOWN", "TRYAGAIN").exists(code => refused.message.startsWith(s"$code "))
 
+    // how a connection reaches the server: given what sends the commands, which it gives how to write those that go together, and what
+    // answers each chunk of replies read together, it sends and reads until the server closes the connection, or either fails
+    private[fs2] type Wire[F[_]] =
+      (RedisAddress, F[Unit]) => ((Chunk[RESP] => F[Unit]) => F[Unit], Chunk[RESP] => F[Unit]) => F[Unit]
+
+    // a wire that's a pipe from the commands to the replies, as a test's: the replies are answered as they come out of it. What sends goes
+    // on only once the pipe asks for more commands, so that what the pipe doesn't ask for isn't taken off the queue
+    private[fs2] def piped[F[_]: Concurrent](pipe: (RedisAddress, F[Unit]) => Pipe[F, RESP, RESP]): Wire[F] =
+      (address, onConnected) =>
+        (sending, answer) =>
+          (Queue.synchronous[F, Unit], Queue.synchronous[F, Chunk[RESP]]).flatMapN { (asked, written) =>
+            val commands = Stream.repeatEval(asked.offer(()) >> written.take).unchunks
+            val replies  = commands.through(pipe(address, onConnected)).chunks.foreach(answer).compile.drain
+            Concurrent[F].race(asked.take >> sending(chunk => written.offer(chunk) >> asked.take), replies).void
+          }
+
     def connection[F[_]: Async](
-        redisNetChannel: (RedisAddress, F[Unit]) => Pipe[F, RESP, RESP],
+        redisNetChannel: Wire[F],
         addresses: Seq[RedisAddress],
         setup: List[Protocol[RESP]] = Nil,
         reconnect: Reconnect = Reconnect.default,
@@ -407,8 +433,8 @@ object RedisClient {
         Resource.eval((Queue.bounded[F, Batch[F]](1024), ownNotices).tupled).flatMap { case (queue, notices) =>
           // the requests sent and waiting for their replies, those of a batch the connection went before sending, the address to try
           // next, the number of the current connection, the number of the connection a WATCH last succeeded on, until a transaction or
-          // UNWATCH ends it, the batches to send again, what each new connection is set to again and what the current one was, and the
-          // connection a MULTI typed as a plain command was sent on, until EXEC or DISCARD ends its transaction
+          // UNWATCH ends it, the batches to send again, what each new connection is set to again, and the connection a MULTI typed as a
+          // plain command was sent on, until EXEC or DISCARD ends its transaction
           Resource
             .eval(
               (
@@ -421,7 +447,6 @@ object RedisClient {
                 Ref.of[F, Option[Throwable]](None),
                 Ref.of[F, Option[(Deferred[F, Unit], Deferred[F, Unit])]](None),
                 Ref.of[F, Kept](keptFirst),
-                Ref.of[F, List[Protocol[RESP]]](Nil),
                 Ref.of[F, Option[Long]](None)
               ).tupled
             )
@@ -436,35 +461,34 @@ object RedisClient {
                     stopped,
                     resetting,
                     kept,
-                    setAgain,
                     typedMulti
                   ) =>
                 val log = logSelector.log
 
-                def isTransaction(request: Request[F]): Boolean  = request.protocol.isInstanceOf[Protocol.Multi[?]]
-                def command(request: Request[F]): Option[String] = request.protocol.frames.headOption.collect { case Arr(Bulk(name) :: _) =>
-                  Ascii.upper(name)
-                }
+                def isTransaction(request: Request[F]): Boolean = request.protocol.isInstanceOf[Protocol.Multi[?]]
 
                 // a HELLO asks for the connection's protocol, as one asking for the other would switch the connection to it, and its replies
                 // would no longer be read as they come
                 def framesOf(request: Request[F]): Seq[RESP] =
-                  request.protocol.frames.map {
-                    case Arr(Bulk(name) :: Bulk(_) :: rest) if name.equalsIgnoreCase("HELLO") =>
-                      Arr(Bulk(name) :: Bulk(speaking.number) :: rest)
-                    case frame => frame
-                  }
+                  if (!request.special.contains("HELLO")) request.protocol.frames
+                  else
+                    request.protocol.frames.map {
+                      case Arr(Bulk(name) :: Bulk(_) :: rest) => Arr(Bulk(name) :: Bulk(speaking.number) :: rest)
+                      case frame                              => frame
+                    }
 
                 // replies come in order, so a request isn't due before those sent ahead of it, like a blocking command still waiting
                 def dueAfter(in: Vector[InFlight[F]], due: FiniteDuration): FiniteDuration = in.lastOption.fold(due)(_.due max due)
 
-                def sending(due: FiniteDuration, requests: List[Request[F]]): F[Chunk[RESP]] =
+                def sending(due: FiniteDuration, requests: List[Request[F]], setup: Boolean = false): F[Chunk[RESP]] =
                   if (requests.isEmpty) Chunk.empty[RESP].pure[F]
                   else {
                     val frames = requests.map(framesOf)
                     inFlight.modify { in =>
                       val sent =
-                        requests.zip(frames).map { case (request, fs) => InFlight(request, dueAfter(in, due), fs.size, Vector.empty) }
+                        requests.zip(frames).map { case (request, fs) =>
+                          InFlight(request, dueAfter(in, due), fs.size, Vector.empty, setup)
+                        }
                       (in ++ sent) -> Chunk.from(frames.flatten)
                     }
                   }
@@ -480,8 +504,8 @@ object RedisClient {
                     due: FiniteDuration,
                     sent: Ref[F, Int],
                     request: Request[F]
-                ): Stream[F, RESP] =
-                  Stream.eval(Deferred[F, Boolean]).flatMap { accepted =>
+                )(write: Chunk[RESP] => F[Unit]): F[Unit] =
+                  Deferred[F, Boolean].flatMap { accepted =>
                     val frames = framesOf(request)
                     val multi  = Request[F, RESP](
                       transactionMulti,
@@ -524,16 +548,16 @@ object RedisClient {
                     // the transaction counts as sent once its commands are, or the DISCARD and UNWATCH sent instead of them, in the same
                     // step: until then, the connection going leaves it to be failed with the batch's unsent requests. When MULTI fails,
                     // its caller has heard already
-                    Stream.evalUnChunk(sendingMulti) ++
-                      Stream.eval(accepted.get).flatMap {
+                    sendingMulti.flatMap(write) >>
+                      accepted.get.flatMap {
                         case true =>
-                          Stream.eval(watchedOn.get).flatMap {
+                          watchedOn.get.flatMap {
                             case Some(watched) if watched != connection =>
                               // the caller hears once the server has ended the watch
                               def lost(refusal: Option[WatchCleanupRefused]) =
                                 watchedOn.set(None) >> request.callback(Left(refusal.getOrElse(WatchLost(address))))
                               val cleanup = sending(due, List(ending("DISCARD")(_ => Concurrent[F].unit), ending("UNWATCH")(lost)))
-                              Stream.evalUnChunk((cleanup <* sent.update(_ + 1)).uncancelable)
+                              (cleanup <* sent.update(_ + 1)).uncancelable.flatMap(write)
                             case _ =>
                               val commands =
                                 inFlight
@@ -541,9 +565,9 @@ object RedisClient {
                                     (in :+ InFlight(request, dueAfter(in, due), frames.size, Vector(Str("OK")))) -> Chunk
                                       .from(frames.tail)
                                   )
-                              Stream.evalUnChunk((commands <* sent.update(_ + 1)).uncancelable)
+                              (commands <* sent.update(_ + 1)).uncancelable.flatMap(write)
                           }
-                        case false => Stream.exec(sent.update(_ + 1))
+                        case false => sent.update(_ + 1)
                       }
                   }
 
@@ -554,26 +578,34 @@ object RedisClient {
                     due: FiniteDuration,
                     sent: Ref[F, Int],
                     requests: List[Request[F]]
-                ): Stream[F, RESP] = {
+                )(write: Chunk[RESP] => F[Unit]): F[Unit] = {
                   val (before, rest) = requests.span(request => !isTransaction(request))
-                  Stream.evalUnChunk(
-                    (guarded(address, connection, before).flatMap(sending(due, _)) <* sent.update(_ + before.size)).uncancelable
-                  ) ++ (rest match {
-                    case request :: after =>
-                      transaction(address, connection, due, sent, request) ++ sendAll(address, connection, due, sent, after)
-                    case Nil => Stream.empty
-                  })
+                  (guarded(address, connection, before).flatMap(sending(due, _)) <* sent.update(_ + before.size)).uncancelable
+                    .flatMap(write) >>
+                    (rest match {
+                      case request :: after =>
+                        transaction(address, connection, due, sent, request)(write) >> sendAll(address, connection, due, sent, after)(write)
+                      case Nil => Concurrent[F].unit
+                    })
                 }
 
                 // a transaction typed as plain commands, as at the CLI, is on the connection its MULTI was sent on: once that one's gone, the
                 // server has dropped it, so what's typed until EXEC or DISCARD ends it fails without being sent, instead of running outside
                 // it. A MULTI typed after a WATCH on a connection that's gone fails too, as its transaction would run without the watch. A
-                // command that starts a feed of messages isn't sent either, as its messages would be taken for the replies of others
+                // command that starts a feed of messages isn't sent either, as its messages would be taken for the replies of others. Most
+                // of the time there's no such transaction and none of these commands, and the requests go as they are
                 def guarded(address: RedisAddress, connection: Long, requests: List[Request[F]]): F[List[Request[F]]] =
+                  typedMulti.get.flatMap { multi =>
+                    val asTheyAre = multi.forall(_ == connection) &&
+                      requests.forall(_.special.forall(name => !Request.FeedCommands(name) && name != "MULTI"))
+                    if (asTheyAre) requests.pure[F] else guardedEach(address, connection, requests)
+                  }
+
+                def guardedEach(address: RedisAddress, connection: Long, requests: List[Request[F]]): F[List[Request[F]]] =
                   requests.traverseFilter { request =>
                     (typedMulti.get, watchedOn.get).flatMapN { (multi, watched) =>
-                      val name = command(request)
-                      if (name.exists(feedCommands)) {
+                      val name = request.special
+                      if (name.exists(Request.FeedCommands)) {
                         val asGiven = wordsOf(request.protocol).headOption.getOrElse(name.getOrElse(""))
                         request.callback(Left(FeedCommandRefused(asGiven))).as(Option.empty[Request[F]])
                       } else
@@ -596,22 +628,45 @@ object RedisClient {
                 def unsent(batch: Batch[F], sent: Ref[F, Int]): F[Unit] =
                   sent.get.flatMap(n => unsentRequests.update(_ ++ batch.requests.drop(n)).whenA(n < batch.requests.size))
 
-                // a batch the caller gave up on while it was queued isn't sent. The finalizer covers the claim too, as the stream can be
-                // interrupted once the batch is claimed and before it's sent. Until the connection claims it, the batch has nothing for
+                // a batch the caller gave up on while it was queued isn't sent. The finalizer covers the claim too, as sending can be
+                // cancelled once the batch is claimed and before it's sent. Until the connection claims it, the batch has nothing for
                 // the finalizer to fail: one it doesn't claim is sent again or was given up on
-                def push(address: RedisAddress, connection: Long)(batch: Batch[F]): Stream[F, RESP] =
-                  Stream.eval(Ref.of[F, Int](batch.requests.size)).flatMap { sent =>
-                    Stream
-                      .eval(batch.claim.take.flatTap(sent.set(0).whenA(_)).uncancelable)
-                      .flatMap {
-                        case true =>
-                          Stream
-                            .eval(Temporal[F].monotonic)
-                            .flatMap(now => sendAll(address, connection, dueBy(now, batch.timeout), sent, batch.requests.toList))
-                        case false => Stream.empty
+                def push(address: RedisAddress, connection: Long, write: Chunk[RESP] => F[Unit])(batch: Batch[F]): F[Unit] =
+                  Ref.of[F, Int](batch.requests.size).flatMap { sent =>
+                    batch.claim.take
+                      .flatTap(sent.set(0).whenA(_))
+                      .uncancelable
+                      .flatMap { claimed =>
+                        Temporal[F].monotonic
+                          .flatMap(now => sendAll(address, connection, dueBy(now, batch.timeout), sent, batch.requests.toList)(write))
+                          .whenA(claimed)
                       }
-                      .onFinalize(unsent(batch, sent))
+                      .guarantee(unsent(batch, sent))
                   }
+
+                // the batches taken together go to the server together: each run of those without a transaction is claimed and put in
+                // flight in one step, which can't be stopped half way, so their commands are written at once and none is left unsent. A
+                // batch with a transaction goes on its own, as what follows its MULTI waits for the server's OK
+                def pushAll(address: RedisAddress, connection: Long, write: Chunk[RESP] => F[Unit])(taken: List[Batch[F]]): F[Unit] = {
+                  val (plain, rest) = taken.span(_.requests.forall(request => !isTransaction(request)))
+                  val sentPlain     = if (plain.isEmpty) Concurrent[F].unit else sendPlain(address, connection, plain).flatMap(write)
+                  sentPlain >> (rest match {
+                    case batch :: after => push(address, connection, write)(batch) >> pushAll(address, connection, write)(after)
+                    case Nil            => Concurrent[F].unit
+                  })
+                }
+
+                def sendPlain(address: RedisAddress, connection: Long, batches: List[Batch[F]]): F[Chunk[RESP]] =
+                  Temporal[F].monotonic.flatMap { now =>
+                    batches
+                      .traverse { batch =>
+                        batch.claim.take.flatMap { claimed =>
+                          if (claimed) guarded(address, connection, batch.requests.toList).flatMap(sending(dueBy(now, batch.timeout), _))
+                          else Chunk.empty[RESP].pure[F]
+                        }
+                      }
+                      .map(Chunk.concat(_))
+                  }.uncancelable
 
                 // what a WATCH that succeeded, an UNWATCH and a transaction that ran say about the watched keys, before the caller hears.
                 // WATCH adds keys to those already watched, so the connection the first of them was watched on is kept: watching more
@@ -621,7 +676,7 @@ object RedisClient {
                 def watch(connection: Long, request: Request[F], replies: Vector[RESP]): F[Unit] =
                   if (isTransaction(request)) watchedOn.set(None) >> typedMulti.set(None)
                   else
-                    (command(request), replies.headOption) match {
+                    (request.special, replies.headOption) match {
                       case (Some("MULTI"), Some(Str("OK"))) if !(request.protocol eq transactionMulti) => typedMulti.set(Some(connection))
                       case (Some("WATCH"), Some(Str("OK")))                              => watchedOn.update(_.orElse(Some(connection)))
                       case (Some("UNWATCH"), Some(Str("OK")))                            => watchedOn.set(None)
@@ -634,7 +689,7 @@ object RedisClient {
                 // what a CLIENT TRACKING, READONLY, READWRITE, CLIENT SETNAME and HELLO naming the connection set it to, once the server
                 // has agreed, which a new connection is set to again
                 def keep(request: Request[F], replies: Vector[RESP]): F[Unit] =
-                  kept.update(Kept.after(wordsOf(request.protocol), replies.headOption)).unlessA(isTransaction(request))
+                  kept.update(Kept.after(wordsOf(request.protocol), replies.headOption)).whenA(request.special.exists(Request.KeptCommands))
 
                 def wordsOf(protocol: Protocol[?]): List[String] =
                   protocol.frames.headOption.toList.flatMap {
@@ -642,31 +697,66 @@ object RedisClient {
                     case _             => Nil
                   }
 
-                def isSetup(request: Request[F]): F[Boolean] =
-                  setAgain.get.map(again => setup.exists(_ eq request.protocol) || again.exists(_ eq request.protocol))
-
                 // a request is answered once it has a reply for each frame it sent. Taking it off the requests in flight and answering it
-                // go together, as nothing else would answer it. Says whether the reply was to the connection's setup
-                def receive(connection: Long)(resp: RESP): F[Boolean] =
+                // go together, as nothing else would answer it. The replies read together are taken off together, in order, and those
+                // before a reply nothing was sent for are answered before the connection fails. Says whether any reply wasn't to the
+                // connection's setup
+                def receive(connection: Long)(resps: Chunk[RESP]): F[Boolean] =
                   inFlight
-                    .modify[Either[NoInFlightRequest, (Request[F], Option[Vector[RESP]])]] {
-                      case head +: rest =>
-                        val received = head.replies :+ resp
-                        if (received.size < head.expected) (head.copy(replies = received) +: rest) -> Right(head.request -> None)
-                        else rest                                                                  -> Right(head.request -> Some(received))
-                      case empty => empty -> Left(NoInFlightRequest(resp))
-                    }
-                    .flatMap {
-                      // a reader that throws, as one of the caller's own can, fails only its own request
-                      case Right((request, Some(replies))) =>
-                        val decoded = Either.catchNonFatal(request.protocol.decodeReplies(replies, speaking)).flatten
-                        isSetup(request).flatTap { toSetup =>
-                          watch(connection, request, replies) >> keep(request, replies).unlessA(toSetup) >> request.callback(decoded)
+                    .modify { in =>
+                      val (left, answered, notSetup, unexpected) =
+                        resps.foldLeft((in, Vector.empty[(InFlight[F], Vector[RESP])], false, Option.empty[NoInFlightRequest])) {
+                          case ((head +: rest, answered, notSetup, None), resp) =>
+                            val received = head.replies :+ resp
+                            if (received.size < head.expected)
+                              (head.copy(replies = received) +: rest, answered, notSetup || !head.setup, None)
+                            else (rest, answered :+ (head -> received), notSetup || !head.setup, None)
+                          case ((empty, answered, notSetup, None), resp) => (empty, answered, notSetup, Some(NoInFlightRequest(resp)))
+                          case (stopped, _)                              => stopped
                         }
-                      case Right((request, None)) => isSetup(request)
-                      case Left(error)            => Concurrent[F].raiseError[Boolean](error)
+                      left -> ((answered, notSetup, unexpected))
+                    }
+                    .flatMap { case (answered, notSetup, unexpected) =>
+                      // an answer that fails the connection, as a refused DISCARD does, leaves those after it in flight, so that they fail
+                      // with the connection, as they would have if their replies had come later
+                      def answer(left: List[(InFlight[F], Vector[RESP])]): F[Unit] = left match {
+                        case (sent, replies) :: rest =>
+                          val request = sent.request
+                          // a reader that throws, as one of the caller's own can, fails only its own request
+                          val decoded = Either.catchNonFatal(request.protocol.decodeReplies(replies, speaking)).flatten
+                          val one     =
+                            watch(connection, request, replies) >> keep(request, replies).unlessA(sent.setup) >> request.callback(decoded)
+                          one.handleErrorWith(error => inFlight.update(rest.map(_._1) ++: _) >> Concurrent[F].raiseError(error)) >>
+                            answer(rest)
+                        case Nil => Concurrent[F].unit
+                      }
+                      answer(answered.toList).as(notSetup) <* unexpected.traverse_(Concurrent[F].raiseError[Unit](_))
                     }
                     .uncancelable
+
+                def isReply(resp: RESP): Boolean = resp match {
+                  case _: Push   => false
+                  case full: Err => full.message != MaxClients
+                  case _         => true
+                }
+
+                def received(address: RedisAddress, connection: Long, usage: Ref[F, Usage])(resp: RESP): F[Unit] = resp match {
+                  // a push isn't a reply to anything sent: a tracking notice goes to those reading invalidations, and another isn't delivered
+                  case push: Push =>
+                    Feed
+                      .invalidation(push)
+                      .fold(
+                        log.debug(s"Dropped a push from $address, which a client doesn't deliver: ${RedisChannel.impl.described(push)}")
+                      )(notices.offer)
+                  // a server with too many clients says so to the first command, without running it, and closes the connection: that's
+                  // a connection refused for now, as when it says so to the setup, not one that answered
+                  case full: Err if full.message == MaxClients =>
+                    usage.get.flatMap { reached =>
+                      if (reached == Usage.Answered) receive(connection)(Chunk.singleton(full)).void
+                      else Temporal[F].raiseError[Unit](ConnectionSetupRefused(address, full))
+                    }
+                  case reply => receive(connection)(Chunk.singleton(reply)).flatMap(usage.set(Usage.Answered).whenA(_))
+                }
 
                 // the requests sent on a connection that's gone will never get a reply, and those of its batches it didn't get to send fail
                 // with them. Like failQueued, it can't be stopped once it has taken them, or those it didn't get to would never be answered
@@ -709,10 +799,12 @@ object RedisClient {
                 // each connection logs in and selects the database before anything else, and sends nothing more until the server has agreed
                 // to all of it, so that no command runs as another user or in another database. Until then, the connection closing counts as
                 // a failure
-                def settingUp(address: RedisAddress, usage: Ref[F, Usage], again: List[Protocol[RESP]]): Stream[F, RESP] =
-                  if (setup.isEmpty && again.isEmpty) Stream.empty
+                def settingUp(address: RedisAddress, usage: Ref[F, Usage], again: List[Protocol[RESP]])(
+                    write: Chunk[RESP] => F[Unit]
+                ): F[Unit] =
+                  if (setup.isEmpty && again.isEmpty) Concurrent[F].unit
                   else
-                    Stream.eval((Deferred[F, Unit], Ref.of[F, Int](0)).tupled).flatMap { case (ready, agreed) =>
+                    (Deferred[F, Unit], Ref.of[F, Int](0)).flatMapN { (ready, agreed) =>
                       val done = agreed.updateAndGet(_ + 1).flatMap { n =>
                         (ready.complete(()) >> usage.update(_.max(Usage.Idle))).whenA(n == setup.size + again.size)
                       }
@@ -751,26 +843,31 @@ object RedisClient {
                           }
                         )
                       }
-                      Stream.evalUnChunk(Temporal[F].monotonic.flatMap(now => sending(now + setupTimeout, requests ++ settingAgain))) ++
-                        Stream.exec(ready.get)
+                      Temporal[F].monotonic
+                        .flatMap(now => sending(now + setupTimeout, requests ++ settingAgain, setup = true))
+                        .flatMap(write) >>
+                        ready.get
                     }
 
                 // the batches are taken all at once, as many as are queued, which the queue's size bounds. They're kept in current from the
                 // moment they're taken, in the same step, so that a connection that goes while they're on their way to being sent leaves them
-                // to be sent again: the chunk's finalizer gives them back, or if the connection went before there was one, the end of the
-                // connection does. Whichever comes first takes them
+                // to be sent again: sending them gives them back however it ends, or if the connection went before it started, the end of
+                // the connection does. Whichever comes first takes them
                 def serverAvailable(
                     address: RedisAddress,
                     connection: Long,
                     usage: Ref[F, Usage],
                     current: Ref[F, Chunk[Batch[F]]]
                 ): Stream[F, Unit] = {
-                  val again  = Stream.eval(retries.getAndSet(Chunk.empty).flatTap(current.set).uncancelable).filter(_.nonEmpty)
-                  val queued = Stream.repeatEval(Concurrent[F].uncancelable { poll =>
-                    poll(queue.take)
-                      .flatMap(first => queue.tryTakeN(None).map(rest => Chunk.from(first :: rest)))
-                      .flatTap(current.set)
-                  })
+                  def pushing(write: Chunk[RESP] => F[Unit])(taking: Poll[F] => F[Chunk[Batch[F]]]): F[Unit] =
+                    Concurrent[F].uncancelable { poll =>
+                      taking(poll).flatTap(current.set).flatMap { taken =>
+                        poll(pushAll(address, connection, write)(taken.toList)).guarantee(giveBack(current)).whenA(taken.nonEmpty)
+                      }
+                    }
+                  val again  = (_: Poll[F]) => retries.getAndSet(Chunk.empty)
+                  val queued =
+                    (poll: Poll[F]) => poll(queue.take).flatMap(first => queue.tryTakeN(None).map(rest => Chunk.from(first :: rest)))
                   val stopsTracking = kept.getAndUpdate(_.copy(redirected = None)).flatTap {
                     _.redirected.traverse_ { id =>
                       log.warn(
@@ -778,40 +875,24 @@ object RedisClient {
                       )
                     }
                   }
-                  Stream.eval(stopsTracking.map(_.all).flatTap(setAgain.set)).flatMap { setTo =>
+                  Stream.eval(stopsTracking.map(_.all)).flatMap { setTo =>
                     val connected = if (setup.isEmpty && setTo.isEmpty) Usage.Idle else Usage.SettingUp
                     // a new connection says what was tracked may have changed while there was none
                     val onConnected =
                       log.info(s"Connected to server $address") >> usage
                         .update(_.max(connected)) >> notices.everything.whenA(connection > 1L)
-                    // the connection is used once something's sent on it: a batch its caller gave up on, or whose commands all failed
-                    // without being sent, leaves it as it was
-                    (settingUp(address, usage, setTo) ++ (again ++ queued)
-                      .flatMap(taken => Stream.chunk(taken).flatMap(push(address, connection)).onFinalize(giveBack(current)))
-                      .chunks
-                      .evalTap(_ => usage.update(_.max(Usage.Used)))
-                      .unchunks)
-                      .through(redisNetChannel(address, onConnected))
-                      .evalMap {
-                        // a push isn't a reply to anything sent: a tracking notice goes to those reading invalidations, and another isn't delivered
-                        case push: Push =>
-                          Feed
-                            .invalidation(push)
-                            .fold(
-                              log.debug(
-                                s"Dropped a push from $address, which a client doesn't deliver: ${RedisChannel.impl.described(push)}"
-                              )
-                            )(notices.offer)
-                        // a server with too many clients says so to the first command, without running it, and closes the connection: that's
-                        // a connection refused for now, as when it says so to the setup, not one that answered
-                        case full: Err if full.message == MaxClients =>
-                          usage.get.flatMap { reached =>
-                            if (reached == Usage.Answered) receive(connection)(full).void
-                            else Temporal[F].raiseError[Unit](ConnectionSetupRefused(address, full))
-                          }
-                        case resp => receive(connection)(resp).flatMap(toSetup => usage.set(Usage.Answered).unlessA(toSetup))
-                      }
-                      .concurrently(watchdog(address))
+                    // the connection is used once something other than its setup is sent on it: a batch its caller gave up on, or whose
+                    // commands all failed without being sent, leaves it as it was
+                    val commands = (wire: Chunk[RESP] => F[Unit]) => {
+                      val write = (resps: Chunk[RESP]) => (usage.update(_.max(Usage.Used)) >> wire(resps)).unlessA(resps.isEmpty)
+                      settingUp(address, usage, setTo)(wire) >> pushing(write)(again) >> pushing(write)(queued).foreverM[Unit]
+                    }
+                    // the replies read together are answered together, unless there's a push or a server saying it has too many clients
+                    // among them: then each is dealt with in turn
+                    val answer = (resps: Chunk[RESP]) =>
+                      if (resps.forall(isReply)) receive(connection)(resps).flatMap(usage.set(Usage.Answered).whenA(_))
+                      else resps.traverse_(received(address, connection, usage))
+                    Stream.eval(redisNetChannel(address, onConnected)(commands, answer)).concurrently(watchdog(address))
                   } ++ Stream.raiseError(ServerTerminatedConnection(address))
                 }
 
@@ -903,9 +984,15 @@ object RedisClient {
                       }
 
                 // once the connection has ended, nothing takes from the queue, so a send queued after it fails at once, whether it came
-                // before the queue was emptied or after, with the reason the client stopped
-                val queueing: Batch[F] => F[Unit] =
-                  batch => queue.offer(batch) >> stopped.get.flatMap(_.traverse_(failQueued))
+                // before the queue was emptied or after, with the reason the client stopped. A full queue is waited on until the batch's time
+                // is up: then the batch isn't queued, and its requests fail as timed out
+                val queueing: Batch[F] => F[Unit] = { batch =>
+                  val timedOut = batch.requests.traverse_(request => request.callback(Left(RequestTimedOut(request.protocol))))
+                  queue.tryOffer(batch).flatMap { queued =>
+                    if (queued) Concurrent[F].unit
+                    else until(queue.offer(batch).as(true), batch.due, Concurrent[F].pure(false)).flatMap(timedOut.unlessA(_))
+                  } >> stopped.get.flatMap(_.traverse_(failQueued))
+                }
 
                 val newConnection: Connection[F] = new Connection[F] {
                   override final def run: F[Fiber[F, Throwable, Unit]] =
@@ -952,7 +1039,7 @@ object RedisClient {
                   override final def sendForever[A](protocol: Protocol[A]): F[Maybe[A]] =
                     (Deferred[F, Maybe[A]], Claim[F]).flatMapN { (reply, claim) =>
                       val request = Request[F, A](protocol, reply.complete(_).void)
-                      (queueing(Batch(Vector(request), claim, never)) >> reply.get).onCancel {
+                      (queueing(Batch(Vector(request), claim, never, never)) >> reply.get).onCancel {
                         // the connection is read before the reply: a connection fails what's waiting on it before the next one takes its
                         // place, so if it's already the next one, the reply has come, and that one isn't closed for nothing
                         claim.giveUp.flatMap { unsent =>

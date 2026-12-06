@@ -31,24 +31,52 @@ sealed trait Request[F[_]] {
   type A
   def protocol: Protocol[A]
   def callback: Maybe[A] => F[Unit]
+
+  // the command's name, upper-cased, when it's one the client looks out for, found once for the request: none for any other command, and
+  // for a transaction
+  private[fs2] def special: Option[String]
 }
 
 object Request {
-  sealed abstract case class Req[F[_], A0](protocol: Protocol[A0], callback: Maybe[A0] => F[Unit]) extends Request[F] {
+  sealed abstract case class Req[F[_], A0](protocol: Protocol[A0], callback: Maybe[A0] => F[Unit])(
+      override private[fs2] final val special: Option[String]
+  ) extends Request[F] {
     override type A = A0
   }
 
   private[fs2] def apply[F[_], A](protocol: Protocol[A], callback: Maybe[A] => F[Unit]): Request[F] =
-    new Req[F, A](protocol, callback) {}
+    new Req[F, A](protocol, callback)(special(protocol)) {}
+
+  // the same request, answered with callback instead
+  private[fs2] def answering[F[_]](request: Request[F])(callback: Maybe[request.A] => F[Unit]): Request[F] =
+    new Req[F, request.A](request.protocol, callback)(request.special) {}
+
+  // the commands that start a feed of messages, which a RedisSubscriber sends, and those that end one
+  private[fs2] final val FeedCommands: Set[String] =
+    Set("SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE", "MONITOR")
+
+  // those that begin or end a transaction typed as plain commands, or watch keys for one
+  private[fs2] final val TransactionCommands: Set[String] = Set("MULTI", "EXEC", "DISCARD", "WATCH", "UNWATCH", "RESET")
+
+  // those that can set what a new connection is set to again
+  private[fs2] final val KeptCommands: Set[String] = Set("CLIENT", "READONLY", "READWRITE", "HELLO")
+
+  private final val Special: Set[String] = FeedCommands ++ TransactionCommands ++ KeptCommands
+
+  private def special(protocol: Protocol[?]): Option[String] = protocol match {
+    case single: Protocol.Single[?] => Special.find(_.equalsIgnoreCase(single.command))
+    case _                          => None
+  }
 }
 
 // the requests of one send, which go to the server together and in order. Whoever takes the claim first has them: the connection, which
-// sends them, or the caller, who stops waiting for the replies
-sealed abstract case class Batch[F[_]](requests: Vector[Request[F]], claim: Claim[F], timeout: FiniteDuration)
+// sends them, or the caller, who stops waiting for the replies. due is when the send's time is up, on the monotonic clock: nothing on the
+// way to the connection's queue waits past it
+sealed abstract case class Batch[F[_]](requests: Vector[Request[F]], claim: Claim[F], timeout: FiniteDuration, due: FiniteDuration)
 
 object Batch {
-  private[fs2] def apply[F[_]](requests: Vector[Request[F]], claim: Claim[F], timeout: FiniteDuration): Batch[F] =
-    new Batch[F](requests, claim, timeout) {}
+  private[fs2] def apply[F[_]](requests: Vector[Request[F]], claim: Claim[F], timeout: FiniteDuration, due: FiniteDuration): Batch[F] =
+    new Batch[F](requests, claim, timeout, due) {}
 }
 
 // a send's claim, or the claim of one part of a send split among a cluster's nodes, each part going to its node's connection: they share
@@ -77,5 +105,12 @@ private[fs2] object Claim {
     M.map(Ref.of[F, State](State(givenUp = false, Set.empty, 1)))(new Claim(_, 0))
 }
 
-// a request sent to the server: its reply is due by due, and it's answered once all the expected replies have arrived
-private[fs2] final case class InFlight[F[_]](request: Request[F], due: FiniteDuration, expected: Int, replies: Vector[RESP])
+// a request sent to the server: its reply is due by due, and it's answered once all the expected replies have arrived. setup says it's
+// one of what the connection is set up with
+private[fs2] final case class InFlight[F[_]](
+    request: Request[F],
+    due: FiniteDuration,
+    expected: Int,
+    replies: Vector[RESP],
+    setup: Boolean = false
+)

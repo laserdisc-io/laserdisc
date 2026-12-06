@@ -24,6 +24,9 @@ package laserdisc
 /* Upper and lower case of the ASCII letters only, as in command names, whatever the machine's locale, which in Turkish turns i into İ.
  * Locale.ROOT would do the same, but Scala.js has no Locale */
 private[laserdisc] object Ascii {
-  final def upper(s: String): String = s.map(c => if (c >= 'a' && c <= 'z') (c - 32).toChar else c)
-  final def lower(s: String): String = s.map(c => if (c >= 'A' && c <= 'Z') (c + 32).toChar else c)
+  // a string already in the case asked for is given back as it is
+  final def upper(s: String): String =
+    if (s.exists(c => c >= 'a' && c <= 'z')) s.map(c => if (c >= 'a' && c <= 'z') (c - 32).toChar else c) else s
+  final def lower(s: String): String =
+    if (s.exists(c => c >= 'A' && c <= 'Z')) s.map(c => if (c >= 'A' && c <= 'Z') (c + 32).toChar else c) else s
 }

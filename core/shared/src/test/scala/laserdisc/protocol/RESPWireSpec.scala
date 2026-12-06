@@ -29,52 +29,45 @@ import org.scalacheck.Gen.*
 import org.scalacheck.Prop.forAll
 import org.scalacheck.{Arbitrary, Gen}
 import scodec.bits.*
-import scodec.{Attempt, Codec, Err as SErr}
 
-object RESPCodecsSpec {
-  private object functions {
-    private final val attemptDecode = (bits: BitVector) => Codec[RESP].decodeValue(bits)
-    private final val requireEncode = (resp: RESP) => Codec[RESP].encode(resp).require
-    private final val stringToBytes = (s: String) => s.getBytes(UTF_8)
+object RESPWireSpec {
 
-    final val stringToBytesLength: String => Int = stringToBytes andThen (bytes => bytes.length)
+  // the bytes values are written as, one after the other
+  def written(resps: RESP*): ByteVector = {
+    val writer = RESPWriter(resps.iterator)
+    ByteVector(java.util.Arrays.copyOf(writer.array, writer.length))
+  }
 
-    final val stringToRESPAttempt: String => Attempt[RESP] = {
-      val bitVectorFromString = (s: String) => BitVector(stringToBytes(s))
-      bitVectorFromString andThen attemptDecode
+  // the replies read from bytes, or the error reading them
+  def read(bytes: ByteVector): Either[String, List[RESP]] = {
+    val replies = List.newBuilder[RESP]
+    try {
+      new RESPReader().read(bytes.toArray, 0, bytes.size.toInt)(replies += _)
+      Right(replies.result())
+    } catch { case e: UnknownBufferState => Left(e.getMessage) }
+  }
+
+  implicit final class RichString(private val underlying: String) extends AnyVal {
+    def bytesLength: Int = underlying.getBytes(UTF_8).length
+    // the one reply read from the text, or the error reading it
+    def RESP: Either[String, RESP] = read(ByteVector(underlying.getBytes(UTF_8))).flatMap {
+      case List(one) => Right(one)
+      case other     => Left(s"Expected one reply but read $other")
     }
-
-    val respToString: RESP => String = {
-      val stringify = (bits: BitVector) => bits.bytes.decodeUtf8.fold(_.getMessage, identity)
-      requireEncode andThen stringify
-    }
-
-    final val respSeqToString: Seq[RESP] => String = (xs: Seq[RESP]) => xs.map(respToString).mkString
-
-    final val roundTripAttempt: RESP => Attempt[RESP] = requireEncode andThen attemptDecode
   }
 
-  private implicit final class RichChar(private val underlying: Char) extends AnyVal {
-    def toHex: String = BitVector.fromByte(underlying.toByte).toHex
+  implicit final class RichRESP(private val underlying: RESP) extends AnyVal {
+    def wireFormat: String = written(underlying).decodeUtf8.fold(_.getMessage, identity)
+    def roundTrip: RESP    = read(written(underlying)).fold(e => throw new IllegalStateException(e), _.head)
   }
 
-  private implicit final class RichString(private val underlying: String) extends AnyVal {
-    def RESP: Either[SErr, RESP] = functions.stringToRESPAttempt(underlying).toEither
-    def bytesLength: Int         = functions.stringToBytesLength(underlying)
-  }
-
-  private implicit final class RichRESP(private val underlying: RESP) extends AnyVal {
-    def wireFormat: String = functions.respToString(underlying)
-    def roundTrip: RESP    = functions.roundTripAttempt(underlying).require
-  }
-
-  private implicit final class RichSeqRESP(private val underlying: Seq[RESP]) extends AnyVal {
-    def wireFormat: String = functions.respSeqToString(underlying)
+  implicit final class RichSeqRESP(private val underlying: Seq[RESP]) extends AnyVal {
+    def wireFormat: String = underlying.map(_.wireFormat).mkString
   }
 }
 
-final class RESPCodecsSpec extends BaseSpec {
-  import RESPCodecsSpec.*
+final class RESPWireSpec extends BaseSpec {
+  import RESPWireSpec.*
 
   private val smallNumGen: Gen[Int]         = chooseNum(0, 20)
   private val invalidProtocolGen: Gen[Char] = {
@@ -133,59 +126,55 @@ final class RESPCodecsSpec extends BaseSpec {
   private implicit val genArrArb: Arbitrary[GenArr]        = Arbitrary(genArrGen)
   private implicit val respListArb: Arbitrary[List[RESP]]  = Arbitrary(respListGen)
 
-  property("A RESP codec handling unknown protocol type fails with correct error message") {
-    forAll { (c: Char) =>
-      assertLeftEquals(
-        s"$c".RESP.leftMap(_.messageWithContext),
-        s"unidentified RESP type (Hex: ${c.toHex})"
-      )
-    }
+  // the message of what fails to be read, as the reader gives it
+  private def failing(reply: String): String = reply.RESP.left.getOrElse(s"read $reply")
+  private def error(message: String): String = s"Err building the frame from buffer: $message"
+
+  property("Reading an unknown type fails") {
+    forAll((c: Char) => assert(failing(s"$c$CRLF").startsWith("Err building the frame from buffer"), c.toInt))
   }
 
-  property("A RESP codec handling simple strings decodes them correctly") {
+  property("Simple strings are read") {
     forAll((s: String) => assertEquals(s"+$s$CRLF".RESP, Str(s)))
   }
 
-  property("A RESP codec handling simple strings decodes them correctly") {
+  property("Simple strings are written") {
     forAll((s: Str) => assertEquals(s.wireFormat, s"+${s.value}$CRLF"))
   }
 
-  property("A RESP codec handling simple strings roundtrips with no errors") {
+  property("Simple strings are read back as written") {
     forAll((s: Str) => assertEquals(s.roundTrip, s))
   }
 
-  property("A RESP codec handling errors decodes them correctly") {
+  property("Errors are read") {
     forAll((s: String) => assertEquals(s"-$s$CRLF".RESP, Err(s)))
   }
 
-  property("A RESP codec handling errors encodes them correctly") {
+  property("Errors are written") {
     forAll((e: Err) => assertEquals(e.wireFormat, s"-${e.message}$CRLF"))
   }
 
-  property("A RESP codec handling errors roundtrips with no errors") {
+  property("Errors are read back as written") {
     forAll((e: Err) => assertEquals(e.roundTrip, e))
   }
 
-  property("A RESP codec handling integers decodes them correctly") {
+  property("Integers are read") {
     forAll((l: Long) => assertEquals(s":$l$CRLF".RESP, Num(l)))
   }
 
-  property("A RESP codec handling integers encodes them correctly") {
+  property("Integers are written") {
     forAll((n: Num) => assertEquals(n.wireFormat, s":${n.value}$CRLF"))
   }
 
-  property("A RESP codec handling integers roundtrips with no errors") {
+  property("Integers are read back as written") {
     forAll((n: Num) => assertEquals(n.roundTrip, n))
   }
 
-  property("A RESP codec handling bulk strings fails with correct error message when decoding size < -1") {
-    assertLeftEquals(
-      s"$$-2${CRLF}bla$CRLF".RESP.leftMap(_.messageWithContext),
-      "size: failed to decode bulk-string of size -2"
-    )
+  test("A bulk string of a size below -1 fails to be read") {
+    assertEquals(failing(s"$$-2${CRLF}bla$CRLF"), error("Expected a size of at least -1 but found -2"))
   }
 
-  property("A RESP codec handling bulk strings decodes them correctly") {
+  property("Bulk strings are read") {
     forAll { (os: Option[String]) =>
       os match {
         case None    => assertEquals(s"$$-1$CRLF".RESP, NullBulk)
@@ -194,7 +183,7 @@ final class RESPCodecsSpec extends BaseSpec {
     }
   }
 
-  property("A RESP codec handling bulk strings encodes them correctly") {
+  property("Bulk strings are written") {
     forAll { (b: GenBulk) =>
       b match {
         case NullBulk => assertEquals(b.wireFormat, s"$$-1$CRLF")
@@ -203,18 +192,15 @@ final class RESPCodecsSpec extends BaseSpec {
     }
   }
 
-  property("A RESP codec handling bulk strings roundtrips with no errors") {
+  property("Bulk strings are read back as written") {
     forAll((b: GenBulk) => assertEquals(b.roundTrip, b))
   }
 
-  property("A RESP codec handling arrays fails with correct error message when decoding size < -1") {
-    assertLeftEquals(
-      s"*-2${CRLF}bla$CRLF".RESP.leftMap(_.messageWithContext),
-      "size: failed to decode array of size -2"
-    )
+  test("An array of a size below -1 fails to be read") {
+    assertEquals(failing(s"*-2${CRLF}bla$CRLF"), error("Expected a size of at least -1 but found -2"))
   }
 
-  property("A RESP codec handling bulk strings decodes them correctly") {
+  property("Arrays are read") {
     forAll { (ors: Option[List[RESP]]) =>
       ors match {
         case None     => assertEquals(s"*-1$CRLF".RESP, NilArr)
@@ -223,7 +209,7 @@ final class RESPCodecsSpec extends BaseSpec {
     }
   }
 
-  property("A RESP codec handling bulk strings encodes them correctly") {
+  property("Arrays are written") {
     forAll { (a: GenArr) =>
       a match {
         case NilArr  => assertEquals(a.wireFormat, s"*-1$CRLF")
@@ -232,25 +218,49 @@ final class RESPCodecsSpec extends BaseSpec {
     }
   }
 
-  property("A RESP codec handling bulk strings roundtrips with no errors") {
+  property("Arrays are read back as written") {
     forAll((a: GenArr) => assertEquals(a.roundTrip, a))
   }
 
-  property("A RESP codec handling protocol 3 values roundtrips with no errors") {
+  property("Protocol 3 values are read back as written") {
     forAll(resp3Gen)(r => assertEquals(r.roundTrip, r))
   }
 
-  test("A RESP codec reads a map's keys and values in order") {
-    assertEquals(s"%2$CRLF+a$CRLF:1$CRLF$$1${CRLF}b$CRLF*1${CRLF}_$CRLF".RESP, Dict(List(Str("a") -> Num(1), Bulk("b") -> Arr(NullReply))))
+  property("Values are written one after the other") {
+    forAll((resps: List[RESP]) => assertEquals(written(resps*), resps.foldLeft(ByteVector.empty)(_ ++ written(_))))
+  }
+
+  test("The numbers at either end, a double that isn't a number and bytes that aren't text are written") {
+    assertEquals(Num(Long.MinValue).wireFormat, s":-9223372036854775808$CRLF")
+    assertEquals(Num(Long.MaxValue).wireFormat, s":9223372036854775807$CRLF")
+    assertEquals(Num(0L).wireFormat, s":0$CRLF")
+    assertEquals(Dbl(Double.NaN).wireFormat, s",nan$CRLF")
+    assertEquals(written(Bulk(hex"ff00fe")), hex"24330d0a" ++ hex"ff00fe" ++ hex"0d0a")
+    assertEquals(Bulk("").wireFormat, s"$$0$CRLF$CRLF")
+    assertEquals(Arr(Nil).wireFormat, s"*0$CRLF")
+  }
+
+  test("A writer grows past its first 512 bytes") {
+    val big = Bulk(ByteVector.fill(100000L)(7))
+    val all = written(Str("a"), big, Num(1L))
+    assertEquals(all.size, 4L + 9L + 100000L + 2L + 4L)
+    assertEquals(read(all), List(Str("a"), big, Num(1L)))
+  }
+
+  test("A map's keys and values are read in order") {
+    assertEquals(
+      s"%2$CRLF+a$CRLF:1$CRLF$$1${CRLF}b$CRLF*1${CRLF}_$CRLF".RESP,
+      Dict(List(Str("a") -> Num(1), Bulk("b") -> Arr(NullReply)))
+    )
     assertEquals(s"%0$CRLF".RESP, Dict(Nil))
   }
 
-  test("A RESP codec reads sets and pushes") {
+  test("Sets and pushes are read") {
     assertEquals(s"~2$CRLF$$1${CRLF}x$CRLF$$1${CRLF}y$CRLF".RESP, Uniq(List(Bulk("x"), Bulk("y"))))
     assertEquals(s">2$CRLF$$10${CRLF}invalidate${CRLF}_$CRLF".RESP, Push(List(Bulk("invalidate"), NullReply)))
   }
 
-  test("A RESP codec reads doubles, infinite ones and ones that aren't numbers") {
+  test("Doubles are read, infinite ones and ones that aren't numbers too") {
     assertEquals(s",1.5$CRLF".RESP, Dbl(1.5))
     assertEquals(s",3$CRLF".RESP, Dbl(3d))
     assertEquals(s",1.23e+300$CRLF".RESP, Dbl(1.23e300))
@@ -260,57 +270,55 @@ final class RESPCodecsSpec extends BaseSpec {
       case Dbl(d) => d.isNaN
       case _      => false
     })
-    assertLeftEquals(s",one$CRLF".RESP.leftMap(_.messageWithContext), "Expected double but found one")
+    assertEquals(failing(s",one$CRLF"), error("Expected double but found one"))
   }
 
-  test("A RESP codec reads booleans, big numbers and the null") {
+  test("Booleans, big numbers and the null are read") {
     assertEquals(s"#t$CRLF".RESP, Bool(true))
     assertEquals(s"#f$CRLF".RESP, Bool(false))
-    assertLeftEquals(s"#x$CRLF".RESP.leftMap(_.messageWithContext), "Expected t or f but found x")
-    assertEquals(s"(3492890328409238509324850943850943825024385$CRLF".RESP, BigNum(BigInt("3492890328409238509324850943850943825024385")))
+    assertEquals(failing(s"#x$CRLF"), error("Expected t or f but found x"))
+    assertEquals(
+      s"(3492890328409238509324850943850943825024385$CRLF".RESP,
+      BigNum(BigInt("3492890328409238509324850943850943825024385"))
+    )
     assertEquals(s"(-1$CRLF".RESP, BigNum(BigInt(-1)))
     assertEquals(s"_$CRLF".RESP, NullReply)
-    assertLeftEquals(s"(12a$CRLF".RESP.leftMap(_.messageWithContext), "Expected big number but found 12a")
-    assertLeftEquals(s"_x$CRLF".RESP.leftMap(_.messageWithContext), "Expected nothing after _ but found x")
+    assertEquals(failing(s"(12a$CRLF"), error("Expected big number but found 12a"))
+    assertEquals(failing(s"_x$CRLF"), error("Expected nothing after _ but found x"))
   }
 
-  test("A RESP codec writes a double that isn't a number as nan") {
-    assertEquals(Dbl(Double.NaN).wireFormat, s",nan$CRLF")
+  test("A map with fewer entries than its size isn't read until the rest comes") {
+    assertEquals(read(ByteVector(s"%2$CRLF+a$CRLF:1$CRLF".getBytes(UTF_8))), Nil)
   }
 
-  test("A RESP codec fails on a map with fewer entries than its size") {
-    assertLeftEquals(s"%2$CRLF+a$CRLF:1$CRLF".RESP.leftMap(_.messageWithContext), "Insufficient number of elements: decoded 2 instead of 4")
-  }
-
-  test("A RESP codec reads a blob error as an error, and a verbatim string with its format") {
+  test("A blob error is read as an error, and a verbatim string with its format") {
     assertEquals(s"!22${CRLF}SYNTAX invalid${CRLF}syntax$CRLF".RESP, Err(s"SYNTAX invalid${CRLF}syntax"))
     assertEquals(s"=15${CRLF}txt:Some string$CRLF".RESP, Verbatim("txt", "Some string"))
-    assertLeftEquals(
-      s"=4${CRLF}text$CRLF".RESP.leftMap(_.messageWithContext),
-      "Expected a verbatim string to start with its format, like txt:, but found text"
+    assertEquals(
+      failing(s"=4${CRLF}text$CRLF"),
+      error("Expected a verbatim string to start with its format, like txt:, but found text")
     )
   }
 
-  test("A RESP codec leaves out the attributes of a value, and reads the value") {
+  test("The attributes of a value are left out, and the value is read") {
     assertEquals(s"|1$CRLF+ttl$CRLF:3600$CRLF$$5${CRLF}value$CRLF".RESP, Bulk("value"))
     assertEquals(s"*2$CRLF|1$CRLF+a$CRLF#f$CRLF:1$CRLF:2$CRLF".RESP, Arr(Num(1), Num(2)))
   }
 
-  test("A RESP codec handling maps, sets and pushes fails when their size is negative") {
-    assertLeftEquals(s"%-1$CRLF".RESP.leftMap(_.messageWithContext), "size: failed to decode map of size -1")
-    assertLeftEquals(s"~-1$CRLF".RESP.leftMap(_.messageWithContext), "size: failed to decode set of size -1")
-    assertLeftEquals(s">-1$CRLF".RESP.leftMap(_.messageWithContext), "size: failed to decode push of size -1")
+  test("Maps, sets and pushes of a negative size fail to be read") {
+    assertEquals(failing(s"%-1$CRLF"), error("Expected a size of at least 0 but found -1"))
+    assertEquals(failing(s"~-1$CRLF"), error("Expected a size of at least 0 but found -1"))
+    assertEquals(failing(s">-1$CRLF"), error("Expected a size of at least 0 but found -1"))
   }
 
   test("A Bulk keeps bytes that aren't text as they are, on the way in and out") {
-    val binary = hex"00ff0d0afe".bits
-    val wire   = hex"24350d0a".bits ++ binary ++ hex"0d0a".bits
-    val bulk   = Bulk(binary.bytes)
+    val binary = hex"00ff0d0afe"
+    val wire   = hex"24350d0a" ++ binary ++ hex"0d0a"
+    val bulk   = Bulk(binary)
 
-    assertEquals(Codec[RESP].decode(wire).map(_.value), Attempt.successful(bulk: RESP))
-    assertEquals(Codec[RESP].encode(bulk), Attempt.successful(wire))
+    assertEquals(read(wire), List(bulk))
+    assertEquals(written(bulk), wire)
   }
-
   test("A Bulk compares by its bytes and reads them as text") {
     val text = Bulk("héllo")
 

@@ -3,8 +3,9 @@
 These benchmarks compare laserdisc with other Redis clients for the JVM:
 [Lettuce](https://github.com/redis/lettuce),
 [Jedis](https://github.com/redis/jedis),
-[Valkey GLIDE](https://github.com/valkey-io/valkey-glide) and
-[redis4cats](https://github.com/profunktor/redis4cats). Each benchmark runs
+[Valkey GLIDE](https://github.com/valkey-io/valkey-glide),
+[redis4cats](https://github.com/profunktor/redis4cats) and
+[rediculous](https://github.com/davenverse/rediculous). Each benchmark runs
 with every client, over RESP2 and over RESP3. They use
 [JMH](https://github.com/openjdk/jmh).
 
@@ -41,5 +42,13 @@ To use other addresses, add `-jvmArgsAppend` followed by any of
 `-Dbench.host=…`, `-Dbench.port=…`, `-Dbench.cluster.host=…` and
 `-Dbench.cluster.port=…`.
 
-GLIDE can only subscribe over RESP3, so `PubSubBench` fails for GLIDE over
-RESP2.
+Some runs fail, as the clients can't do everything:
+
+- GLIDE can only subscribe over RESP3, so `PubSubBench` fails for GLIDE over
+  RESP2.
+- rediculous only speaks RESP2, so every benchmark fails for it over RESP3.
+- rediculous can't read the cluster's slots as Redis 7 and later send them, so
+  `ClusterCallersBench` fails for it.
+
+The benchmarks build with Scala 2.13 and 3 only, as rediculous isn't published
+for 2.12.

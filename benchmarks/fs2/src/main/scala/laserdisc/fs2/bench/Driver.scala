@@ -56,7 +56,7 @@ abstract class Driver {
 
 object Driver {
 
-  val Clients: List[String] = List("laserdisc", "lettuce", "jedis", "glide", "redis4cats")
+  val Clients: List[String] = List("laserdisc", "lettuce", "jedis", "glide", "redis4cats", "rediculous")
 
   /** Opens a client of the server at `node`, or of its cluster, using RESP `protocol` */
   def open(client: String, protocol: String, node: Server.Node, cluster: Boolean): Driver = {
@@ -71,6 +71,7 @@ object Driver {
       case "jedis"      => JedisDriver(resp3, node, cluster)
       case "glide"      => GlideDriver(resp3, node, cluster)
       case "redis4cats" => RedisForCatsDriver(resp3, node, cluster)
+      case "rediculous" => RediculousDriver(resp3, node, cluster)
       case other        => sys.error(s"client is $other, which isn't one of ${Clients.mkString(", ")}")
     }
   }

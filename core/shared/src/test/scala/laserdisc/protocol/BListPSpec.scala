@@ -72,7 +72,7 @@ abstract class BListPSpec extends BaseSpec with BListP {
     forAll { (ks: OneOrMoreKeys, t: BlockingSeconds, i: Int) =>
       val protocol = blpop[Int](ks, t)
       assertEquals(protocol.encode, Arr((Bulk("BLPOP") :: ks.value.map(Bulk(_))) :+ Bulk(t)))
-      protocol.decode(Arr(Bulk(ks.value.head), Bulk(i))).onRight(_ contains KV(ks.value.head, i))
+      protocol.decodeRESP2(Arr(Bulk(ks.value.head), Bulk(i))).onRight(_ contains KV(ks.value.head, i))
     }
   }
 
@@ -80,7 +80,7 @@ abstract class BListPSpec extends BaseSpec with BListP {
     forAll { (ks: OneOrMoreKeys, t: BlockingSeconds, i: Int) =>
       val protocol = blpop[Foo](ks, t)
       assertEquals(protocol.encode, Arr((Bulk("BLPOP") :: ks.value.map(Bulk(_))) :+ Bulk(t)))
-      protocol.decode(Arr(Bulk(ks.value.head), Bulk(i))).onRight(_ contains KV(ks.value.head, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(ks.value.head), Bulk(i))).onRight(_ contains KV(ks.value.head, Foo(i)))
     }
   }
 
@@ -88,7 +88,7 @@ abstract class BListPSpec extends BaseSpec with BListP {
     forAll { (ks: OneOrMoreKeys, t: BlockingSeconds, i: Int) =>
       val protocol = brpop[Int](ks, t)
       assertEquals(protocol.encode, Arr((Bulk("BRPOP") :: ks.value.map(Bulk(_))) :+ Bulk(t)))
-      protocol.decode(Arr(Bulk(ks.value.head), Bulk(i))).onRight(_ contains KV(ks.value.head, i))
+      protocol.decodeRESP2(Arr(Bulk(ks.value.head), Bulk(i))).onRight(_ contains KV(ks.value.head, i))
     }
   }
 
@@ -96,7 +96,7 @@ abstract class BListPSpec extends BaseSpec with BListP {
     forAll { (ks: OneOrMoreKeys, t: BlockingSeconds, i: Int) =>
       val protocol = brpop[Foo](ks, t)
       assertEquals(protocol.encode, Arr((Bulk("BRPOP") :: ks.value.map(Bulk(_))) :+ Bulk(t)))
-      protocol.decode(Arr(Bulk(ks.value.head), Bulk(i))).onRight(_ contains KV(ks.value.head, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(ks.value.head), Bulk(i))).onRight(_ contains KV(ks.value.head, Foo(i)))
     }
   }
 
@@ -104,7 +104,7 @@ abstract class BListPSpec extends BaseSpec with BListP {
     forAll { (s: Key, d: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpoplpush[Int](s, d, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOPLPUSH"), Bulk(s), Bulk(d), Bulk(pi)))
-      protocol.decode(Bulk(i)).onRight(_ contains i)
+      protocol.decodeRESP2(Bulk(i)).onRight(_ contains i)
     }
   }
 
@@ -114,7 +114,7 @@ abstract class BListPSpec extends BaseSpec with BListP {
     forAll { (s: Key, d: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpoplpush[Foo](s, d, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOPLPUSH"), Bulk(s), Bulk(d), Bulk(pi)))
-      protocol.decode(Bulk(i)).onRight(_ contains Foo(i))
+      protocol.decodeRESP2(Bulk(i)).onRight(_ contains Foo(i))
     }
   }
 
@@ -126,20 +126,19 @@ abstract class BListPSpec extends BaseSpec with BListP {
   }
 
   test(
-    "The Blocking List protocol reads the null array blmove and brpoplpush reply with when they time out, and a null bulk string, as None"
+    "The Blocking List protocol reads the null array blmove and brpoplpush reply with when they time out as None"
   ) {
     val (s, d, t) = (Key("s"), Key("d"), BlockingSeconds(0.1d))
-    assertEquals(blmove[String](s, d, ListP.Side.left, ListP.Side.right, t).decode(NilArr), None)
-    assertEquals(brpoplpush[String](s, d, t).decode(NilArr), None)
-    assertEquals(brpoplpush[String](s, d, t).decode(NullBulk), None)
-    assertEquals(brpoplpush[String](s, d, t).decode(Bulk("x")), Some("x"))
+    assertEquals(blmove[String](s, d, ListP.Side.left, ListP.Side.right, t).decodeRESP2(NilArr), None)
+    assertEquals(brpoplpush[String](s, d, t).decodeRESP2(NilArr), None)
+    assertEquals(brpoplpush[String](s, d, t).decodeRESP2(Bulk("x")), Some("x"))
   }
 
   property("The Blocking List protocol using blmove sends the timeout last") {
     forAll { (s: Key, d: Key, t: BlockingSeconds, os: Option[String]) =>
       val protocol = blmove[String](s, d, ListP.Side.right, ListP.Side.left, t)
       assertEquals(protocol.encode, Arr(Bulk("BLMOVE"), Bulk(s), Bulk(d), Bulk("RIGHT"), Bulk("LEFT"), Bulk(t)))
-      assertEquals(protocol.decode(os.fold(NullBulk: GenBulk)(Bulk(_))), os)
+      assertEquals(protocol.decodeRESP2(os.fold(NilArr: RESP)(Bulk(_))), os)
     }
   }
 
@@ -148,7 +147,7 @@ abstract class BListPSpec extends BaseSpec with BListP {
       val protocol = blmpop[String](ks, ListP.Side.left, t)
       assertEquals(protocol.encode, Arr(Bulk("BLMPOP") :: Bulk(t) :: Bulk(ks.value.size) :: ks.value.map(Bulk(_)) ::: List(Bulk("LEFT"))))
       val reply = okv.fold(NilArr: GenArr) { case KV(k, vs) => Arr(Bulk(k), Arr(vs.map(Bulk(_)))) }
-      assertEquals(protocol.decode(reply), okv)
+      assertEquals(protocol.decodeRESP2(reply), okv)
     }
   }
 
@@ -167,5 +166,20 @@ abstract class BListPSpec extends BaseSpec with BListP {
         Arr(Bulk("BLMOVEM"), Bulk(s), Bulk(d), Bulk("LEFT"), Bulk("LEFT"), Bulk(t), Bulk("COUNT"), Bulk(c), Bulk("OBO"))
       )
     }
+  }
+
+  test(
+    "The List blocking protocol reads the replies RESP3 sends, which only it sends, and a timed out move only as a null array under RESP2"
+  ) {
+    val k  = Key("k")
+    val ks = OneOrMoreKeys.unsafeFrom(List(k))
+    val s  = BlockingSeconds.unsafeFrom(1d)
+    val v  = RESPVersion.RESP3
+    assertEquals(blpop[String](ks, s).decode(NullReply, v), None)
+    assertEquals(blpop[String](ks, s).decode(Arr(Bulk("k"), Bulk("a")), v), Some(KV(k, "a")))
+    assertEquals(blmove[String](k, k, ListP.Side.left, ListP.Side.left, s).decode(NullReply, v), None)
+    assertEquals(brpoplpush[String](k, k, s).decode(NullReply, v), None)
+    assertEquals(brpoplpush[String](k, k, s).decodeRESP2(NilArr), None)
+    assert(brpoplpush[String](k, k, s).decodeRESP2(NullBulk).isLeft)
   }
 }

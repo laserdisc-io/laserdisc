@@ -39,10 +39,32 @@ final class RedisClientSendSpec extends CatsEffectSuite {
   test("a send with a timeout too long to add to the time it's sent at still gets its reply, and other sends theirs") {
     val answering = FakeRedisServer((_, requests) => requests.as(bulk("v")))
     answering.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         val longest = FiniteDuration(Long.MaxValue - 1, NANOSECONDS)
         (client.send(get[String]("a"), longest), client.send(get[String]("b"))).parTupled
           .assertEquals((Right(Some("v")), Right(Some("v"))))
+      }
+    }
+  }
+
+  test("a command that starts a feed of messages fails without being sent, as a client's connection can't carry the feed") {
+    IO.ref(Vector.empty[String]).flatMap { received =>
+      FakeRedisServer((_, requests) => requests.evalTap(c => received.update(_ :+ name(c))).as(bulk("v"))).use { port =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+          val feeds = List("subscribe", "PSUBSCRIBE", "SSUBSCRIBE", "MONITOR", "UNSUBSCRIBE")
+          for {
+            refused <- feeds.traverse(f => client.send(Protocol(f, List("c")).as(using protocol.RESPRead.raw)))
+            after   <- client.send(get[String]("k"))
+            sent    <- received.get
+          } yield {
+            refused.zip(feeds).foreach {
+              case (Left(FeedCommandRefused(command)), f) => assertEquals(command, f)
+              case (other, f)                             => fail(s"expected $f to be refused, got $other")
+            }
+            assertEquals(after, Right(Some("v")))
+            assertEquals(sent, Vector("GET"))
+          }
+        }
       }
     }
   }
@@ -51,7 +73,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     // the first isn't a reply, and the second is one that can't be read
     List("?not RESP2\r\n", ":not a number\r\n").traverse_ { reply =>
       FakeRedisServer((_, requests) => requests.as(reply)).use { port =>
-        RedisClient[IO].to("127.0.0.1", port).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
           client.send(get[String]("a"), 5.seconds).map {
             case Left(UnreadableReply(address, reason)) =>
               assertEquals(address.port.value, port.value)
@@ -66,7 +88,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
   test("sends with timeouts of decades, or none, are answered one after the other, as a timer that long can stop the client reading") {
     val answering = FakeRedisServer((_, requests) => requests.as(bulk("v")))
     answering.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         val timeouts = List(FiniteDuration(Long.MaxValue, NANOSECONDS), FiniteDuration(Long.MaxValue - 1, NANOSECONDS), (365 * 100).days)
         List
           .fill(20)(timeouts)
@@ -84,7 +106,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     }
 
     closesOnMulti.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         client.send(multi(get[String]("a")), get[String]("b"), 30.seconds).attempt.timed.map { case (took, result) =>
           assert(took < 10.seconds, s"took $took")
           result match {
@@ -103,7 +125,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     (_, onConnected) => commands => Stream.exec(onConnected) ++ commands.drain ++ Stream.never[IO]
 
   test("when the server stops answering, the commands after a transaction waiting for MULTI's OK fail with the same error as it") {
-    RedisClient.impl.connection[IO](silent, List(address(6379))).flatMap(RedisClient.impl.mkClient[IO](_)).use { client =>
+    RedisClient.impl.connection[IO](silent, List(address(6379))).flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_)).use { client =>
       for {
         // once it's overdue, the client sees the server has stopped answering
         _                    <- client.send(get[String]("x"), 1.second).attempt.start
@@ -122,16 +144,20 @@ final class RedisClientSendSpec extends CatsEffectSuite {
       (_, onConnected) =>
         commands => Stream.exec(onConnected) ++ commands.take(1).as(Str("OK"): RESP) ++ Stream.raiseError[IO](new Exception("gone"))
 
-    RedisClient.impl.connection[IO](goingAfterMulti, List(address(6379))).flatMap(RedisClient.impl.mkClient[IO](_)).use { client =>
-      client.send(multi(get[String]("a")), 30.seconds).timeout(10.seconds).map { result =>
-        assert(result.left.exists(_.getMessage == "gone"), s"expected the connection's error, got $result")
-      }
+    RedisClient.impl.connection[IO](goingAfterMulti, List(address(6379))).flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_)).use {
+      client =>
+        client.send(multi(get[String]("a")), 30.seconds).timeout(10.seconds).map { result =>
+          assert(result.left.exists(_.getMessage == "gone"), s"expected the connection's error, got $result")
+        }
     }
   }
 
   test("when the client is closed, the commands after a transaction waiting for MULTI's OK fail with ClientTerminated") {
-    RedisClient.impl.connection[IO](silent, List(address(6379))).flatMap(RedisClient.impl.mkClient[IO](_)).allocated.flatMap {
-      case (client, close) =>
+    RedisClient.impl
+      .connection[IO](silent, List(address(6379)))
+      .flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_))
+      .allocated
+      .flatMap { case (client, close) =>
         for {
           sending              <- client.send(multi(get[String]("a")), get[String]("b"), 30.seconds).start
           _                    <- IO.sleep(200.millis)
@@ -141,7 +167,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
           assertEquals(transaction.left.toOption, Some(ClientTerminated: Throwable))
           assertEquals(after.left.toOption, Some(ClientTerminated: Throwable))
         }
-    }
+      }
   }
 
   // takes each command as it comes, and answers them in order, BLPOP 1.5 seconds after the reply before it and anything else a second
@@ -161,31 +187,37 @@ final class RedisClientSendSpec extends CatsEffectSuite {
 
   test("a blocking command's wait is added to its send's timeout") {
     IO.ref(0).flatMap { connections =>
-      RedisClient.impl.connection[IO](slow(connections), List(address(6379))).flatMap(RedisClient.impl.mkClient[IO](_)).use { client =>
-        client.send(blocking.blpop[String](Key("k"), BlockingSeconds.unsafeFrom(1d)), 1.second).assertEquals(Right(None))
-      }
+      RedisClient.impl
+        .connection[IO](slow(connections), List(address(6379)))
+        .flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_))
+        .use { client =>
+          client.send(blocking.blpop[String](Key("k"), BlockingSeconds.unsafeFrom(1d)), 1.second).assertEquals(Right(None))
+        }
     }
   }
 
   test("a command sent behind a blocking one, which holds up its reply, isn't taken for a server that stopped answering") {
     IO.ref(0).flatMap { connections =>
-      RedisClient.impl.connection[IO](slow(connections), List(address(6379))).flatMap(RedisClient.impl.mkClient[IO](_)).use { client =>
-        for {
-          blpop <- client.send(blocking.blpop[String](Key("k"), BlockingSeconds.unsafeFrom(2d)), 1.second).start
-          _     <- IO.sleep(100.millis)
-          // its caller gives up after a second, as it's only answered a second after BLPOP is, 1.5 seconds in
-          _     <- client.send(get[String]("a"), 1.second).attempt
-          _     <- IO.sleep(1.second)
-          reply <- blpop.joinWithNever
-          // a connection the watchdog closed would be opened again for this one
-          next   <- client.send(get[String]("b"), 2.seconds)
-          opened <- connections.get
-        } yield {
-          assertEquals(reply, Right(None))
-          assertEquals(next, Right(Some("v")))
-          assertEquals(opened, 1)
+      RedisClient.impl
+        .connection[IO](slow(connections), List(address(6379)))
+        .flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_))
+        .use { client =>
+          for {
+            blpop <- client.send(blocking.blpop[String](Key("k"), BlockingSeconds.unsafeFrom(2d)), 1.second).start
+            _     <- IO.sleep(100.millis)
+            // its caller gives up after a second, as it's only answered a second after BLPOP is, 1.5 seconds in
+            _     <- client.send(get[String]("a"), 1.second).attempt
+            _     <- IO.sleep(1.second)
+            reply <- blpop.joinWithNever
+            // a connection the watchdog closed would be opened again for this one
+            next   <- client.send(get[String]("b"), 2.seconds)
+            opened <- connections.get
+          } yield {
+            assertEquals(reply, Right(None))
+            assertEquals(next, Right(Some("v")))
+            assertEquals(opened, 1)
+          }
         }
-      }
     }
   }
 
@@ -193,7 +225,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     // never takes anything, so the queue fills up
     val stuck: (RedisAddress, IO[Unit]) => Pipe[IO, RESP, RESP] = (_, _) => _ => Stream.never[IO]
 
-    RedisClient.impl.connection[IO](stuck, List(address(6379))).flatMap(RedisClient.impl.mkClient[IO](_)).use { client =>
+    RedisClient.impl.connection[IO](stuck, List(address(6379))).flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_)).use { client =>
       (1 to 1100).toList
         .parTraverse(_ => client.send(get[String]("k"), 500.millis).attempt)
         .timeout(10.seconds)
@@ -203,7 +235,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
 
   test("a send once the connection has ended fails with ClientTerminated at once, instead of waiting for its timeout") {
     RedisClient.impl.connection[IO](silent, List(address(6379))).allocated.flatMap { case (connection, end) =>
-      RedisClient.impl.mkClient[IO](connection).use { client =>
+      RedisClient.impl.mkClient[IO, RESPVersion.RESP2](connection).use { client =>
         end >> client.send(get[String]("k"), 5.seconds).attempt.timed.map { case (took, result) =>
           assertEquals(result.flatMap(identity).left.toOption, Some(ClientTerminated: Throwable))
           assert(took < 2.seconds, s"took $took")
@@ -218,7 +250,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
       FakeRedisServer((_, commands) => commands.chunkN(3).flatMap(cs => Stream.emits(cs.toList.map(c => bulk(keyOf(c))))))
 
     repliesInThrees.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         client
           .send(get[String]("a"), get[String]("b"), get[String]("c"), 2.seconds)
           .assertEquals((Right(Some("a")), Right(Some("b")), Right(Some("c"))))
@@ -232,7 +264,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     val echoing                                      = FakeRedisServer((_, commands) => commands.map(c => bulk(keyOf(c))))
 
     echoing.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         for {
           (failed, sentWith) <- client.send(get[Throwing.type]("a"), get[String]("b"), 2.seconds)
           after              <- client.send(get[String]("c"), 2.seconds)
@@ -260,7 +292,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
       }
 
     transactional.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         client
           .send(get[String]("a"), multi(get[String]("b"), get[String]("c")), get[String]("d"), 2.seconds)
           .assertEquals((Right(Some("a")), Right(Some((Right(Some("b")), Right(Some("c"))))), Right(Some("d"))))
@@ -284,7 +316,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
 
     IO.ref(List.empty[String]).flatMap { seen =>
       refusingMulti(seen).use { port =>
-        RedisClient[IO].to("127.0.0.1", port).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
           for {
             refused <- client.send(multi(set("a", 1), set("b", 2)), 2.seconds)
             after   <- client.send(get[String]("c"), 2.seconds)
@@ -346,7 +378,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
   test("a multi doesn't run when its keys were watched on a connection that closed, as the server dropped the watch with it") {
     IO.ref(List.empty[String]).flatMap { seen =>
       droppingWatch(seen).use { port =>
-        RedisClient[IO].to("127.0.0.1", port).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
           for {
             _     <- watchedThenReconnected(client)
             _     <- seen.set(Nil)
@@ -367,7 +399,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
   test("watching more keys on the new connection doesn't bring back the watch that closed with the old one") {
     IO.ref(List.empty[String]).flatMap { seen =>
       droppingWatch(seen).use { port =>
-        RedisClient[IO].to("127.0.0.1", port).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
           for {
             _     <- watchedThenReconnected(client)
             more  <- client.send(watch("other"), 2.seconds)
@@ -389,7 +421,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
         val server =
           if (refused == "DISCARD") droppingWatch(seen, refusingDiscardOn = 2) else droppingWatch(seen, refusingUnwatchOn = 2)
         server.use { port =>
-          RedisClient[IO].to("127.0.0.1", port).use { client =>
+          RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
             for {
               _    <- watchedThenReconnected(client)
               lost <- client.send(multi(set("k", 2)), 2.seconds)
@@ -438,10 +470,10 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     test(s"a $command sent as a plain command, answered ${reply.trim}, ${if (ends) "ends" else "doesn't end"} the watch") {
       IO.ref(List.empty[String]).flatMap { seen =>
         endingWatchWith(reply, seen).use { port =>
-          RedisClient[IO].to("127.0.0.1", port).use { client =>
+          RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
             for {
               _ <- client.send(watch("k"), 2.seconds)
-              _ <- client.send(Protocol(command, EmptyTuple).using(laserdisc.protocol.RESPRead.raw), 2.seconds)
+              _ <- client.send(Protocol(command, EmptyTuple).as(using laserdisc.protocol.RESPRead.raw), 2.seconds)
               _ <- untilReplied(
                 client
                   .send(get[String]("k"), 2.seconds)
@@ -493,7 +525,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     }
 
     closingOnMulti.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         for {
           _    <- watchedThenReconnected(client)
           lost <- client.send(multi(set("k", 2)), 2.seconds)
@@ -510,7 +542,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     }
 
     closingOnMulti.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         for {
           watched <- client.send(watch("k"), 2.seconds)
           lost    <- client.send(multi(set("k", 2)), 2.seconds)
@@ -526,7 +558,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
   test("an UNWATCH and a WATCH sent with the multi count before it's checked") {
     IO.ref(List.empty[String]).flatMap { seen =>
       droppingWatch(seen).use { port =>
-        RedisClient[IO].to("127.0.0.1", port).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
           for {
             _                            <- watchedThenReconnected(client)
             (unwatched, watched, result) <- client.send(unwatch, watch("k"), multi(set("k", 2)), 2.seconds)
@@ -544,7 +576,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     // a connection that never takes commands off the queue
     val neverSends = RedisClient.impl.connection[IO]((_, _) => _ => Stream.never[IO], Seq(address(Port.unsafeFrom(6379))))
 
-    neverSends.flatMap(RedisClient.impl.mkClient[IO]).allocated.flatMap { case (client, close) =>
+    neverSends.flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2]).allocated.flatMap { case (client, close) =>
       for {
         waiting <- client.send(get[String]("k"), 30.seconds).start
         _       <- IO.sleep(200.millis)
@@ -560,7 +592,9 @@ final class RedisClientSendSpec extends CatsEffectSuite {
 
   test("sending no commands sends nothing") {
     unusedPort.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use(client => client.send(EmptyTuple, 1.second).assertEquals(EmptyTuple))
+      RedisClient[IO]
+        .to("127.0.0.1", port, cluster = ClusterMode.Standalone)
+        .use(client => client.send(EmptyTuple, 1.second).assertEquals(EmptyTuple))
     }
   }
 
@@ -583,7 +617,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     (Deferred[IO, Unit], IO.ref(0), IO.ref(Vector.empty[RESP])).tupled.flatMap { case (taking, connections, again) =>
       val answering: Pipe[IO, RESP, RESP] = _.evalTap(c => again.update(_ :+ c)).as(Bulk("v"))
 
-      goingAfterTwo(taking, connections, answering).flatMap(RedisClient.impl.mkClient[IO](_)).use { client =>
+      goingAfterTwo(taking, connections, answering).flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_)).use { client =>
         val keys = List(Key("a"), Key("b"), Key("c"))
         for {
           sends    <- keys.parTraverse(k => client.send(get[String](k), 30.seconds).attempt.map(_.flatten)).start
@@ -603,8 +637,10 @@ final class RedisClientSendSpec extends CatsEffectSuite {
 
   test("the sends waiting to go on the next connection fail when the client is closed") {
     (Deferred[IO, Unit], IO.ref(0)).tupled.flatMap { case (taking, connections) =>
-      goingAfterTwo(taking, connections, _ => Stream.never[IO]).flatMap(RedisClient.impl.mkClient[IO](_)).allocated.flatMap {
-        case (client, close) =>
+      goingAfterTwo(taking, connections, _ => Stream.never[IO])
+        .flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_))
+        .allocated
+        .flatMap { case (client, close) =>
           for {
             sends    <- List(Key("a"), Key("b"), Key("c")).parTraverse(k => client.send(get[String](k), 30.seconds).attempt).start
             _        <- IO.sleep(200.millis)
@@ -613,7 +649,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
             _        <- close
             outcomes <- sends.joinWithNever.timeout(2.seconds)
           } yield assert(outcomes.exists(_.fold(_ == ClientTerminated, _.left.exists(_ == ClientTerminated))), s"$outcomes")
-      }
+        }
     }
   }
 
@@ -624,17 +660,18 @@ final class RedisClientSendSpec extends CatsEffectSuite {
         commands =>
           Stream.exec(onConnected >> connected.get) ++ commands.evalMap(command => sent.update(_ :+ command).as(Bulk(keyOf(command)): RESP))
 
-      RedisClient.impl.connection[IO](channel, List(address(6379))).flatMap(RedisClient.impl.mkClient[IO](_)).use { client =>
-        for {
-          gaveUp   <- client.send(get[String]("late"), 200.millis).attempt
-          _        <- connected.complete(())
-          answered <- client.send(get[String]("k"), 2.seconds)
-          commands <- sent.get
-        } yield {
-          assert(gaveUp.left.exists(_.isInstanceOf[RequestTimedOut[?]]), s"expected a timeout, got $gaveUp")
-          assertEquals(answered, Right(Some("k")))
-          assertEquals(commands, Vector[RESP](Arr(Bulk("GET"), Bulk("k"))))
-        }
+      RedisClient.impl.connection[IO](channel, List(address(6379))).flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_)).use {
+        client =>
+          for {
+            gaveUp   <- client.send(get[String]("late"), 200.millis).attempt
+            _        <- connected.complete(())
+            answered <- client.send(get[String]("k"), 2.seconds)
+            commands <- sent.get
+          } yield {
+            assert(gaveUp.left.exists(_.isInstanceOf[RequestTimedOut[?]]), s"expected a timeout, got $gaveUp")
+            assertEquals(answered, Right(Some("k")))
+            assertEquals(commands, Vector[RESP](Arr(Bulk("GET"), Bulk("k"))))
+          }
       }
     }
   }
@@ -646,7 +683,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
       override def apply(env: Env[IO], in: Request[IO] *: Request[IO] *: EmptyTuple): IO[EmptyTuple] = in match {
         case first *: second *: _ =>
           List(first, second)
-            .traverse_(r => Deferred[IO, Unit].flatMap(claim => env._1(Batch(Vector(r), claim, 30.seconds))))
+            .traverse_(r => Claim[IO].flatMap(claim => env._1(Batch(Vector(r), claim, 30.seconds))))
             .as(EmptyTuple)
       }
     }
@@ -673,7 +710,7 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     val closing = FakeRedisServer((_, requests) => requests.take(1).as("+OK\r\n"))
     val value   = "v" * 65536
     closing.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         (1 to 64).toList.parTraverse(i => client.send(set(Key.unsafeFrom(s"k$i"), value), 5.seconds).attempt.map(_.flatten)).map {
           results =>
             val socketErrors = results.collect {

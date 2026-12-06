@@ -21,6 +21,8 @@
 
 package laserdisc
 
+import scala.annotation.nowarn
+
 import laserdisc.auto.*
 import laserdisc.redis_6_2.*
 
@@ -52,9 +54,10 @@ final class ClientExtSpec extends munit.FunSuite {
 
   private val client: Client[Id, Unit] = new Client[Id, Unit] {
     override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
-        implicit handler: Handler.Aux[Id, Unit, In, Out]
+        implicit @nowarn ev0: Supported[Speaks, In],
+        ev1: Handler.Aux[Id, Unit, In, Out]
     ): Out =
-      handler((), in)
+      ev1((), in)
   }
 
   private val p                     = get[Int]("k")

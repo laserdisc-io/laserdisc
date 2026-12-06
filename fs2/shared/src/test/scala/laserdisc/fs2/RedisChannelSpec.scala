@@ -81,6 +81,42 @@ final class RedisChannelSpec extends CatsEffectSuite {
     }
   }
 
+  test("the trace log says what kind of reply each is, and its size, without its values") {
+    val described = List[RESP](
+      Arr(Num(1L), Num(2L)),
+      NullBulk,
+      NilArr,
+      Num(1L),
+      Str("secret"),
+      Dict(List(Bulk("secret") -> Num(1L))),
+      Uniq(List(Bulk("secret"))),
+      Push(List(Bulk("secret"), Bulk("secret"))),
+      Dbl(1.5),
+      Bool(true),
+      BigNum(BigInt(1)),
+      NullReply,
+      Verbatim("txt", "secret")
+    ).map(RedisChannel.impl.described)
+    assertEquals(
+      described,
+      List(
+        "an array of 2",
+        "a null bulk string",
+        "a null array",
+        "an integer",
+        "a simple string",
+        "a map of 1",
+        "a set of 1",
+        "a push of 2",
+        "a double",
+        "a boolean",
+        "a big number",
+        "a null",
+        "a verbatim string of 6 characters"
+      )
+    )
+  }
+
   test("what isn't a reply fails") {
     received("?\r\n").attempt.map(outcome => assert(outcome.isLeft, outcome.toString))
   }

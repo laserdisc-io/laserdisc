@@ -73,16 +73,6 @@ object SortedSetP {
   }
 
   /** MIN and MAX, for ZMPOP and BZMPOP */
-  // a member or nil, or the member in an array as Dragonfly sends it
-  private[protocol] final def oneMember[A: Read[Bulk, _]]: Read[OneOf[NullBulk *: Bulk *: Arr.Of[Bulk] *: EmptyTuple], Option[A]] =
-    Read.instance {
-      _.value match {
-        case bulk: Bulk               => Read[Bulk, A].read(bulk).map(Some(_))
-        case Arr((bulk: Bulk) :: Nil) => Read[Bulk, A].read(bulk).map(Some(_))
-        case Arr(Nil) | NullBulk      => Right(None)
-        case other                    => Left(RESPDecErr(s"Unexpected reply to ZRANDMEMBER. Was ${RESPDecErr.shown(other)}"))
-      }
-    }
 
   sealed trait Pop
   trait PopBuilders {
@@ -185,6 +175,16 @@ object SortedSetP {
   private[protocol] final def firstScored[A: Read[Bulk, _]]: RESPRead.Aux[Arr.OfPairs[Bulk, Bulk], Option[(A, Double)]] =
     RESPRead.instance(Read[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]].map(_.headOption))
 
+  // ZRANDMEMBER's member as Dragonfly sends it, in an array of one
+  private[protocol] final def memberInArray[A: Read[Bulk, _]]: Read[Arr.AsTuple[Bulk *: EmptyTuple], A] =
+    Read[Arr.AsTuple[Bulk *: EmptyTuple], A *: EmptyTuple].map(_.head)
+
+  // RESP3 sends each member with its score in an array of its own, the score as a double
+  private[protocol] final type Scored3 = Arr.Of[Arr.AsTuple[Bulk *: Dbl *: EmptyTuple]]
+
+  // the same, in one array of members and scores one after the other, as Dragonfly sends ZINTER's and ZUNION's
+  private[protocol] final type ScoredFlat3 = Arr.OfPairs[Bulk, Dbl]
+
   private[protocol] final def keyedScored[
       A: Read[Bulk, _]
   ]: RESPRead.Aux[OrNilArr[Arr.AsTuple[Bulk *: Bulk *: Bulk *: EmptyTuple]], Option[KV[(A, Double)]]] = {
@@ -202,6 +202,23 @@ object SortedSetP {
 
   private[protocol] final val rankWithScore: RESPRead.Aux[OrNilArr[Arr.AsTuple[Num *: Bulk *: EmptyTuple]], Option[(NonNegInt, Double)]] =
     RESPRead[OrNilArr[Arr.AsTuple[Num *: Bulk *: EmptyTuple]], Option[(NonNegInt, Double)]]
+
+  // as RESP3 sends them
+  private[protocol] final def keyedScoredRESP3[
+      A: Read[Bulk, _]
+  ]: RESPRead.Aux[OrNull[Arr.AsTuple[Bulk *: Bulk *: Dbl *: EmptyTuple]], Option[KV[(A, Double)]]] = {
+    implicit val scored: Read[Arr.AsTuple[Bulk *: Bulk *: Dbl *: EmptyTuple], KV[(A, Double)]] =
+      Read[Arr.AsTuple[Bulk *: Bulk *: Dbl *: EmptyTuple], Key *: A *: Double *: EmptyTuple].map { case k *: a *: score *: _ =>
+        KV(k, a -> score)
+      }
+    RESPRead[OrNull[Arr.AsTuple[Bulk *: Bulk *: Dbl *: EmptyTuple]], Option[KV[(A, Double)]]]
+  }
+  private[protocol] final def keyedScoredSeqRESP3[
+      A: Read[Bulk, _]
+  ]: RESPRead.Aux[OrNull[Arr.AsTuple[Bulk *: Scored3 *: EmptyTuple]], Option[KV[Seq[(A, Double)]]]] =
+    RESPRead[OrNull[Arr.AsTuple[Bulk *: Scored3 *: EmptyTuple]], Option[KV[Seq[(A, Double)]]]]
+  private[protocol] final val rankWithScoreRESP3: RESPRead.Aux[OrNull[Arr.AsTuple[Num *: Dbl *: EmptyTuple]], Option[(NonNegInt, Double)]] =
+    RESPRead[OrNull[Arr.AsTuple[Num *: Dbl *: EmptyTuple]], Option[(NonNegInt, Double)]]
 
   // the builders each feature's commands take, and the types of their replies
   trait SortedSetTypes {
@@ -222,6 +239,21 @@ object SortedSetP {
 }
 
 trait SortedSetBaseP extends Features {
+  import SortedSetP.Scored3
+
+  // ZINTER's and ZUNION's members with scores under RESP3, which Dragonfly sends flat
+  protected def combinedRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[(A, Double)]] =
+    RESPRead.anyReply(RESPRead[Scored3, Seq[(A, Double)]])
+
+  // ZRANDMEMBER's member, or nil, which Dragonfly sends in an array of one
+  protected def randomMemberRESP2[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[A]] =
+    RESPRead.anyReply(RESPRead[OrNullBulk[Bulk], Option[A]])
+  protected def randomMemberRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[A]] = RESPRead.anyReply(RESPRead[OrNull[Bulk], Option[A]])
+
+  // ZPOPMAX's and ZPOPMIN's member with its score under RESP3, which Dragonfly sends in an array of its own
+  protected def firstScoredRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[(A, Double)]] =
+    RESPRead.anyReply(RESPRead.instance(Read[SortedSetP.ScoredFlat3, Seq[(A, Double)]].map(_.headOption)))
+
   override private[laserdisc] def supported: List[String] =
     super.supported ++ List(
       "ZADD: CH GT INCR LT NX XX",
@@ -274,16 +306,20 @@ trait SortedSetBaseP extends Features {
     Protocol("ZADD", key *: flag.params *: "CH" *: scoredMembers.value.map(_.swap) *: EmptyTuple).as[Num, NonNegInt]
 
   final def zaddincr[A: Show](key: Key, member: A, increment: NonZeroDouble): Single[Double] =
-    Protocol("ZADD", key *: "INCR" *: increment *: member *: EmptyTuple).as[Bulk, Double]
+    Protocol("ZADD", key *: "INCR" *: increment *: member *: EmptyTuple).as[Bulk, Double].whenRESP3[Dbl]
   final def zaddincr[A: Show](key: Key, flag: Flag, member: A, increment: NonZeroDouble): Single[Option[Double]] =
-    Protocol("ZADD", key *: flag.params *: "INCR" *: increment *: member *: EmptyTuple).as[OrNullBulk[Bulk], Option[Double]]
+    Protocol("ZADD", key *: flag.params *: "INCR" *: increment *: member *: EmptyTuple)
+      .as[OrNullBulk[Bulk], Option[Double]]
+      .whenRESP3[OrNull[Dbl]]
 
   final def zaddchincr[A: Show](key: Key, member: A, increment: NonZeroDouble): Single[Double] =
-    Protocol("ZADD", key *: "CH" *: "INCR" *: increment *: member *: EmptyTuple).as[Bulk, Double]
+    Protocol("ZADD", key *: "CH" *: "INCR" *: increment *: member *: EmptyTuple).as[Bulk, Double].whenRESP3[Dbl]
   final def zaddchincr[A: Show](key: Key, flag: Flag, member: A, increment: NonZeroDouble): Single[Option[Double]] =
-    Protocol("ZADD", key *: flag.params *: "CH" *: "INCR" *: increment *: member *: EmptyTuple).as[OrNullBulk[Bulk], Option[Double]]
+    Protocol("ZADD", key *: flag.params *: "CH" *: "INCR" *: increment *: member *: EmptyTuple)
+      .as[OrNullBulk[Bulk], Option[Double]]
+      .whenRESP3[OrNull[Dbl]]
 
-  final def zcard(key: Key): Single[Option[PosInt]] = Protocol("ZCARD", key *: EmptyTuple).using(zeroIsNone)
+  final def zcard(key: Key): Single[Option[PosInt]] = Protocol("ZCARD", key *: EmptyTuple).as(using zeroIsNone)
 
   final def zcount(key: Key, range: ScoreRange): Single[NonNegInt] =
     Protocol("ZCOUNT", key *: range.min *: range.max *: EmptyTuple).as[Num, NonNegInt]
@@ -293,7 +329,9 @@ trait SortedSetBaseP extends Features {
   final def zdiff[A: Read[Bulk, _]](key1: Key, key2: Key, keys: Key*): Single[Seq[A]] =
     zdiff[A](TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: keys.toList))
   final def zdiffwithscores[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[(A, Double)]] =
-    Protocol("ZDIFF", keys.value.length *: keys.value *: "WITHSCORES" *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+    Protocol("ZDIFF", keys.value.length *: keys.value *: "WITHSCORES" *: EmptyTuple)
+      .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[Scored3]
   final def zdiffwithscores[A: Read[Bulk, _]](key1: Key, key2: Key, keys: Key*): Single[Seq[(A, Double)]] =
     zdiffwithscores[A](TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: keys.toList))
 
@@ -301,7 +339,7 @@ trait SortedSetBaseP extends Features {
     Protocol("ZDIFFSTORE", destinationKey *: keys.value.length *: keys.value *: EmptyTuple).as[Num, NonNegInt]
 
   final def zincrby[A: Show](key: Key, member: A, increment: ValidDouble): Single[Double] =
-    Protocol("ZINCRBY", key *: increment *: member *: EmptyTuple).as[Bulk, Double]
+    Protocol("ZINCRBY", key *: increment *: member *: EmptyTuple).as[Bulk, Double].whenRESP3[Dbl]
 
   final def zinter[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] =
     Protocol("ZINTER", keys.value.length *: keys.value *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
@@ -320,17 +358,21 @@ trait SortedSetBaseP extends Features {
   }
 
   final def zinterwithscores[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[(A, Double)]] =
-    Protocol("ZINTER", keys.value.length *: keys.value *: "WITHSCORES" *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+    Protocol("ZINTER", keys.value.length *: keys.value *: "WITHSCORES" *: EmptyTuple)
+      .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3(using combinedRESP3[A])
   final def zinterwithscores[A: Read[Bulk, _]](key1: Key, key2: Key, keys: Key*): Single[Seq[(A, Double)]] =
     zinterwithscores[A](TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: keys.toList))
   final def zinterwithscores[A: Read[Bulk, _]](keys: TwoOrMoreKeys, aggregate: Aggregate): Single[Seq[(A, Double)]] =
     Protocol("ZINTER", keys.value.length *: keys.value *: "AGGREGATE" *: aggregate *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3(using combinedRESP3[A])
 
   final def zinterweightedwithscores[A: Read[Bulk, _]](weightedKeys: TwoOrMoreWeightedKeys): Single[Seq[(A, Double)]] = {
     val (keys, weights) = weightedKeys.value.unzip
     Protocol("ZINTER", keys.length *: keys *: "WEIGHTS" *: weights *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3(using combinedRESP3[A])
   }
   final def zinterweightedwithscores[A: Read[Bulk, _]](
       weightedKeys: TwoOrMoreWeightedKeys,
@@ -339,6 +381,7 @@ trait SortedSetBaseP extends Features {
     val (keys, weights) = weightedKeys.value.unzip
     Protocol("ZINTER", keys.length *: keys *: "WEIGHTS" *: weights *: "AGGREGATE" *: aggregate *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3(using combinedRESP3[A])
   }
 
   final def zinterstore(keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
@@ -362,29 +405,31 @@ trait SortedSetBaseP extends Features {
     Protocol("ZLEXCOUNT", key *: range.min *: range.max *: EmptyTuple).as[Num, NonNegInt]
 
   final def zmscore[A: Show](key: Key, members: OneOrMore[A]): Single[Seq[Option[Double]]] =
-    Protocol("ZMSCORE", key *: members.value *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[Double]]]
+    Protocol("ZMSCORE", key *: members.value *: EmptyTuple).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[Double]]].whenRESP3[Arr.Of[OrNull[Dbl]]]
   final def zmscore[A: Show](key: Key, member: A, members: A*): Single[Seq[Option[Double]]] =
     zmscore(key, OneOrMore.unsafeFrom(member :: members.toList))
 
-  final def zpopmax[A: Read[Bulk, _]](key: Key): Single[Option[(A, Double)]]             = Protocol("ZPOPMAX", key).using(firstScored[A])
+  final def zpopmax[A: Read[Bulk, _]](key: Key): Single[Option[(A, Double)]] =
+    Protocol("ZPOPMAX", key).as(using firstScored[A]).whenRESP3(using firstScoredRESP3[A])
   final def zpopmax[A: Read[Bulk, _]](key: Key, count: PosInt): Single[Seq[(A, Double)]] =
-    Protocol("ZPOPMAX", key *: count *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+    Protocol("ZPOPMAX", key *: count *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]].whenRESP3[Scored3]
 
-  final def zpopmin[A: Read[Bulk, _]](key: Key): Single[Option[(A, Double)]]             = Protocol("ZPOPMIN", key).using(firstScored[A])
+  final def zpopmin[A: Read[Bulk, _]](key: Key): Single[Option[(A, Double)]] =
+    Protocol("ZPOPMIN", key).as(using firstScored[A]).whenRESP3(using firstScoredRESP3[A])
   final def zpopmin[A: Read[Bulk, _]](key: Key, count: PosInt): Single[Seq[(A, Double)]] =
-    Protocol("ZPOPMIN", key *: count *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+    Protocol("ZPOPMIN", key *: count *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]].whenRESP3[Scored3]
 
   final def zrandmember[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
-    Protocol("ZRANDMEMBER", key).using(RESPRead.instance(SortedSetP.oneMember[A]))
+    Protocol("ZRANDMEMBER", key).as(using randomMemberRESP2[A]).whenRESP3(using randomMemberRESP3[A])
   final def zrandmembers[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[A]] =
     Protocol("ZRANDMEMBER", key *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
   final def zrandmemberswithscores[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[(A, Double)]] =
-    Protocol("ZRANDMEMBER", key *: count *: "WITHSCORES" *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+    Protocol("ZRANDMEMBER", key *: count *: "WITHSCORES" *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]].whenRESP3[Scored3]
 
   final def zrange[A: Read[Bulk, _]](key: Key, start: Index, stop: Index): Single[Seq[A]] =
     Protocol("ZRANGE", key *: start *: stop *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
   final def zrangewithscores[A: Read[Bulk, _]](key: Key, start: Index, stop: Index): Single[Seq[(A, Double)]] =
-    Protocol("ZRANGE", key *: start *: stop *: "WITHSCORES" *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+    Protocol("ZRANGE", key *: start *: stop *: "WITHSCORES" *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]].whenRESP3[Scored3]
 
   /** The members in a range of scores or of names, in the one command that does what ZRANGEBYSCORE and ZRANGEBYLEX do. Scores of a range of
     * names aren't something a server can reply with
@@ -400,6 +445,7 @@ trait SortedSetBaseP extends Features {
   final def zrangewithscores[A: Read[Bulk, _]](key: Key, range: ScoreRange): Single[Seq[(A, Double)]] =
     Protocol("ZRANGE", key *: range.min *: range.max *: "BYSCORE" *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[Scored3]
   final def zrangewithscores[A: Read[Bulk, _]](
       key: Key,
       range: ScoreRange,
@@ -408,6 +454,7 @@ trait SortedSetBaseP extends Features {
   ): Single[Seq[(A, Double)]] =
     Protocol("ZRANGE", key *: range.min *: range.max *: "BYSCORE" *: "LIMIT" *: offset *: count *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[Scored3]
 
   /** ZRANGE in reverse order, in the one command that does what ZREVRANGEBYSCORE and ZREVRANGEBYLEX do */
   final def zrevrange[A: Read[Bulk, _]](key: Key, range: ScoreRange): Single[Seq[A]] =
@@ -423,6 +470,7 @@ trait SortedSetBaseP extends Features {
   final def zrevrangewithscores[A: Read[Bulk, _]](key: Key, range: ScoreRange): Single[Seq[(A, Double)]] =
     Protocol("ZRANGE", key *: range.max *: range.min *: "BYSCORE" *: "REV" *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[Scored3]
   final def zrevrangewithscores[A: Read[Bulk, _]](
       key: Key,
       range: ScoreRange,
@@ -431,6 +479,7 @@ trait SortedSetBaseP extends Features {
   ): Single[Seq[(A, Double)]] =
     Protocol("ZRANGE", key *: range.max *: range.min *: "BYSCORE" *: "REV" *: "LIMIT" *: offset *: count *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[Scored3]
 
   final def zrangebylex[A: Read[Bulk, _]](key: Key, range: LexRange): Single[Seq[A]] =
     Protocol("ZRANGEBYLEX", key *: range.min *: range.max *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
@@ -444,7 +493,9 @@ trait SortedSetBaseP extends Features {
     Protocol("ZRANGEBYSCORE", key *: range.min *: range.max *: "LIMIT" *: offset *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
 
   final def zrangebyscorewithscores[A: Read[Bulk, _]](key: Key, range: ScoreRange): Single[Seq[(A, Double)]] =
-    Protocol("ZRANGEBYSCORE", key *: range.min *: range.max *: "WITHSCORES" *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+    Protocol("ZRANGEBYSCORE", key *: range.min *: range.max *: "WITHSCORES" *: EmptyTuple)
+      .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[Scored3]
   final def zrangebyscorewithscores[A: Read[Bulk, _]](
       key: Key,
       range: ScoreRange,
@@ -453,6 +504,7 @@ trait SortedSetBaseP extends Features {
   ): Single[Seq[(A, Double)]] =
     Protocol("ZRANGEBYSCORE", key *: range.min *: range.max *: "WITHSCORES" *: "LIMIT" *: offset *: count *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[Scored3]
 
   final def zrangestore(source: Key, destination: Key, start: Index, stop: Index): Single[NonNegInt] =
     Protocol("ZRANGESTORE", destination *: source *: start *: stop *: EmptyTuple).as[Num, NonNegInt]
@@ -468,7 +520,7 @@ trait SortedSetBaseP extends Features {
       .as[Num, NonNegInt]
 
   final def zrank(key: Key, member: Key): Single[Option[NonNegInt]] =
-    Protocol("ZRANK", key :: member :: Nil).as[OrNullBulk[Num], Option[NonNegInt]]
+    Protocol("ZRANK", key :: member :: Nil).as[OrNullBulk[Num], Option[NonNegInt]].whenRESP3[OrNull[Num]]
 
   final def zrem[A: Show](key: Key, members: OneOrMore[A]): Single[NonNegInt] =
     Protocol("ZREM", key *: members.value *: EmptyTuple).as[Num, NonNegInt]
@@ -485,7 +537,9 @@ trait SortedSetBaseP extends Features {
   final def zrevrange[A: Read[Bulk, _]](key: Key, start: Index, stop: Index): Single[Seq[A]] =
     Protocol("ZREVRANGE", key *: start *: stop *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
   final def zrevrangewithscores[A: Read[Bulk, _]](key: Key, start: Index, stop: Index): Single[Seq[(A, Double)]] =
-    Protocol("ZREVRANGE", key *: start *: stop *: "WITHSCORES" *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+    Protocol("ZREVRANGE", key *: start *: stop *: "WITHSCORES" *: EmptyTuple)
+      .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[Scored3]
 
   final def zrevrangebylex[A: Read[Bulk, _]](key: Key, range: LexRange): Single[Seq[A]] =
     Protocol("ZREVRANGEBYLEX", key *: range.max *: range.min *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
@@ -499,7 +553,9 @@ trait SortedSetBaseP extends Features {
     Protocol("ZREVRANGEBYSCORE", key *: range.max *: range.min *: "LIMIT" *: offset *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
 
   final def zrevrangebyscorewithscores[A: Read[Bulk, _]](key: Key, range: ScoreRange): Single[Seq[(A, Double)]] =
-    Protocol("ZREVRANGEBYSCORE", key *: range.max *: range.min *: "WITHSCORES" *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+    Protocol("ZREVRANGEBYSCORE", key *: range.max *: range.min *: "WITHSCORES" *: EmptyTuple)
+      .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[Scored3]
   final def zrevrangebyscorewithscores[A: Read[Bulk, _]](
       key: Key,
       range: ScoreRange,
@@ -508,6 +564,7 @@ trait SortedSetBaseP extends Features {
   ): Single[Seq[(A, Double)]] =
     Protocol("ZREVRANGEBYSCORE", key *: range.max *: range.min *: "WITHSCORES" *: "LIMIT" *: offset *: count *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[Scored3]
 
   final def zrevrangestore(source: Key, destination: Key, start: Index, stop: Index): Single[NonNegInt] =
     Protocol("ZRANGESTORE", destination *: source *: start *: stop *: "REV" *: EmptyTuple).as[Num, NonNegInt]
@@ -526,7 +583,7 @@ trait SortedSetBaseP extends Features {
       .as[Num, NonNegInt]
 
   final def zrevrank(key: Key, member: Key): Single[Option[NonNegInt]] =
-    Protocol("ZREVRANK", key *: member *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegInt]]
+    Protocol("ZREVRANK", key *: member *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegInt]].whenRESP3[OrNull[Num]]
 
   final def zscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong): Single[Scan[(A, Double)]] =
     Protocol("ZSCAN", key *: cursor *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[(A, Double)]]
@@ -548,7 +605,7 @@ trait SortedSetBaseP extends Features {
     Loop.cursor(zscan[A](key, _, pattern, count))(scanned[(A, Double)])
 
   final def zscore[A: Show](key: Key, member: A): Single[Option[Double]] =
-    Protocol("ZSCORE", key *: member *: EmptyTuple).as[OrNullBulk[Bulk], Option[Double]]
+    Protocol("ZSCORE", key *: member *: EmptyTuple).as[OrNullBulk[Bulk], Option[Double]].whenRESP3[OrNull[Dbl]]
 
   final def zunion[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] =
     Protocol("ZUNION", keys.value.length *: keys.value *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
@@ -567,17 +624,21 @@ trait SortedSetBaseP extends Features {
   }
 
   final def zunionwithscores[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[(A, Double)]] =
-    Protocol("ZUNION", keys.value.length *: keys.value *: "WITHSCORES" *: EmptyTuple).as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+    Protocol("ZUNION", keys.value.length *: keys.value *: "WITHSCORES" *: EmptyTuple)
+      .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3(using combinedRESP3[A])
   final def zunionwithscores[A: Read[Bulk, _]](key1: Key, key2: Key, keys: Key*): Single[Seq[(A, Double)]] =
     zunionwithscores[A](TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: keys.toList))
   final def zunionwithscores[A: Read[Bulk, _]](keys: TwoOrMoreKeys, aggregate: Aggregate): Single[Seq[(A, Double)]] =
     Protocol("ZUNION", keys.value.length *: keys.value *: "AGGREGATE" *: aggregate *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3(using combinedRESP3[A])
 
   final def zunionweightedwithscores[A: Read[Bulk, _]](weightedKeys: TwoOrMoreWeightedKeys): Single[Seq[(A, Double)]] = {
     val (keys, weights) = weightedKeys.value.unzip
     Protocol("ZUNION", keys.length *: keys *: "WEIGHTS" *: weights *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3(using combinedRESP3[A])
   }
   final def zunionweightedwithscores[A: Read[Bulk, _]](
       weightedKeys: TwoOrMoreWeightedKeys,
@@ -586,6 +647,7 @@ trait SortedSetBaseP extends Features {
     val (keys, weights) = weightedKeys.value.unzip
     Protocol("ZUNION", keys.length *: keys *: "WEIGHTS" *: weights *: "AGGREGATE" *: aggregate *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3(using combinedRESP3[A])
   }
 
   final def zunionstore(keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
@@ -607,6 +669,24 @@ trait SortedSetBaseP extends Features {
 }
 
 /** ZINTERCARD: Redis 7.0 */
+/** ZRANDMEMBER of one as Dragonfly replies, in an array, and ZINTER and ZUNION with scores, and ZPOPMAX and ZPOPMIN of one, as it replies
+  * under RESP3
+  */
+trait SortedSetDragonflyP extends SortedSetBaseP {
+  override protected def randomMemberRESP2[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[A]] = {
+    implicit val member: Read[Arr.AsTuple[Bulk *: EmptyTuple], A] = SortedSetP.memberInArray[A]
+    RESPRead.anyReply(RESPRead[OrNullBulk[Arr.AsTuple[Bulk *: EmptyTuple]], Option[A]])
+  }
+  override protected def randomMemberRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[A]] = {
+    implicit val member: Read[Arr.AsTuple[Bulk *: EmptyTuple], A] = SortedSetP.memberInArray[A]
+    RESPRead.anyReply(RESPRead[OrNull[Arr.AsTuple[Bulk *: EmptyTuple]], Option[A]])
+  }
+  override protected def combinedRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Seq[(A, Double)]] =
+    RESPRead.anyReply(RESPRead[SortedSetP.ScoredFlat3, Seq[(A, Double)]])
+  override protected def firstScoredRESP3[A: Read[Bulk, _]]: RESPRead.Aux[RESP, Option[(A, Double)]] =
+    RESPRead.anyReply(RESPRead.instance(Read[SortedSetP.Scored3, Seq[(A, Double)]].map(_.headOption)))
+}
+
 trait SortedSetInterCardP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("ZINTERCARD: LIMIT")
 
@@ -620,27 +700,31 @@ trait SortedSetInterCardP extends Features {
 
 /** ZMPOP: Redis 7.0 */
 trait SortedSetMPopP extends Features {
-  import SortedSetP.{Pop, keyedScoredSeq}
+  import SortedSetP.{Pop, keyedScoredSeq, keyedScoredSeqRESP3}
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("ZMPOP: COUNT MAX MIN")
 
   final def zmpop[A: Read[Bulk, _]](keys: OneOrMoreKeys, pop: Pop): Single[Option[KV[Seq[(A, Double)]]]] =
-    Protocol("ZMPOP", keys.value.length *: keys.value *: pop *: EmptyTuple).using(keyedScoredSeq[A])
+    Protocol("ZMPOP", keys.value.length *: keys.value *: pop *: EmptyTuple)
+      .as(using keyedScoredSeq[A])
+      .whenRESP3(using keyedScoredSeqRESP3[A])
   final def zmpop[A: Read[Bulk, _]](keys: OneOrMoreKeys, pop: Pop, count: PosInt): Single[Option[KV[Seq[(A, Double)]]]] =
-    Protocol("ZMPOP", keys.value.length *: keys.value *: pop *: "COUNT" *: count *: EmptyTuple).using(keyedScoredSeq[A])
+    Protocol("ZMPOP", keys.value.length *: keys.value *: pop *: "COUNT" *: count *: EmptyTuple)
+      .as(using keyedScoredSeq[A])
+      .whenRESP3(using keyedScoredSeqRESP3[A])
 }
 
 /** ZRANK and ZREVRANK with WITHSCORE: Redis 7.2 */
 trait SortedSetRankWithScoreP extends Features {
-  import SortedSetP.rankWithScore
+  import SortedSetP.{rankWithScore, rankWithScoreRESP3}
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("ZRANK: WITHSCORE", "ZREVRANK: WITHSCORE")
 
   final def zrankwithscore[A: Show](key: Key, member: A): Single[Option[(NonNegInt, Double)]] =
-    Protocol("ZRANK", key *: member *: "WITHSCORE" *: EmptyTuple).using(rankWithScore)
+    Protocol("ZRANK", key *: member *: "WITHSCORE" *: EmptyTuple).as(using rankWithScore).whenRESP3(using rankWithScoreRESP3)
 
   final def zrevrankwithscore[A: Show](key: Key, member: A): Single[Option[(NonNegInt, Double)]] =
-    Protocol("ZREVRANK", key *: member *: "WITHSCORE" *: EmptyTuple).using(rankWithScore)
+    Protocol("ZREVRANK", key *: member *: "WITHSCORE" *: EmptyTuple).as(using rankWithScore).whenRESP3(using rankWithScoreRESP3)
 }
 
 /** ZSCAN with NOSCORES: Valkey 8.0 */
@@ -686,6 +770,7 @@ trait SortedSetAggregateCountP extends Features {
   final def zinterwithscores[A: Read[Bulk, _]](keys: TwoOrMoreKeys, aggregate: AggregateCount): Single[Seq[(A, Double)]] =
     Protocol("ZINTER", keys.value.length *: keys.value *: "AGGREGATE" *: aggregate *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[SortedSetP.Scored3]
   final def zinterweightedwithscores[A: Read[Bulk, _]](
       weightedKeys: TwoOrMoreWeightedKeys,
       aggregate: AggregateCount
@@ -693,6 +778,7 @@ trait SortedSetAggregateCountP extends Features {
     val (keys, weights) = weightedKeys.value.unzip
     Protocol("ZINTER", keys.length *: keys *: "WEIGHTS" *: weights *: "AGGREGATE" *: aggregate *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[SortedSetP.Scored3]
   }
 
   final def zinterstore(keys: TwoOrMoreKeys, destinationKey: Key, aggregate: AggregateCount): Single[NonNegInt] =
@@ -716,6 +802,7 @@ trait SortedSetAggregateCountP extends Features {
   final def zunionwithscores[A: Read[Bulk, _]](keys: TwoOrMoreKeys, aggregate: AggregateCount): Single[Seq[(A, Double)]] =
     Protocol("ZUNION", keys.value.length *: keys.value *: "AGGREGATE" *: aggregate *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[SortedSetP.Scored3]
   final def zunionweightedwithscores[A: Read[Bulk, _]](
       weightedKeys: TwoOrMoreWeightedKeys,
       aggregate: AggregateCount
@@ -723,6 +810,7 @@ trait SortedSetAggregateCountP extends Features {
     val (keys, weights) = weightedKeys.value.unzip
     Protocol("ZUNION", keys.length *: keys *: "WEIGHTS" *: weights *: "AGGREGATE" *: aggregate *: "WITHSCORES" *: EmptyTuple)
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(A, Double)]]
+      .whenRESP3[SortedSetP.Scored3]
   }
 
   final def zunionstore(keys: TwoOrMoreKeys, destinationKey: Key, aggregate: AggregateCount): Single[NonNegInt] =

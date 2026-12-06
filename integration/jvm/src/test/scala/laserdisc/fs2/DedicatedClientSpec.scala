@@ -43,7 +43,7 @@ abstract class DedicatedClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
 
   test(s"a dedicated $dest client waits for as long as it takes for an element") {
     send(del("dedicated:l"))
-    val popped = run(RedisClient[IO].dedicated("127.0.0.1", p).use { dedicated =>
+    val popped = run(LiveServers.connector.dedicated("127.0.0.1", p).use { dedicated =>
       for {
         waiting <- dedicated.send(blocking.forever.blpop[String](list)).start
         _       <- IO.sleep(500.millis)
@@ -56,7 +56,7 @@ abstract class DedicatedClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
 
   test(s"cancelling a dedicated $dest client's wait stops it on the server too, and the next command connects again") {
     send(del("dedicated:l"))
-    val next = run(RedisClient[IO].dedicated("127.0.0.1", p).use { dedicated =>
+    val next = run(LiveServers.connector.dedicated("127.0.0.1", p).use { dedicated =>
       for {
         waiting <- dedicated.send(blocking.forever.blpop[String](list)).start
         _       <- IO.sleep(500.millis)

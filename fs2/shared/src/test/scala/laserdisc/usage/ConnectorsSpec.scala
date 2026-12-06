@@ -29,13 +29,15 @@ import munit.FunSuite
 // what code outside of laserdisc.fs2 sees of it
 final class ConnectorsSpec extends FunSuite {
   test("the connectors can be named outside of laserdisc.fs2") {
-    val client: RedisClient.RedisClientConnector[IO]             = RedisClient[IO]
-    val subscriber: RedisSubscriber.RedisSubscriberConnector[IO] = RedisSubscriber[IO]
-    assert(client != null && subscriber != null)
+    val client: RedisClient.RedisClientConnector[IO, laserdisc.RESPVersion.RESP2]  = RedisClient[IO]
+    val client2: RedisClient.RedisClientConnector[IO, laserdisc.RESPVersion.RESP2] = RedisClient.resp2[IO]
+    val client3: RedisClient.RedisClientConnector[IO, laserdisc.RESPVersion.RESP3] = RedisClient.resp3[IO]
+    val subscriber: RedisSubscriber.RedisSubscriberConnector[IO]                   = RedisSubscriber[IO]
+    assert(client != null && client2 != null && client3 != null && subscriber != null)
   }
 
   test("the connectors can't be built outside of laserdisc.fs2") {
-    assert(compileErrors("new RedisClient.RedisClientConnector[IO]()").nonEmpty)
+    assert(compileErrors("new RedisClient.RedisClientConnector[IO, laserdisc.RESPVersion.RESP3](null)").nonEmpty)
     assert(compileErrors("new RedisSubscriber.RedisSubscriberConnector[IO](scala.concurrent.duration.Duration.Zero)").nonEmpty)
   }
 }

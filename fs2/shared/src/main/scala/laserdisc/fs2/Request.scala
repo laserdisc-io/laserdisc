@@ -22,7 +22,8 @@
 package laserdisc
 package fs2
 
-import cats.effect.kernel.Deferred
+import cats.Functor
+import cats.effect.kernel.Ref
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -41,13 +42,39 @@ object Request {
     new Req[F, A](protocol, callback) {}
 }
 
-// the requests of one send, which go to the server together and in order. claim is completed by whoever comes
-// first: the connection, when it sends them, or the caller, when it stops waiting for the replies
-sealed abstract case class Batch[F[_]](requests: Vector[Request[F]], claim: Deferred[F, Unit], timeout: FiniteDuration)
+// the requests of one send, which go to the server together and in order. Whoever takes the claim first has them: the connection, which
+// sends them, or the caller, who stops waiting for the replies
+sealed abstract case class Batch[F[_]](requests: Vector[Request[F]], claim: Claim[F], timeout: FiniteDuration)
 
 object Batch {
-  private[fs2] def apply[F[_]](requests: Vector[Request[F]], claim: Deferred[F, Unit], timeout: FiniteDuration): Batch[F] =
+  private[fs2] def apply[F[_]](requests: Vector[Request[F]], claim: Claim[F], timeout: FiniteDuration): Batch[F] =
     new Batch[F](requests, claim, timeout) {}
+}
+
+// a send's claim, or the claim of one part of a send split among a cluster's nodes, each part going to its node's connection: they share
+// whether the caller gave up, so that giving up keeps back every part not taken yet. A part taken is sent, even if the caller then gives up
+private[fs2] final class Claim[F[_]] private (shared: Ref[F, Claim.State], part: Int) {
+
+  // by a connection: true when it has the part to send, false when the caller gave up first, or another connection took it
+  def take: F[Boolean] = shared.modify { state =>
+    if (state.givenUp || state.taken(part)) state -> false else state.copy(taken = state.taken + part) -> true
+  }
+
+  // whether neither has the part yet
+  def free(implicit F: Functor[F]): F[Boolean] = F.map(shared.get)(state => !state.givenUp && !state.taken(part))
+
+  // by the caller: true when the part wasn't taken, so it won't be sent
+  def giveUp: F[Boolean] = shared.modify(state => state.copy(givenUp = true) -> !state.taken(part))
+
+  // the claim of another part of the same send
+  def another: F[Claim[F]] = shared.modify(state => state.copy(parts = state.parts + 1) -> new Claim(shared, state.parts))
+}
+
+private[fs2] object Claim {
+  final case class State(givenUp: Boolean, taken: Set[Int], parts: Int)
+
+  def apply[F[_]](implicit F: Ref.Make[F], M: Functor[F]): F[Claim[F]] =
+    M.map(Ref.of[F, State](State(givenUp = false, Set.empty, 1)))(new Claim(_, 0))
 }
 
 // a request sent to the server: its reply is due by due, and it's answered once all the expected replies have arrived

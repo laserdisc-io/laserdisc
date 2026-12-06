@@ -33,10 +33,23 @@ import scala.concurrent.ExecutionContext.fromExecutor
 import scala.reflect.ClassTag
 
 /** The servers these tests run against: each version's import is tested against its own server by setting LASERDISC_REDIS_IMPORT or
-  * LASERDISC_VALKEY_IMPORT, and LASERDISC_PORT_OFFSET moves every port, so that they can run next to other servers
+  * LASERDISC_VALKEY_IMPORT, LASERDISC_PORT_OFFSET moves every port, so that they can run next to other servers, and LASERDISC_RESP, 2 or 3,
+  * is the protocol the clients speak
   */
 object LiveServers {
   private val offset: Int = sys.env.get("LASERDISC_PORT_OFFSET").fold(0)(_.toInt)
+
+  val resp3: Boolean = sys.env.getOrElse("LASERDISC_RESP", "2") match {
+    case "2"   => false
+    case "3"   => true
+    case other => sys.error(s"LASERDISC_RESP is $other, which isn't 2 or 3")
+  }
+
+  // where the clients the tests open start, speaking the protocol of the run: they send only what works on both
+  def connector(
+      implicit logs: _root_.log.effect.fs2.LogSelector[cats.effect.IO]
+  ): RedisClient.RedisClientConnector[cats.effect.IO, ? <: RESPVersion] =
+    if (resp3) RedisClient.resp3[cats.effect.IO] else RedisClient.resp2[cats.effect.IO]
 
   def port(p: Port): Port = Port.unsafeFrom(p.value + offset)
 
@@ -90,11 +103,14 @@ abstract class LaserdiscFs2Suite(p: Port) extends FunSuite {
     config = IORuntimeConfig()
   )
 
+  // how the suite's client finds out whether the server runs as a cluster
+  protected def clusterMode: ClusterMode = ClusterMode.Detect
+
   private var cleanUp: IO[Unit]               = null
   protected final var client: RedisClient[IO] = null
 
   override final def beforeAll(): Unit = {
-    val (cl, cu) = RedisClient[IO].to("127.0.0.1", p).allocated.unsafeRunSync()(using runtime)
+    val (cl, cu) = LiveServers.connector.to("127.0.0.1", p, cluster = clusterMode).allocated.unsafeRunSync()(using runtime)
     cleanUp = cu
     client = cl
   }

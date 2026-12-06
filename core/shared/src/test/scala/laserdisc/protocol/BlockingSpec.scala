@@ -30,7 +30,7 @@ final class BlockingSpec extends BaseSpec {
   private val b = redis_8_10.blocking
 
   // as typed at the CLI
-  private def typed(words: String*): Protocol.Single[RESP] = Protocol(words.head, words.tail.toList).using(RESPRead.raw)
+  private def typed(words: String*): Protocol.Single[RESP] = Protocol(words.head, words.tail.toList).as(using RESPRead.raw)
 
   test("CLUSTER SETSLOT without TIMEOUT gets the 2 seconds Valkey waits for replicas, and SHUTDOWN without NOW or ABORT the 10 it waits") {
     assertEquals(Blocking.waitOf(laserdisc.valkey_8_0.setslot(Slot(1), ClusterP.SetSlotMode.node, NodeId.unsafeFrom("a" * 40))), 2.seconds)
@@ -75,6 +75,15 @@ final class BlockingSpec extends BaseSpec {
       6.seconds
     )
     assertEquals(Blocking.waitOf(typed("waitaof", "0", "1", "40")), 40.millis)
+  }
+
+  test("A command made to wait forever reads its reply as the command it's made from, under either protocol") {
+    val timed   = b.blpop[String](Key("k"), BlockingSeconds.unsafeFrom(1.5d))
+    val waiting = Blocking.forever(timed)
+    val popped  = Arr(Bulk("k"), Bulk("v"))
+    assertEquals(waiting.decodeRESP2(popped), timed.decodeRESP2(popped).toOption.get)
+    assertEquals(waiting.decode(popped, RESPVersion.RESP3), timed.decode(popped, RESPVersion.RESP3).toOption.get)
+    assertEquals(waiting.decode(NullReply, RESPVersion.RESP3), timed.decode(NullReply, RESPVersion.RESP3).toOption.get)
   }
 
   test("A wait of 0, a command that doesn't block and a transaction add nothing") {

@@ -21,7 +21,7 @@
 
 package laserdisc
 
-import scala.annotation.tailrec
+import scala.annotation.{nowarn, tailrec}
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.duration.*
 
@@ -174,10 +174,11 @@ object LoopSpec {
     }
 
     override def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
-        implicit handler: Handler.Aux[Id, Scripted, In, Out]
+        implicit @nowarn ev0: Supported[Speaks, In],
+        ev1: Handler.Aux[Id, Scripted, In, Out]
     ): Out = {
       this.timeout = timeout
-      handler(this, in)
+      ev1(this, in)
     }
   }
 

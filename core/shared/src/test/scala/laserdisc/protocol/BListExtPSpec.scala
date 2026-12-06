@@ -50,28 +50,28 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = blpop[Int](k1, pi)
       assertEquals(protocol.encode, Arr(Bulk("BLPOP"), Bulk(k1), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
     }
   }
   property("The Blocking List extended protocol using blpop roundtrips successfully given key1, key2 and positive timeout") {
     forAll { (k1: Key, k2: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = blpop[Int](k1, k2, pi)
       assertEquals(protocol.encode, Arr(Bulk("BLPOP"), Bulk(k1), Bulk(k2), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
     }
   }
   property("The Blocking List extended protocol using blpop roundtrips successfully given key1, key2, key3 and positive timeout") {
     forAll { (k1: Key, k2: Key, k3: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = blpop[Int](k1, k2, k3, pi)
       assertEquals(protocol.encode, Arr(Bulk("BLPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
     }
   }
   property("The Blocking List extended protocol using blpop roundtrips successfully given key1, key2, key3, key4 and positive timeout") {
     forAll { (k1: Key, k2: Key, k3: Key, k4: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = blpop[Int](k1, k2, k3, k4, pi)
       assertEquals(protocol.encode, Arr(Bulk("BLPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(k4), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
     }
   }
   property(
@@ -80,7 +80,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, k2: Key, k3: Key, k4: Key, k5: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = blpop[Int](k1, k2, k3, k4, k5, pi)
       assertEquals(protocol.encode, Arr(Bulk("BLPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(k4), Bulk(k5), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
     }
   }
   // BLPOP with timeout specified and specific read instance
@@ -90,7 +90,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = blpop[Foo](k1, pi)
       assertEquals(protocol.encode, Arr(Bulk("BLPOP"), Bulk(k1), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
     }
   }
   property(
@@ -99,7 +99,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, k2: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = blpop[Foo](k1, k2, pi)
       assertEquals(protocol.encode, Arr(Bulk("BLPOP"), Bulk(k1), Bulk(k2), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
     }
   }
   property(
@@ -108,7 +108,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, k2: Key, k3: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = blpop[Foo](k1, k2, k3, pi)
       assertEquals(protocol.encode, Arr(Bulk("BLPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
     }
   }
   property(
@@ -117,7 +117,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, k2: Key, k3: Key, k4: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = blpop[Foo](k1, k2, k3, k4, pi)
       assertEquals(protocol.encode, Arr(Bulk("BLPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(k4), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
     }
   }
   property(
@@ -126,7 +126,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, k2: Key, k3: Key, k4: Key, k5: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = blpop[Foo](k1, k2, k3, k4, k5, pi)
       assertEquals(protocol.encode, Arr(Bulk("BLPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(k4), Bulk(k5), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
     }
   }
   test("The Blocking List extended protocol using brpop fails to compile given key and timeout but missing read instance") {
@@ -154,28 +154,28 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpop[Int](k1, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOP"), Bulk(k1), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
     }
   }
   property("The Blocking List extended protocol using brpop roundtrips successfully given key1, key2 and positive timeout") {
     forAll { (k1: Key, k2: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpop[Int](k1, k2, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOP"), Bulk(k1), Bulk(k2), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
     }
   }
   property("The Blocking List extended protocol using brpop roundtrips successfully given key1, key2, key3 and positive timeout") {
     forAll { (k1: Key, k2: Key, k3: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpop[Int](k1, k2, k3, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
     }
   }
   property("The Blocking List extended protocol using brpop roundtrips successfully given key1, key2, key3, key4 and positive timeout") {
     forAll { (k1: Key, k2: Key, k3: Key, k4: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpop[Int](k1, k2, k3, k4, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(k4), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
     }
   }
   property(
@@ -184,7 +184,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, k2: Key, k3: Key, k4: Key, k5: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpop[Int](k1, k2, k3, k4, k5, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(k4), Bulk(k5), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, i))
     }
   }
   // BRPOP with timeout specified and specific read instance
@@ -194,7 +194,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpop[Foo](k1, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOP"), Bulk(k1), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
     }
   }
   property(
@@ -203,7 +203,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, k2: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpop[Foo](k1, k2, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOP"), Bulk(k1), Bulk(k2), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
     }
   }
   property(
@@ -212,7 +212,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, k2: Key, k3: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpop[Foo](k1, k2, k3, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
     }
   }
   property(
@@ -221,7 +221,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, k2: Key, k3: Key, k4: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpop[Foo](k1, k2, k3, k4, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(k4), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
     }
   }
   property(
@@ -230,7 +230,7 @@ final class BListExtPSpec extends BListPSpec with ExtPArguments {
     forAll { (k1: Key, k2: Key, k3: Key, k4: Key, k5: Key, pi: BlockingSeconds, i: Int) =>
       val protocol = brpop[Foo](k1, k2, k3, k4, k5, pi)
       assertEquals(protocol.encode, Arr(Bulk("BRPOP"), Bulk(k1), Bulk(k2), Bulk(k3), Bulk(k4), Bulk(k5), Bulk(pi)))
-      protocol.decode(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
+      protocol.decodeRESP2(Arr(Bulk(k1), Bulk(i))).onRight(_ contains KV(k1, Foo(i)))
     }
   }
 

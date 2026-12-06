@@ -35,7 +35,7 @@ final class RedisKeyClientSpec extends KeyClientSpec(LiveServers.port(6379), "re
 
     send(del("k:a", "k:v"))
     send(arset("k:a", 0L, OneOrMore.unsafeFrom(List("x"))))
-    send(Protocol("VADD", List("k:v", "VALUES", "1", "1", "e")).as[Num, Long])
+    send(Protocol("VADD", List("k:v", "VALUES", "1", "1", "e")).as[Num, Boolean].whenRESP3[Bool])
 
     assertEquals(send(typeof("k:a")), Some(KeyType.array))
     assertEquals(send(typeof("k:v")), Some(KeyType.other("vectorset")))

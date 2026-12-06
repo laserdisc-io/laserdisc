@@ -22,6 +22,8 @@
 package laserdisc
 package protocol
 
+import scala.annotation.nowarn
+
 import Protocol.{Multi, Single}
 
 trait TransactionBaseP extends Features {
@@ -34,8 +36,10 @@ trait TransactionBaseP extends Features {
     )
 
   /** Runs `protocol` as a transaction (see `Protocol.multi`): the result is `None` when nothing ran because a watched key changed */
-  final def multi[A](protocol: Single[A]): Multi[Option[Maybe[A]]] =
-    Protocol.multi(protocol *: EmptyTuple).map(_.map(_.head))
+  final def multi[A, N <: RESPVersion](protocol: Single[A])(
+      implicit @nowarn needs: TransactionNeeds.Aux[protocol.type *: EmptyTuple, N]
+  ): Multi[Option[Maybe[A]]] { type Needs = N } =
+    Protocol.multi(protocol *: EmptyTuple).needing[N].map(_.map(_.head))
 
   final val unwatch: Single[OK] = Protocol("UNWATCH", EmptyTuple).as[Str, OK]
 

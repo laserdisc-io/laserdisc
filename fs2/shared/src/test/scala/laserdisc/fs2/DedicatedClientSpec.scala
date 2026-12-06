@@ -62,7 +62,9 @@ final class DedicatedClientSpec extends CatsEffectSuite {
           }
 
   private def dedicated(released: Deferred[IO, Unit], seen: Ref[IO, List[String]], connections: Ref[IO, Int]) =
-    RedisClient.impl.connection[IO](server(released, seen, connections), List(address(6379))).flatMap(RedisClient.impl.mkDedicated[IO](_))
+    RedisClient.impl
+      .connection[IO](server(released, seen, connections), List(address(6379)))
+      .flatMap(RedisClient.impl.mkDedicated[IO, RESPVersion.RESP2](_))
 
   private val fixture = (Deferred[IO, Unit], IO.ref(List.empty[String]), IO.ref(0)).tupled
 

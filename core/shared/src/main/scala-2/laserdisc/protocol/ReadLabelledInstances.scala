@@ -61,4 +61,11 @@ private[protocol] trait ReadLabelledInstances {
       gen: LabelledGeneric.Aux[P, L],
       L: FieldsRead[L]
   ): Read[Arr.OfPairs[Bulk, Bulk], P] = ProductRead(L.read(_).map(gen.from))
+
+  /** The same, from a map, as RESP3 sends it */
+  implicit final def productReadFromMap[P <: Product, L <: Tuple](
+      implicit @nowarn ev: Refute[IsTuple[P]],
+      gen: LabelledGeneric.Aux[P, L],
+      L: FieldsRead[L]
+  ): Read[Dict.Of[Bulk, Bulk], P] = ProductRead.fromMap(L.read(_).map(gen.from))
 }

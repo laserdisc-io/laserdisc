@@ -39,7 +39,7 @@ final class ReadSpec extends BaseSpec {
   }
 
   test("Failing to read a long reply says why before the reply, which is cut") {
-    val failure = Protocol("GET", "k" *: EmptyTuple).as[Bulk, Int].decode(Bulk("a" * 5000))
+    val failure = Protocol("GET", "k" *: EmptyTuple).as[Bulk, Int].decodeRESP2(Bulk("a" * 5000))
     failure match {
       case Left(RESPDecErr(message)) =>
         assert(

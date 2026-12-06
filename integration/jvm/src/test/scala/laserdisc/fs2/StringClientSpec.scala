@@ -127,9 +127,11 @@ final class ValkeyStringClientSpec extends StringClientSpec(LiveServers.port(638
   }
 }
 
-final class DragonflyStringClientSpec extends StringClientSpec(LiveServers.port(6382), "dragonfly")
+final class DragonflyStringClientSpec extends StringClientSpec(LiveServers.port(6382), "dragonfly", laserdisc.dragonfly_2_0)
 
-abstract class StringClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p) {
+// stringsOf: the import of the server's string commands, as Dragonfly replies differently to some
+abstract class StringClientSpec(p: Port, dest: String, stringsOf: laserdisc.protocol.StringBaseP = laserdisc.redis_6_2)
+    extends LaserdiscFs2Suite(p) {
   protected final def send[A](protocol: Protocol[A]): A =
     client.send(protocol).unsafeRunSync()(using runtime).fold(e => fail(s"$dest replied with an error: ${e.getMessage}", e), identity)
 
@@ -204,7 +206,7 @@ abstract class StringClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite
     assertEquals(send(decrby[Long]("s:n", 3L)), 12L)
     assertEquals(send(decr[Long]("s:n")), 11L)
     send(set("s:f", 1.5))
-    assertEquals(send(incrbyfloat("s:f", 1.25)), 2.75)
+    assertEquals(send(stringsOf.incrbyfloat("s:f", 1.25)), 2.75)
 
     send(setbit("s:b", 3L, stringtypes.bit.set))
     assertEquals(send(getbit("s:b", 3L)), stringtypes.bit.set: Bit)

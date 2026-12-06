@@ -167,6 +167,11 @@ object StringP {
     Read[Arr.AsTuple[Bulk *: Bulk *: EmptyTuple], Double *: Double *: EmptyTuple].map { case value *: increment *: _ =>
       Incremented(value, increment)
     }
+  // as RESP3 sends them, as doubles
+  private[protocol] final val incrementedDoubleRESP3: Read[Arr.AsTuple[Dbl *: Dbl *: EmptyTuple], Incremented[Double]] =
+    Read[Arr.AsTuple[Dbl *: Dbl *: EmptyTuple], Double *: Double *: EmptyTuple].map { case value *: increment *: _ =>
+      Incremented(value, increment)
+    }
 
   /** What STRALGO LCS compares: the values at two keys, or two values given directly */
   sealed trait StrAlgoInput  { private[protocol] def params: Seq[Bulk] }
@@ -189,6 +194,8 @@ object StringP {
 
   private[protocol] final val bitFieldResults: Read[Arr.Of[OrNullBulk[Num]], Seq[Option[Long]]] =
     Read[Arr.Of[OrNullBulk[Num]], Seq[Option[Long]]]
+  private[protocol] final val bitFieldResultsRESP3: Read[Arr.Of[OrNull[Num]], Seq[Option[Long]]] =
+    Read[Arr.Of[OrNull[Num]], Seq[Option[Long]]]
 
   private implicit final val lcsRange: Read[Arr.AsTuple[Num *: Num *: EmptyTuple], LcsRange] =
     Read[Arr.AsTuple[Num *: Num *: EmptyTuple], NonNegInt *: NonNegInt *: EmptyTuple].map { case start *: end *: _ => LcsRange(start, end) }
@@ -198,7 +205,7 @@ object StringP {
     ], LcsRange *: LcsRange *: NonNegInt *: EmptyTuple]
       .map { case first *: second *: length *: _ => LcsMatch(first, second, length) }
 
-  private[protocol] final val lcsMatches: Read[Record, LcsMatches] = Read.record("LCS matches") { f =>
+  private[protocol] final val lcsMatches: RecordRead[LcsMatches] = Read.record("LCS matches") { f =>
     for {
       matches <- f[Arr.Of[
         Arr.AsTuple[Arr.AsTuple[Num *: Num *: EmptyTuple] *: Arr.AsTuple[Num *: Num *: EmptyTuple] *: Num *: EmptyTuple]
@@ -344,7 +351,9 @@ trait StringBaseP extends Features {
     Protocol("BITCOUNT", key *: start *: end *: EmptyTuple).as[Num, NonNegLong]
 
   final def bitfield(key: Key, steps: BitField): Single[Seq[Option[Long]]] =
-    Protocol("BITFIELD", key *: steps.params *: EmptyTuple).using(RESPRead.instance(StringP.bitFieldResults))
+    Protocol("BITFIELD", key *: steps.params *: EmptyTuple)
+      .as(using RESPRead.instance(StringP.bitFieldResults))
+      .whenRESP3(using RESPRead.instance(StringP.bitFieldResultsRESP3))
 
   final def bitfieldro(key: Key, gets: OneOrMore[(BitField.Encoding, BitField.Offset)]): Single[Seq[Long]] =
     Protocol("BITFIELD_RO", key *: gets.value.flatMap { case (e, o) => List("GET", e.param, o.param) } *: EmptyTuple)
@@ -356,11 +365,11 @@ trait StringBaseP extends Features {
   final def bitopnot(key: Key, destinationKey: Key): Single[NonNegInt] =
     Protocol("BITOP", "NOT" :: destinationKey.value :: key.value :: Nil).as[Num, NonNegInt]
 
-  final def bitpos(key: Key, bit: Bit): Single[Option[NonNegLong]] = Protocol("BITPOS", key *: bit *: EmptyTuple).using(minusOneIsNone)
+  final def bitpos(key: Key, bit: Bit): Single[Option[NonNegLong]] = Protocol("BITPOS", key *: bit *: EmptyTuple).as(using minusOneIsNone)
   final def bitpos(key: Key, bit: Bit, start: Index): Single[Option[NonNegLong]] =
-    Protocol("BITPOS", key *: bit *: start *: EmptyTuple).using(minusOneIsNone)
+    Protocol("BITPOS", key *: bit *: start *: EmptyTuple).as(using minusOneIsNone)
   final def bitpos(key: Key, bit: Bit, start: Index, end: Index): Single[Option[NonNegLong]] =
-    Protocol("BITPOS", key *: bit *: start *: end *: EmptyTuple).using(minusOneIsNone)
+    Protocol("BITPOS", key *: bit *: start *: end *: EmptyTuple).as(using minusOneIsNone)
 
   final def decr[A: Read[Num, _]](key: Key): Single[A] = Protocol("DECR", key).as[Num, A]
 
@@ -368,21 +377,24 @@ trait StringBaseP extends Features {
   final def decrby[A: Read[Num, _]](key: Key, decrement: PosLong): Single[A] =
     Protocol("DECRBY", key *: decrement *: EmptyTuple).as[Num, A]
 
-  final def get[A: Read[Bulk, _]](key: Key): Single[Option[A]] = Protocol("GET", key).as[OrNullBulk[Bulk], Option[A]]
+  final def get[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
+    Protocol("GET", key).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
   final def getbit(key: Key, offset: StringLength): Single[Bit] = Protocol("GETBIT", key *: offset *: EmptyTuple).as[Num, Bit]
 
   final def getrange[A: Read[Bulk, _]](key: Key, start: Index, end: Index): Single[A] =
     Protocol("GETRANGE", key *: start *: end *: EmptyTuple).as[Bulk, A]
 
-  final def getdel[A: Read[Bulk, _]](key: Key): Single[Option[A]] = Protocol("GETDEL", key).as[OrNullBulk[Bulk], Option[A]]
+  final def getdel[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
+    Protocol("GETDEL", key).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
-  final def getex[A: Read[Bulk, _]](key: Key): Single[Option[A]]                    = Protocol("GETEX", key).as[OrNullBulk[Bulk], Option[A]]
+  final def getex[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
+    Protocol("GETEX", key).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
   final def getex[A: Read[Bulk, _]](key: Key, expiry: GetExpiry): Single[Option[A]] =
-    Protocol("GETEX", key *: expiry.params *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("GETEX", key *: expiry.params *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
   final def getset[A: Read[Bulk, _]](key: Key, value: Value): Single[Option[A]] =
-    Protocol("GETSET", key *: value.bulk *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("GETSET", key *: value.bulk *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
   final def incr[A: Read[Num, _]](key: Key): Single[A] = Protocol("INCR", key).as[Num, A]
 
@@ -390,14 +402,15 @@ trait StringBaseP extends Features {
   final def incrby[A: Read[Num, _]](key: Key, increment: PosLong): Single[A] =
     Protocol("INCRBY", key *: increment *: EmptyTuple).as[Num, A]
 
-  final def incrbyfloat(key: Key, increment: NonZeroDouble): Single[Double] =
+  // Dragonfly replies with a double under RESP3
+  def incrbyfloat(key: Key, increment: NonZeroDouble): Single[Double] =
     Protocol("INCRBYFLOAT", key *: increment *: EmptyTuple).as[Bulk, Double]
 
   /** The values of the keys, as a tuple of as many (a missing key is `None` where the tuple has an `Option`, and an error anywhere else),
     * or as a `Seq` of `Option`s
     */
-  final def mget[A: Read[Arr.Of[OrNullBulk[Bulk]], _]](keys: OneOrMoreKeys): Single[A] =
-    Protocol("MGET", keys.value).as[Arr.Of[OrNullBulk[Bulk]], A]
+  final def mget[A: Read[Arr.Of[OrNullBulk[Bulk]], _]: Read[Arr.Of[OrNull[Bulk]], _]](keys: OneOrMoreKeys): Single[A] =
+    Protocol("MGET", keys.value).as[Arr.Of[OrNullBulk[Bulk]], A].whenRESP3[Arr.Of[OrNull[Bulk]]]
 
   final def mset[L <: NonEmptyTuple: RESPParamWrite: LUBConstraint[_, (Key, ?)]](l: L): Single[OK] =
     Protocol("MSET", l).as[Str, OK]
@@ -418,21 +431,23 @@ trait StringBaseP extends Features {
   final def set[A: Show](key: Key, value: A, expiry: SetExpiry): Single[OK] =
     Protocol("SET", key *: value *: expiry.params *: EmptyTuple).as[Str, OK]
   final def set[A: Show](key: Key, value: A, flag: Flag): Single[Option[OK]] =
-    Protocol("SET", key *: value *: flag *: EmptyTuple).as[OrNullBulk[Str], Option[OK]]
+    Protocol("SET", key *: value *: flag *: EmptyTuple).as[OrNullBulk[Str], Option[OK]].whenRESP3[OrNull[Str]]
   final def set[A: Show](key: Key, value: A, expiry: SetExpiry, flag: Flag): Single[Option[OK]] =
-    Protocol("SET", key *: value *: flag *: expiry.params *: EmptyTuple).as[OrNullBulk[Str], Option[OK]]
+    Protocol("SET", key *: value *: flag *: expiry.params *: EmptyTuple).as[OrNullBulk[Str], Option[OK]].whenRESP3[OrNull[Str]]
 
   /** SET with GET, which replies with the previous value */
   final def setget[A: Read[Bulk, _]](key: Key, value: Value): Single[Option[A]] =
-    Protocol("SET", key *: value.bulk *: "GET" *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("SET", key *: value.bulk *: "GET" *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
   final def setget[A: Read[Bulk, _]](key: Key, value: Value, expiry: SetExpiry): Single[Option[A]] =
-    Protocol("SET", key *: value.bulk *: "GET" *: expiry.params *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("SET", key *: value.bulk *: "GET" *: expiry.params *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
   /** SET with XX and GET: Redis 6.2 takes XX with GET, and NX with it only from Redis 7.0 */
   final def setget[A: Read[Bulk, _]](key: Key, value: Value, flag: Flag.xx.type): Single[Option[A]] =
-    Protocol("SET", key *: value.bulk *: (flag: Flag) *: "GET" *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("SET", key *: value.bulk *: (flag: Flag) *: "GET" *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
   final def setget[A: Read[Bulk, _]](key: Key, value: Value, expiry: SetExpiry, flag: Flag.xx.type): Single[Option[A]] =
-    Protocol("SET", key *: value.bulk *: (flag: Flag) *: "GET" *: expiry.params *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("SET", key *: value.bulk *: (flag: Flag) *: "GET" *: expiry.params *: EmptyTuple)
+      .as[OrNullBulk[Bulk], Option[A]]
+      .whenRESP3[OrNull[Bulk]]
 
   final def setbit(key: Key, offset: StringLength, bit: Bit): Single[Bit] =
     Protocol("SETBIT", key *: offset *: bit *: EmptyTuple).as[Num, Bit]
@@ -453,15 +468,23 @@ trait StringBaseP extends Features {
 }
 
 /** Redis 7.0 allowed NX and XX with GET */
+/** INCRBYFLOAT as Dragonfly replies under RESP3, with a double, where the others reply with text */
+trait StringIncrByFloatDragonflyP extends StringBaseP {
+  override def incrbyfloat(key: Key, increment: NonZeroDouble): Single[Double] =
+    Protocol("INCRBYFLOAT", key *: increment *: EmptyTuple).as[Bulk, Double].whenRESP3[Dbl]
+}
+
 trait StringSetGetFlagP extends Features {
   import StringP.{Flag, SetExpiry}
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("SET: GET NX XX")
 
   final def setget[A: Read[Bulk, _]](key: Key, value: Value, flag: Flag): Single[Option[A]] =
-    Protocol("SET", key *: value.bulk *: flag *: "GET" *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("SET", key *: value.bulk *: flag *: "GET" *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
   final def setget[A: Read[Bulk, _]](key: Key, value: Value, expiry: SetExpiry, flag: Flag): Single[Option[A]] =
-    Protocol("SET", key *: value.bulk *: flag *: "GET" *: expiry.params *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]]
+    Protocol("SET", key *: value.bulk *: flag *: "GET" *: expiry.params *: EmptyTuple)
+      .as[OrNullBulk[Bulk], Option[A]]
+      .whenRESP3[OrNull[Bulk]]
 }
 
 /** SET with IFEQ: Valkey 8.1, Redis 8.4 */
@@ -471,9 +494,9 @@ trait StringSetIfEqP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("SET: IFEQ")
 
   final def set[A: Show](key: Key, value: A, ifEq: IfEq): Single[Option[OK]] =
-    Protocol("SET", key *: value *: ifEq.params *: EmptyTuple).as[OrNullBulk[Str], Option[OK]]
+    Protocol("SET", key *: value *: ifEq.params *: EmptyTuple).as[OrNullBulk[Str], Option[OK]].whenRESP3[OrNull[Str]]
   final def set[A: Show](key: Key, value: A, expiry: SetExpiry, ifEq: IfEq): Single[Option[OK]] =
-    Protocol("SET", key *: value *: ifEq.params *: expiry.params *: EmptyTuple).as[OrNullBulk[Str], Option[OK]]
+    Protocol("SET", key *: value *: ifEq.params *: expiry.params *: EmptyTuple).as[OrNullBulk[Str], Option[OK]].whenRESP3[OrNull[Str]]
 }
 
 /** SET with IFNE, IFDEQ and IFDNE: Redis 8.4 */
@@ -483,9 +506,9 @@ trait StringSetCompareP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("SET: IFDEQ IFDNE IFNE")
 
   final def set[A: Show](key: Key, value: A, compare: Compare): Single[Option[OK]] =
-    Protocol("SET", key *: value *: compare.params *: EmptyTuple).as[OrNullBulk[Str], Option[OK]]
+    Protocol("SET", key *: value *: compare.params *: EmptyTuple).as[OrNullBulk[Str], Option[OK]].whenRESP3[OrNull[Str]]
   final def set[A: Show](key: Key, value: A, expiry: SetExpiry, compare: Compare): Single[Option[OK]] =
-    Protocol("SET", key *: value *: compare.params *: expiry.params *: EmptyTuple).as[OrNullBulk[Str], Option[OK]]
+    Protocol("SET", key *: value *: compare.params *: expiry.params *: EmptyTuple).as[OrNullBulk[Str], Option[OK]].whenRESP3[OrNull[Str]]
 }
 
 /** BITCOUNT and BITPOS with BYTE or BIT: Redis 7.0 */
@@ -498,7 +521,7 @@ trait StringBitUnitP extends Features {
     Protocol("BITCOUNT", key *: start *: end *: unit *: EmptyTuple).as[Num, NonNegLong]
 
   final def bitpos(key: Key, bit: Bit, start: Index, end: Index, unit: BitUnit): Single[Option[NonNegLong]] =
-    Protocol("BITPOS", key *: bit *: start *: end *: unit *: EmptyTuple).using(RESPRead.instance(Read.numMinusOneIsNone[NonNegLong]))
+    Protocol("BITPOS", key *: bit *: start *: end *: unit *: EmptyTuple).as(using RESPRead.instance(Read.numMinusOneIsNone[NonNegLong]))
 }
 
 /** STRALGO LCS: Redis 6.2 and KeyDB. Redis 7.0 replaced it with LCS */
@@ -518,13 +541,16 @@ trait StringAlgoP extends Features {
 
   /** Where the matches are in each value, with their lengths */
   final def stralgolcsidx(input: StrAlgoInput): Single[LcsMatches] =
-    Protocol("STRALGO", "LCS" *: input.params *: List("IDX", "WITHMATCHLEN") *: EmptyTuple).using(RESPRead.instance(StringP.lcsMatches))
+    Protocol("STRALGO", "LCS" *: input.params *: List("IDX", "WITHMATCHLEN") *: EmptyTuple)
+      .as(using RESPRead.instance(StringP.lcsMatches))
+      .whenRESP3(using RESPRead.instance(StringP.lcsMatches.resp3))
   final def stralgolcsidx(input: StrAlgoInput, minMatchLength: PosInt): Single[LcsMatches] =
     Protocol(
       "STRALGO",
       "LCS" *: input.params *: List("IDX", "MINMATCHLEN", Show[PosInt].show(minMatchLength), "WITHMATCHLEN") *: EmptyTuple
     )
-      .using(RESPRead.instance(StringP.lcsMatches))
+      .as(using RESPRead.instance(StringP.lcsMatches))
+      .whenRESP3(using RESPRead.instance(StringP.lcsMatches.resp3))
 }
 
 /** LCS: Redis 7.0 */
@@ -542,10 +568,13 @@ trait StringLcsP extends Features {
 
   /** Where the matches are in each value, with their lengths */
   final def lcsidx(key1: Key, key2: Key): Single[LcsMatches] =
-    Protocol("LCS", key1.value :: key2.value :: "IDX" :: "WITHMATCHLEN" :: Nil).using(RESPRead.instance(StringP.lcsMatches))
+    Protocol("LCS", key1.value :: key2.value :: "IDX" :: "WITHMATCHLEN" :: Nil)
+      .as(using RESPRead.instance(StringP.lcsMatches))
+      .whenRESP3(using RESPRead.instance(StringP.lcsMatches.resp3))
   final def lcsidx(key1: Key, key2: Key, minMatchLength: PosInt): Single[LcsMatches] =
     Protocol("LCS", key1 *: key2 *: "IDX" *: "MINMATCHLEN" *: minMatchLength *: "WITHMATCHLEN" *: EmptyTuple)
-      .using(RESPRead.instance(StringP.lcsMatches))
+      .as(using RESPRead.instance(StringP.lcsMatches))
+      .whenRESP3(using RESPRead.instance(StringP.lcsMatches.resp3))
 }
 
 /** BITOP with DIFF, DIFF1, ANDOR and ONE: Redis 8.2 */
@@ -569,7 +598,7 @@ trait StringDigestAndDelExP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("DELEX: IFDEQ IFDNE IFEQ IFNE", "DIGEST")
 
   /** A hash of the value at the key, which IFDEQ and IFDNE compare against */
-  final def digest(key: Key): Single[Option[String]] = Protocol("DIGEST", key).as[OrNullBulk[Bulk], Option[String]]
+  final def digest(key: Key): Single[Option[String]] = Protocol("DIGEST", key).as[OrNullBulk[Bulk], Option[String]].whenRESP3[OrNull[Bulk]]
 
   /** Deletes the key, like DEL with one key, and replies whether it did */
   final def delex(key: Key): Single[Boolean]                   = Protocol("DELEX", key).as[Num, Boolean]
@@ -609,19 +638,20 @@ trait StringIncrExP extends Features {
   override private[laserdisc] def supported: List[String] =
     super.supported ++ List("INCREX: BYFLOAT BYINT ENX EX EXAT LBOUND PERSIST PX PXAT SATURATE UBOUND")
 
-  private final val longs   = RESPRead.instance(StringP.incrementedLong)
-  private final val doubles = RESPRead.instance(StringP.incrementedDouble)
+  private final val longs        = RESPRead.instance(StringP.incrementedLong)
+  private final val doubles      = RESPRead.instance(StringP.incrementedDouble)
+  private final val doublesRESP3 = RESPRead.instance(StringP.incrementedDoubleRESP3)
 
   /** Adds 1, starting from 0 when the key doesn't exist */
-  final def increx(key: Key): Single[Incremented[Long]]                  = Protocol("INCREX", key).using(longs)
+  final def increx(key: Key): Single[Incremented[Long]]                  = Protocol("INCREX", key).as(using longs)
   final def increx(key: Key, increment: Long): Single[Incremented[Long]] =
-    Protocol("INCREX", key *: "BYINT" *: increment *: EmptyTuple).using(longs)
+    Protocol("INCREX", key *: "BYINT" *: increment *: EmptyTuple).as(using longs)
   final def increx(key: Key, increment: Long, options: IncrExOptions[Long]): Single[Incremented[Long]] =
-    Protocol("INCREX", key *: "BYINT" *: increment *: options.params *: EmptyTuple).using(longs)
+    Protocol("INCREX", key *: "BYINT" *: increment *: options.params *: EmptyTuple).as(using longs)
   final def increx(key: Key, increment: ValidDouble): Single[Incremented[Double]] =
-    Protocol("INCREX", key *: "BYFLOAT" *: increment *: EmptyTuple).using(doubles)
+    Protocol("INCREX", key *: "BYFLOAT" *: increment *: EmptyTuple).as(using doubles).whenRESP3(using doublesRESP3)
   final def increx(key: Key, increment: ValidDouble, options: IncrExOptions[ValidDouble]): Single[Incremented[Double]] =
-    Protocol("INCREX", key *: "BYFLOAT" *: increment *: options.params *: EmptyTuple).using(doubles)
+    Protocol("INCREX", key *: "BYFLOAT" *: increment *: options.params *: EmptyTuple).as(using doubles).whenRESP3(using doublesRESP3)
 }
 
 trait StringP

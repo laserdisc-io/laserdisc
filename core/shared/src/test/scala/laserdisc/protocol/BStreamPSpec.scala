@@ -34,9 +34,9 @@ final class BStreamPSpec extends BaseSpec with BStreamP {
       xread[Int](streams, PosLong(5000L), PosLong(10L)).encode,
       bulks("XREAD", "COUNT", "10", "BLOCK", "5000", "STREAMS", "s", "t", "1-1", "$")
     )
-    assertEquals(xread[Int](streams, PosLong(5000L)).decode(NilArr), None)
+    assertEquals(xread[Int](streams, PosLong(5000L)).decodeRESP2(NilArr), None)
     assertEquals(
-      xread[Int](streams, PosLong(5000L)).decode(Arr(Arr(Bulk("s"), Arr(Arr(Bulk("1-1"), bulks("a", "1")))))),
+      xread[Int](streams, PosLong(5000L)).decodeRESP2(Arr(Arr(Bulk("s"), Arr(Arr(Bulk("1-1"), bulks("a", "1")))))),
       Some(Seq(KV(Key("s"), Seq(Entry(id, Seq(Key("a") -> 1))))))
     )
   }
@@ -47,7 +47,7 @@ final class BStreamPSpec extends BaseSpec with BStreamP {
       xreadgroup[Int](Key("g"), Key("c"), streams, PosLong(100L), PosLong(5L), NoAck).encode,
       bulks("XREADGROUP", "GROUP", "g", "c", "COUNT", "5", "BLOCK", "100", "NOACK", "STREAMS", "s", ">")
     )
-    assertEquals(xreadgroup[Int](Key("g"), Key("c"), streams, PosLong(100L)).decode(NilArr), None)
+    assertEquals(xreadgroup[Int](Key("g"), Key("c"), streams, PosLong(100L)).decodeRESP2(NilArr), None)
   }
 
   private val keys = OneOrMoreKeys.unsafeFrom(List(Key("s")))
@@ -61,10 +61,10 @@ final class BStreamPSpec extends BaseSpec with BStreamP {
       xreadgroupclaim[Int](Key("g"), Key("c"), keys, NonNegLong(50L), PosLong(100L)).encode,
       bulks("XREADGROUP", "GROUP", "g", "c", "BLOCK", "100", "CLAIM", "50", "STREAMS", "s", ">")
     )
-    assertEquals(xreadgroupclaim[Int](Key("g"), Key("c"), keys, NonNegLong(50L), PosLong(100L)).decode(NilArr), None)
+    assertEquals(xreadgroupclaim[Int](Key("g"), Key("c"), keys, NonNegLong(50L), PosLong(100L)).decodeRESP2(NilArr), None)
     assertEquals(
       xreadgroupclaim[Int](Key("g"), Key("c"), keys, NonNegLong(50L), PosLong(100L))
-        .decode(Arr(Arr(Bulk("s"), Arr(Arr(Bulk("1-1"), bulks("a", "1"), Num(0L), Num(0L)))))),
+        .decodeRESP2(Arr(Arr(Bulk("s"), Arr(Arr(Bulk("1-1"), bulks("a", "1"), Num(0L), Num(0L)))))),
       Some(Seq(KV(Key("s"), Seq(ClaimedEntry(id, Seq(Key("a") -> 1), NonNegLong(0L), NonNegLong(0L))))))
     )
   }

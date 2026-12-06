@@ -1,0 +1,695 @@
+/*
+ * Copyright (c) 2018-2026 LaserDisc
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to
+ * use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ * the Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ * IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package laserdisc
+package fs2
+
+import _root_.fs2.Stream
+import cats.effect.{IO, Ref, Resource}
+import cats.syntax.all.*
+import laserdisc.redis_6_2.*
+import laserdisc.auto.*
+import laserdisc.fs2.FakeRedisServer.*
+import munit.CatsEffectSuite
+
+import scala.concurrent.duration.*
+
+// two fake primaries, the first serving slots 0 to 8191 and the second the rest: b is in the first's slots (3300) and foo in the second's
+// (12182). Each says which slots each serves, where GET, MGET, SET, WATCH and BLPOP keep their keys and that EVAL's keys move, as KeyDB does, and replies
+// to the commands it gets as `answer` says, by default with its own name
+final class RedisClientClusterSpec extends CatsEffectSuite {
+
+  override val munitIOTimeout: Duration = 60.seconds
+
+  private def words(command: RESP): List[String] =
+    command match {
+      case Arr(elements) => elements.collect { case Bulk(word) => word }
+      case other         => sys.error(s"unexpected command $other")
+    }
+
+  private def node(host: String, port: Port, id: Char): String =
+    s"*3\r\n${bulk(host)}:${port.value}\r\n${bulk(id.toString * 40)}"
+  private def slots(first: Port, second: Port, firstServes: (Int, Int) = 0 -> 8191): String = {
+    val (from, to) = firstServes
+    val rest       = if (from == 0) (to + 1) -> 16383 else 0 -> (from - 1)
+    s"*2\r\n*3\r\n:$from\r\n:$to\r\n${node("127.0.0.1", first, 'a')}*3\r\n:${rest._1}\r\n:${rest._2}\r\n${node("127.0.0.1", second, 'b')}"
+  }
+  private def info(name: String, first: Int, last: Int, flags: String*): String =
+    s"*7\r\n${bulk(name)}:-2\r\n*${flags.size}\r\n${flags.map(f => s"+$f\r\n").mkString}:$first\r\n:$last\r\n:1\r\n*0\r\n"
+  private val infos = Map(
+    "GET"   -> info("get", 1, 1, "readonly"),
+    "MGET"  -> info("mget", 1, -1, "readonly"),
+    "SET"   -> info("set", 1, 1, "write"),
+    "EVAL"  -> info("eval", 0, 0, "noscript", "movablekeys"),
+    "WATCH" -> info("watch", 1, -1, "fast"),
+    "BLPOP" -> info("blpop", 1, -2, "write", "blocking"),
+    // as Redis 7 says it, with the request policy of a command meant for every primary
+    "DBSIZE" -> s"*10\r\n${bulk("dbsize")}:1\r\n*0\r\n:0\r\n:0\r\n:0\r\n*0\r\n*1\r\n${bulk("request_policy:all_shards")}*0\r\n*0\r\n"
+  )
+
+  private type Received = Ref[IO, Vector[List[String]]]
+
+  // a fake primary: what it got, in order, and how it answers each command but those every primary answers alike. With `described`, it
+  // replies to COMMAND INFO with it
+  private def primary(
+      slotsReply: IO[String],
+      received: Received,
+      described: Option[String] = None
+  )(answer: List[String] => IO[String]): (Int, Stream[IO, RESP]) => Stream[IO, String] =
+    (_, requests) =>
+      requests.map(words).evalMap { ws =>
+        received.update(_ :+ ws) >> (ws match {
+          case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
+          case "COMMAND" :: "INFO" :: names =>
+            IO.pure(described.getOrElse(s"*${names.size}\r\n" + names.map(n => infos.getOrElse(n, "$-1\r\n")).mkString))
+          // EVAL script numkeys key...
+          case "COMMAND" :: "GETKEYS" :: _ :: _ :: count :: rest =>
+            val keys = rest.take(count.toInt)
+            IO.pure(s"*${keys.size}\r\n" + keys.map(bulk).mkString)
+          case other => answer(other)
+        })
+      }
+
+  private def named(name: String): List[String] => IO[String] = _ => IO.pure(bulk(name))
+
+  // two fake primaries, each answering as its function says, given both ports and what each got
+  private def cluster(
+      first: (Port, Port, Received) => List[String] => IO[String],
+      second: (Port, Port, Received) => List[String] => IO[String],
+      slotsReply: (Port, Port) => IO[String] = (a, b) => IO.pure(slots(a, b)),
+      described: Option[String] = None
+  ): Resource[IO, (Port, Received, Received)] =
+    (unusedPort, unusedPort, Resource.eval(IO.ref(Vector.empty[List[String]])), Resource.eval(IO.ref(Vector.empty[List[String]]))).tupled
+      .flatMap { case (a, b, gotA, gotB) =>
+        FakeRedisServer.on(a)(primary(slotsReply(a, b), gotA, described)(first(a, b, gotA))) >>
+          FakeRedisServer.on(b)(primary(slotsReply(a, b), gotB, described)(second(a, b, gotB))).as((a, gotA, gotB))
+      }
+
+  // the first primary serving every slot, as once the second failed, and only the first's slots, as when the cluster lost the second
+  private def onlyFirst(first: Port): String  = s"*1\r\n*3\r\n:0\r\n:16383\r\n${node("127.0.0.1", first, 'a')}"
+  private def firstsOnly(first: Port): String = s"*1\r\n*3\r\n:0\r\n:8191\r\n${node("127.0.0.1", first, 'a')}"
+
+  // as cluster, with the second primary stopped by what's given, as a node that failed, and how many connections it has open
+  private def failing(
+      first: (Port, Port, Received) => List[String] => IO[String],
+      second: (Port, Port, Received) => List[String] => IO[String],
+      slotsReply: (Port, Port) => IO[String]
+  ): Resource[IO, (Port, Port, Received, Received, IO[Unit], IO[Int])] =
+    (
+      unusedPort,
+      unusedPort,
+      Resource.eval(IO.ref(Vector.empty[List[String]])),
+      Resource.eval(IO.ref(Vector.empty[List[String]])),
+      Resource.eval(IO.ref(0))
+    ).tupled
+      .flatMap { case (a, b, gotA, gotB, openB) =>
+        val secondServing                                          = primary(slotsReply(a, b), gotB)(second(a, b, gotB))
+        val counted: (Int, Stream[IO, RESP]) => Stream[IO, String] =
+          (n, requests) => Stream.exec(openB.update(_ + 1)) ++ secondServing(n, requests).onFinalize(openB.update(_ - 1))
+        FakeRedisServer.on(a)(primary(slotsReply(a, b), gotA)(first(a, b, gotA))) >>
+          Resource
+            .make(FakeRedisServer.on(b)(counted).allocated.flatMap(_._2.memoize))(identity)
+            .map(stop => (a, b, gotA, gotB, stop, openB.get))
+      }
+
+  // until what's checked holds, for at most 10 seconds
+  private def eventually(check: IO[Boolean], what: String): IO[Unit] =
+    IO.monotonic.flatMap { start =>
+      def loop: IO[Unit] =
+        check.ifM(
+          IO.unit,
+          IO.monotonic.flatMap(now => if (now - start < 10.seconds) IO.sleep(50.millis) >> loop else IO(fail(s"never $what")))
+        )
+      loop
+    }
+
+  private def slotsAsked(received: Received): IO[Int] = received.get.map(_.count(_.take(2) == List("CLUSTER", "SLOTS")))
+
+  private def commands(received: Received): IO[Vector[String]] =
+    received.get.map(_.filterNot(ws => ws.headOption.contains("CLUSTER") || ws.headOption.contains("COMMAND")).map(_.mkString(" ")))
+
+  test("a client sends each command to the primary that serves its key's slot, and a send's replies come in its order") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO].to("127.0.0.1", port).use { client =>
+        client.send(get[String]("foo"), get[String]("b"), set("foo", "x")).map { case (foo, b, _) =>
+          assertEquals(foo, Right(Some("second")))
+          assertEquals(b, Right(Some("first")))
+        }
+      } >> (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+        assertEquals(a, Vector("GET b"))
+        assertEquals(b, Vector("GET foo", "SET foo x"))
+      }
+    }
+  }
+
+  test("a client asks which primary serves which slots once, and where a command's keys are once per command") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, _) =>
+      RedisClient[IO].to("127.0.0.1", port).use { client =>
+        client.send(get[String]("b")) >> client.send(get[String]("b")) >> client.send(get[String]("b"), mget[String, String]("b", "{b}c"))
+      } >> gotA.get.map { got =>
+        assertEquals(got.count(_.take(2) == List("CLUSTER", "SLOTS")), 1)
+        assertEquals(
+          got.filter(_.take(2) == List("COMMAND", "INFO")),
+          Vector(List("COMMAND", "INFO", "GET"), List("COMMAND", "INFO", "MGET"))
+        )
+      }
+    }
+  }
+
+  test("a command whose keys are in different slots isn't sent, and fails with the slots") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { client =>
+          client.send(mget[String, String]("b", "foo"))
+        }
+        .map(sent => assertEquals(sent, Left(CrossSlotRefused("MGET", List(3300, 12182))))) >>
+        (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector.empty[String], Vector.empty[String])))
+    }
+  }
+
+  test("a command whose keys move is sent where COMMAND GETKEYS says its keys are") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, _, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { client =>
+          client.send(eval[Bulk, String]("return 1", OneOrMoreKeys.unsafeFrom(List(Key("foo")))))
+        }
+        .map(sent => assertEquals(sent, Right("second"))) >> commands(gotB).map(sent => assertEquals(sent, Vector("EVAL return 1 1 foo")))
+    }
+  }
+
+  test("a command a primary says MOVED for goes to the primary it names, which the client sends that slot's next commands to") {
+    IO.ref(false).flatMap { movedYet =>
+      val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {
+        case List("GET", "b") => movedYet.set(true).as(s"-MOVED 3300 127.0.0.1:${b.value}\r\n")
+        case _                => IO.pure(bulk("first"))
+      }
+      // once moved, the primaries say the second serves slot 3300
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => movedYet.get.map(moved => if (moved) slots(a, b, 3301 -> 16383) else slots(a, b))
+      cluster(first, (_, _, _) => named("second"), slotsNow).use { case (port, gotA, gotB) =>
+        RedisClient[IO]
+          .to("127.0.0.1", port)
+          .use { client =>
+            (client.send(get[String]("b")), IO.sleep(200.millis) >> client.send(get[String]("b"))).tupled
+          }
+          .map(replies => assertEquals(replies, (Right(Some("second")), Right(Some("second"))))) >>
+          (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("GET b"), Vector("GET b", "GET b"))))
+      }
+    }
+  }
+
+  test("a command a primary says ASK for goes to the node it names after ASKING, and the slot's next command still to the primary") {
+    IO.ref(0).flatMap { asked =>
+      val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {
+        case List("GET", "b") => asked.getAndUpdate(_ + 1).map(n => if (n == 0) s"-ASK 3300 127.0.0.1:${b.value}\r\n" else bulk("first"))
+        case _                => IO.pure(bulk("first"))
+      }
+      val second: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+        case List("ASKING") => IO.pure("+OK\r\n")
+        case _              => IO.pure(bulk("second"))
+      }
+      cluster(first, second).use { case (port, gotA, gotB) =>
+        RedisClient[IO]
+          .to("127.0.0.1", port)
+          .use { client =>
+            (client.send(get[String]("b")), client.send(get[String]("b"))).tupled
+          }
+          .map(replies => assertEquals(replies, (Right(Some("second")), Right(Some("first"))))) >>
+          (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("GET b", "GET b"), Vector("ASKING", "GET b"))))
+      }
+    }
+  }
+
+  test("a command a primary says TRYAGAIN for is sent to it again a moment later") {
+    IO.ref(0).flatMap { tries =>
+      val first: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) =>
+        _ =>
+          tries.getAndUpdate(_ + 1).map(n => if (n == 0) "-TRYAGAIN Multiple keys request during rehashing of slot\r\n" else bulk("first"))
+      cluster(first, (_, _, _) => named("second")).use { case (port, gotA, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use(_.send(get[String]("b"))).map(reply => assertEquals(reply, Right(Some("first")))) >>
+          commands(gotA).map(sent => assertEquals(sent, Vector("GET b", "GET b")))
+      }
+    }
+  }
+
+  test("a command sent back and forth by MOVED fails with the last one after five redirections") {
+    val first: (Port, Port, Received) => List[String] => IO[String]  = (_, b, _) => _ => IO.pure(s"-MOVED 3300 127.0.0.1:${b.value}\r\n")
+    val second: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => _ => IO.pure(s"-MOVED 3300 127.0.0.1:${a.value}\r\n")
+    cluster(first, second).use { case (port, gotA, gotB) =>
+      RedisClient[IO].to("127.0.0.1", port).use(_.send(get[String]("b"))).map {
+        case Left(Err(message)) => assert(message.startsWith("MOVED 3300 "), message)
+        case other              => fail(s"expected the last MOVED, got $other")
+      } >> (commands(gotA), commands(gotB)).tupled.map { case (a, b) => assertEquals(a.size + b.size, 6) }
+    }
+  }
+
+  test(
+    "a client opened for a cluster fails its commands with NotACluster when the server doesn't run as one, and one detecting sends them"
+  ) {
+    val standalone = FakeRedisServer { (_, requests) =>
+      requests.map(words).map {
+        case "CLUSTER" :: _ => "-ERR This instance has cluster support disabled\r\n"
+        case _              => bulk("alone")
+      }
+    }
+    standalone.use { port =>
+      val forced   = RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Cluster).use(_.send(get[String]("b")))
+      val detected = RedisClient[IO].to("127.0.0.1", port).use(client => client.send(get[String]("b")) >> client.send(get[String]("b")))
+      (forced, detected).tupled.map { case (refused, sent) =>
+        assertEquals(refused, Left(NotACluster("ERR This instance has cluster support disabled")))
+        assertEquals(sent, Right(Some("alone")))
+      }
+    }
+  }
+
+  test("a server refusing CLUSTER SLOTS only for now, as while it loads its data, is asked again by the next send") {
+    IO.ref(0).flatMap { asked =>
+      val loading = FakeRedisServer { (_, requests) =>
+        requests.map(words).evalMap {
+          case "CLUSTER" :: _ =>
+            asked.getAndUpdate(_ + 1).map { n =>
+              if (n == 0) "-LOADING Redis is loading the dataset in memory\r\n" else "-ERR This instance has cluster support disabled\r\n"
+            }
+          case _ => IO.pure(bulk("alone"))
+        }
+      }
+      loading
+        .use { port =>
+          RedisClient[IO].to("127.0.0.1", port).use(client => (client.send(get[String]("b")), client.send(get[String]("b"))).tupled)
+        }
+        .map { case (first, second) =>
+          assertEquals(first, Left(Err("LOADING Redis is loading the dataset in memory")))
+          assertEquals(second, Right(Some("alone")))
+        }
+    }
+  }
+
+  // a primary that queues the commands between MULTI and EXEC, answering EXEC with its name for each, or with EXECABORT once one was
+  // refused, which `inside` says of each, given the second primary's port, and WATCH and UNWATCH with OK
+  private def transactional(
+      name: String,
+      inside: Port => List[String] => String = _ => _ => "+QUEUED\r\n"
+  ): IO[(Port, Port, Received) => List[String] => IO[String]] =
+    IO.ref(Option.empty[(Int, Boolean)]).map { queue => (_, second, _) =>
+      {
+        case List("MULTI")                  => queue.set(Some(0 -> false)).as("+OK\r\n")
+        case "WATCH" :: _ | List("UNWATCH") => IO.pure("+OK\r\n")
+        case List("EXEC")                   =>
+          queue.getAndSet(None).map {
+            case Some((_, true))  => "-EXECABORT Transaction discarded because of previous errors.\r\n"
+            case Some((n, false)) => s"*$n\r\n" + bulk(name) * n
+            case None             => "-ERR EXEC without MULTI\r\n"
+          }
+        case command =>
+          queue.get.flatMap {
+            case Some((n, aborted)) =>
+              val reply  = inside(second)(command)
+              val queued = reply == "+QUEUED\r\n"
+              queue.set(Some((if (queued) n + 1 else n) -> (aborted || !queued))).as(reply)
+            case None => IO.pure(bulk(name))
+          }
+      }
+    }
+
+  private def raw(words: String*): Protocol[RESP] = Protocol(words.head, words.toList.tail).as(using protocol.RESPRead.raw)
+
+  test(
+    "a transaction goes to the primary of the slot keys were watched in, and one with keys in another slot isn't sent, keeping the watch"
+  ) {
+    (transactional("first"), transactional("second")).tupled.flatMap { case (first, second) =>
+      cluster(first, second).use { case (port, gotA, gotB) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          for {
+            _       <- client.send(watch("foo"))
+            ran     <- client.send(multi(get[String]("foo")))
+            _       <- client.send(watch("foo"))
+            refused <- client.send(multi(get[String]("b")))
+            _       <- client.send(unwatch)
+          } yield {
+            assertEquals(ran, Right(Some(Right(Some("second")))))
+            assertEquals(refused, Left(CrossSlotRefused("MULTI", List(12182, 3300))))
+          }
+        } >> (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+          assertEquals(a, Vector.empty[String])
+          assertEquals(b, Vector("WATCH foo", "MULTI", "GET foo", "EXEC", "WATCH foo", "UNWATCH"))
+        }
+      }
+    }
+  }
+
+  test("a MULTI typed as a plain command takes what's typed after it to its node until EXEC, which the client sends nowhere else") {
+    (transactional("first", second => _ => s"-MOVED 12182 127.0.0.1:${second.value}\r\n"), transactional("second")).tupled.flatMap {
+      case (first, second) =>
+        cluster(first, second).use { case (port, gotA, gotB) =>
+          RedisClient[IO].to("127.0.0.1", port).use { client =>
+            List(raw("MULTI"), raw("GET", "foo"), raw("EXEC"), raw("GET", "foo")).traverse(client.send(_)).map { replies =>
+              assertEquals(replies.map(_.isRight), List(true, false, false, true))
+            }
+          } >> (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+            assertEquals(a, Vector("MULTI", "GET foo", "EXEC"))
+            assertEquals(b, Vector("GET foo"))
+          }
+        }
+    }
+  }
+
+  test("a transaction a primary says MOVED for is sent to the primary it names, unless keys were watched for it") {
+    val movingB: Port => List[String] => String = second => {
+      case List("GET", "b") => s"-MOVED 3300 127.0.0.1:${second.value}\r\n"
+      case _                => "+QUEUED\r\n"
+    }
+    def run(watching: Boolean) =
+      (transactional("first", movingB), transactional("second")).tupled.flatMap { case (first, second) =>
+        cluster(first, second).use { case (port, _, gotB) =>
+          RedisClient[IO]
+            .to("127.0.0.1", port)
+            .use { client =>
+              client.send(watch("b")).whenA(watching) >> client.send(multi(get[String]("b")))
+            }
+            .product(commands(gotB))
+        }
+      }
+    (run(watching = false), run(watching = true)).tupled.map { case ((unwatched, sentOn), (watched, sentOnWatched)) =>
+      assertEquals(unwatched, Right(Some(Right(Some("second")))))
+      assertEquals(sentOn, Vector("MULTI", "GET b", "EXEC"))
+      assert(watched.left.exists(_.getMessage.startsWith("MOVED 3300 ")), watched.toString)
+      assertEquals(sentOnWatched, Vector.empty[String])
+    }
+  }
+
+  test("a client's primaries are the nodes serving the slots, in the order of their slots, and a client of one node sends only to it") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
+      RedisClient.resp2[IO].to("127.0.0.1", port).use { client =>
+        for {
+          primaries <- client.primaries
+          second = client.node(primaries(1))
+          sent <- second.send(get[String]("b"))
+        } yield {
+          assertEquals(primaries.size, 2)
+          assertEquals(primaries.head, address(port))
+          assertEquals(sent, Right(Some("second")))
+          assert(compileErrors("val typed: RedisClient2[IO] = client.node(primaries(1))").isEmpty)
+        }
+      } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector.empty[String], Vector("GET b"))))
+    }
+  }
+
+  test("a client of one node is released with the client it's of, and the primaries of a server on its own are the one connected to") {
+    val standalone = FakeRedisServer { (_, requests) =>
+      requests.map(words).map {
+        case "CLUSTER" :: _ => "-ERR This instance has cluster support disabled\r\n"
+        case _              => bulk("alone")
+      }
+    }
+    standalone.use { port =>
+      RedisClient[IO].to("127.0.0.1", port).allocated.flatMap { case (client, release) =>
+        val node = client.node(address(port))
+        for {
+          primaries <- client.primaries
+          before    <- node.send(get[String]("b"))
+          _         <- release
+          after     <- node.send(get[String]("b")).attempt
+        } yield {
+          assertEquals(primaries, List(address(port)))
+          assertEquals(before, Right(Some("alone")))
+          assertEquals(after, Left(ClientTerminated))
+        }
+      }
+    }
+  }
+
+  test("a client of one node speaks what the client it's of speaks, as its type says, and one whose type doesn't say has them too") {
+    assert(compileErrors("(c: RedisClient3[IO]) => (c.node(address(Port(6379))): RedisClient3[IO])").isEmpty)
+    assert(compileErrors("(c: RedisClient2[IO]) => (c.node(address(Port(6379))): RedisClient2[IO])").isEmpty)
+    assert(compileErrors("(c: RedisClient[IO]) => (c.node(address(Port(6379))): RedisClient[IO], c.primaries)").isEmpty)
+    assert(compileErrors("(c: RedisClient2[IO]) => (c.node(address(Port(6379))): RedisClient3[IO])").nonEmpty)
+  }
+
+  test("CLIENT SETNAME names each of the client's connections, and a node's connection opened later is named first") {
+    val answering: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+      case "CLIENT" :: _ => IO.pure("+OK\r\n")
+      case _             => IO.pure(bulk("v"))
+    }
+    cluster(answering, answering).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { c =>
+          c.send(get[String]("b")) >> c.send(client.setname("app")).flatMap(named => c.send(get[String]("foo")).as(named))
+        }
+        .map(named => assertEquals(named, Right(OK))) >> (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+        // the first's connections are the one the client was opened with and its node's
+        assertEquals(a, Vector("GET b", "CLIENT SETNAME app", "CLIENT SETNAME app"))
+        assertEquals(b, Vector("CLIENT SETNAME app", "GET foo"))
+      }
+    }
+  }
+
+  test("a dedicated client sends a command that waits for as long as it takes to the primary of its key, and again where MOVED says") {
+    val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {
+      case "BLPOP" :: _ => IO.pure(s"-MOVED 3300 127.0.0.1:${b.value}\r\n")
+      case _            => IO.pure(bulk("first"))
+    }
+    val second: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+      case "BLPOP" :: key :: _ => IO.pure(s"*2\r\n${bulk(key)}${bulk("x")}")
+      case _                   => IO.pure(bulk("second"))
+    }
+    cluster(first, second).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .dedicated("127.0.0.1", port)
+        .use { dedicated =>
+          (
+            dedicated.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("b"))))),
+            dedicated.send(get[String]("foo"))
+          ).tupled
+        }
+        .map { case (popped, got) =>
+          assertEquals(popped, Right(Some(KV(Key("b"), "x"))))
+          assertEquals(got, Right(Some("second")))
+        } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("BLPOP b 0"), Vector("BLPOP b 0", "GET foo"))))
+    }
+  }
+  test("a command for a primary that can't be reached goes where the slots, read again, say its slot is served now") {
+    IO.ref(false).flatMap { failed =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => failed.get.map(f => if (f) onlyFirst(a) else slots(a, b))
+      failing((_, _, _) => named("first"), (_, _, _) => named("second"), slotsNow).use { case (port, _, gotA, gotB, stopSecond, _) =>
+        RedisClient[IO]
+          .to("127.0.0.1", port)
+          .use { client =>
+            // the client hasn't connected to the second when it stops, so its command can't have been sent
+            (client.send(get[String]("b")), failed.set(true) >> stopSecond >> client.send(get[String]("foo"))).tupled
+          }
+          .map(replies => assertEquals(replies, (Right(Some("first")), Right(Some("first"))))) >>
+          (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("GET b", "GET foo"), Vector.empty[String])))
+      }
+    }
+  }
+
+  test("a command sent to a primary that then fails isn't sent again, as it may have run, and the slots are read again") {
+    IO.ref(false).flatMap { failed =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => failed.get.map(f => if (f) onlyFirst(a) else slots(a, b))
+      failing((_, _, _) => named("first"), (_, _, _) => _ => IO.never, slotsNow).use { case (port, _, gotA, gotB, stopSecond, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          val stopped = eventually(commands(gotB).map(_.contains("GET foo")), "got GET foo") >> failed.set(true) >> stopSecond
+          (client.send(get[String]("foo")), stopped).parTupled.flatMap { case (reply, _) =>
+            IO(assert(reply.left.exists(_.isInstanceOf[ServerTerminatedConnection]), reply.toString)) >>
+              eventually(slotsAsked(gotA).map(_ == 2), "read the slots again") >>
+              commands(gotA).map(sent => assertEquals(sent, Vector.empty[String]))
+          }
+        }
+      }
+    }
+  }
+
+  test("when the node a client was opened with fails, the slots are read from another node the client knows") {
+    IO.ref(false).flatMap { failed =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => failed.get.map(f => if (f) onlyFirst(a) else slots(a, b))
+      failing((_, _, _) => named("first"), (_, _, _) => named("second"), slotsNow).use { case (_, second, gotA, _, stopSecond, _) =>
+        RedisClient[IO]
+          .to("127.0.0.1", second)
+          .use { client =>
+            (client.send(get[String]("b")), failed.set(true) >> stopSecond >> client.send(get[String]("foo"))).tupled
+          }
+          .map(replies => assertEquals(replies, (Right(Some("first")), Right(Some("first"))))) >>
+          slotsAsked(gotA).map(asked => assertEquals(asked, 1))
+      }
+    }
+  }
+
+  test("the connection to a node that left the cluster closes once the slots, read again, no longer have it") {
+    IO.ref(false).flatMap { left =>
+      val slotsNow: (Port, Port) => IO[String]                         = (a, b) => left.get.map(l => if (l) onlyFirst(a) else slots(a, b))
+      val second: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
+        case List("GET", "foo") => left.set(true).as(s"-MOVED 12182 127.0.0.1:${a.value}\r\n")
+        case _                  => IO.pure(bulk("second"))
+      }
+      failing((_, _, _) => named("first"), second, slotsNow).use { case (port, _, _, _, _, openOnSecond) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client.send(get[String]("foo")).map(reply => assertEquals(reply, Right(Some("first")))) >>
+            eventually(openOnSecond.map(_ == 0), "closed the connection to the node that left")
+        }
+      }
+    }
+  }
+
+  test("a command for a slot no primary serves goes to any, and the slots are read again, which say where the slot's served now") {
+    IO.ref(0).flatMap { asked =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => asked.getAndUpdate(_ + 1).map(n => if (n == 0) firstsOnly(a) else slots(a, b))
+      cluster((_, _, _) => named("first"), (_, _, _) => named("second"), slotsNow).use { case (port, _, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client.send(get[String]("foo")).map(reply => assertEquals(reply, Right(Some("first")))) >>
+            eventually(client.send(get[String]("foo")).map(_ == Right(Some("second"))), "sent foo where it's served")
+        }
+      }
+    }
+  }
+
+  test("a dedicated client's command that waits for as long as it takes goes where its slot is served, once its primary can't be reached") {
+    IO.ref(false).flatMap { failed =>
+      val slotsNow: (Port, Port) => IO[String]                        = (a, b) => failed.get.map(f => if (f) onlyFirst(a) else slots(a, b))
+      val first: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+        case "BLPOP" :: key :: _ => IO.pure(s"*2\r\n${bulk(key)}${bulk("x")}")
+        case _                   => IO.pure(bulk("first"))
+      }
+      failing(first, (_, _, _) => named("second"), slotsNow).use { case (port, _, gotA, _, stopSecond, _) =>
+        RedisClient[IO]
+          .dedicated("127.0.0.1", port)
+          .use { dedicated =>
+            dedicated.send(get[String]("b")) >> failed.set(true) >> stopSecond >>
+              dedicated.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("foo")))))
+          }
+          .map(popped => assertEquals(popped, Right(Some(KV(Key("foo"), "x"))))) >>
+          commands(gotA).map(sent => assertEquals(sent, Vector("GET b", "BLPOP foo 0")))
+      }
+    }
+  }
+  test("the connection to a node that left the cluster closes only once what was sent to it is answered") {
+    IO.ref(false).flatMap { left =>
+      val slotsNow: (Port, Port) => IO[String]                         = (a, b) => left.get.map(l => if (l) onlyFirst(a) else slots(a, b))
+      val second: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
+        case List("GET", "foo") => left.set(true).as(s"-MOVED 12182 127.0.0.1:${a.value}\r\n")
+        case _                  => IO.sleep(1500.millis).as(bulk("second"))
+      }
+      failing((_, _, _) => named("first"), second, slotsNow).use { case (port, _, _, _, _, openOnSecond) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client
+            .send(get[String]("foo"), get[String]("{foo}x"))
+            .map(replies => assertEquals(replies, (Right(Some("first")), Right(Some("second"))))) >>
+            eventually(openOnSecond.map(_ == 0), "closed the connection to the node that left")
+        }
+      }
+    }
+  }
+
+  test("the slots are read again at most once a second, however often a command asks for them") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second"), (a, _) => IO.pure(firstsOnly(a))).use { case (port, gotA, _) =>
+      RedisClient[IO].to("127.0.0.1", port).use { client =>
+        val sending = client.send(get[String]("foo")) >> IO.sleep(20.millis)
+        (sending.foreverM.timeoutTo(1500.millis, IO.unit) >> slotsAsked(gotA)).map { asked =>
+          // once to find out the cluster, then at once and a second later
+          assert(asked >= 2 && asked <= 3, s"asked $asked times")
+        }
+      }
+    }
+  }
+
+  test("a dedicated client's command that waits for as long as it takes goes where ASK says after ASKING, and again after TRYAGAIN") {
+    IO.ref(0).flatMap { tries =>
+      val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {
+        case "BLPOP" :: _ => IO.pure(s"-ASK 3300 127.0.0.1:${b.value}\r\n")
+        case _            => IO.pure(bulk("first"))
+      }
+      val second: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+        case List("ASKING")      => IO.pure("+OK\r\n")
+        case "BLPOP" :: key :: _ =>
+          tries
+            .getAndUpdate(_ + 1)
+            .map(n => if (n == 0) "-TRYAGAIN Multiple keys request during rehashing of slot\r\n" else s"*2\r\n${bulk(key)}${bulk("x")}")
+        case _ => IO.pure(bulk("second"))
+      }
+      cluster(first, second).use { case (port, gotA, gotB) =>
+        RedisClient[IO]
+          .dedicated("127.0.0.1", port)
+          .use(_.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("b"))))))
+          .map(popped => assertEquals(popped, Right(Some(KV(Key("b"), "x"))))) >>
+          (commands(gotA), commands(gotB)).tupled.map { sent =>
+            assertEquals(sent, (Vector("BLPOP b 0"), Vector("ASKING", "BLPOP b 0", "BLPOP b 0")))
+          }
+      }
+    }
+  }
+
+  test("a dedicated client's command that waits for as long as it takes fails with a node's error, and isn't sent for keys in two slots") {
+    val first: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+      case "BLPOP" :: _ => IO.pure("-ERR not now\r\n")
+      case _            => IO.pure(bulk("first"))
+    }
+    cluster(first, (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .dedicated("127.0.0.1", port)
+        .use { dedicated =>
+          (
+            dedicated.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("b"))))),
+            dedicated.send(blocking.forever.blpop[String](OneOrMoreKeys.unsafeFrom(List(Key("b"), Key("foo")))))
+          ).tupled
+        }
+        .map { case (failed, refused) =>
+          assertEquals(failed, Left(Err("ERR not now")))
+          assertEquals(refused, Left(CrossSlotRefused("BLPOP", List(3300, 12182))))
+        } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("BLPOP b 0"), Vector.empty[String])))
+    }
+  }
+
+  test("when COMMAND INFO is refused or can't be read, commands go to any primary, which isn't asked again") {
+    def run(described: String) =
+      cluster((_, _, _) => named("first"), (_, _, _) => named("second"), described = Some(described)).use { case (port, gotA, gotB) =>
+        RedisClient[IO]
+          .to("127.0.0.1", port)
+          .use(client => (client.send(get[String]("foo")), client.send(get[String]("foo"))).tupled)
+          .map { case (one, other) =>
+            assert(one.exists(_.isDefined), s"$one")
+            assertEquals(one, other)
+          } >> (gotA.get, gotB.get).tupled.map { case (a, b) =>
+          assertEquals((a ++ b).count(_.take(2) == List("COMMAND", "INFO")), 1)
+        }
+      }
+    run("-NOPERM this user has no permissions to run the 'command|info' command\r\n") >> run("+OK\r\n")
+  }
+
+  test("a command meant for every node isn't sent, and what sets a connection goes to each, but tracking that sends its notices elsewhere") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { client =>
+          client.send(get[String]("b"), get[String]("foo")) >>
+            client.send(dbsize).map(refused => assertEquals(refused, Left(EveryNodeCommandRefused("DBSIZE")))) >>
+            client.send(raw("READONLY")) >> client.send(raw("READWRITE")) >> client.send(raw("CLIENT", "TRACKING", "OFF")) >>
+            client.send(raw("CLIENT", "TRACKING", "ON", "REDIRECT", "7"))
+        } >> (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+        List("READONLY", "READWRITE", "CLIENT TRACKING OFF").foreach { set =>
+          assert(a.contains(set) && b.contains(set), s"$set: $a $b")
+        }
+        assertEquals((a ++ b).count(_ == "CLIENT TRACKING ON REDIRECT 7"), 1)
+        assert(!(a ++ b).exists(_.startsWith("DBSIZE")), s"$a $b")
+      }
+    }
+  }
+}

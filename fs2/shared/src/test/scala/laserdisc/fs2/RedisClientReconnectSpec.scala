@@ -40,7 +40,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
 
   test("toNodes connects to the next address when one is unreachable") {
     (FakeRedisServer((_, requests) => requests.as(bulk("alive"))), unusedPort).tupled.use { case (alive, dead) =>
-      RedisClient[IO].toNodes(NonEmptySet.of(address(alive), address(dead))).use { client =>
+      RedisClient[IO].toNodes(NonEmptySet.of(address(alive), address(dead)), cluster = ClusterMode.Standalone).use { client =>
         untilReplied(client.send(get[String]("k"), 2.seconds)).assertEquals(Some("alive"))
       }
     }
@@ -52,7 +52,9 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
     (answering("a"), answering("b")).tupled.use { case (a, b) =>
       val (low, high)                                      = if (a.value < b.value) ("a", "b") else ("b", "a")
       def firstReply(addresses: NonEmptySet[RedisAddress]) =
-        RedisClient[IO].toNodes(addresses).use(client => untilReplied(client.send(get[String]("k"), 2.seconds)))
+        RedisClient[IO]
+          .toNodes(addresses, cluster = ClusterMode.Standalone)
+          .use(client => untilReplied(client.send(get[String]("k"), 2.seconds)))
       val byPort           = NonEmptySet.of(address(a), address(b))
       val byPortDescending = NonEmptySet.of(address(a), address(b))(using Order.reverse(RedisAddress.redisAddressOrder))
       firstReply(byPort).assertEquals(Some(low)) >> firstReply(byPortDescending).assertEquals(Some(high))
@@ -70,7 +72,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
     (leaving, remaining).tupled.use { case (first, second) =>
       // the server that goes away first, whatever its port
       val leavingFirst = NonEmptySet.of(address(first), address(second))(using Order.by(_.port.value != first.value))
-      RedisClient[IO].toNodes(leavingFirst).use { client =>
+      RedisClient[IO].toNodes(leavingFirst, cluster = ClusterMode.Standalone).use { client =>
         for {
           r1 <- untilReplied(client.send(get[String]("k"), 2.seconds))
           r2 <- untilReplied(
@@ -88,7 +90,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
     }
 
     dropsFirstConnection.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         for {
           dropped <- untilReplied(client.send(get[String]("k"), 2.seconds).map(r => Right(r)))
           r1      <- untilReplied(client.send(get[String]("k"), 2.seconds))
@@ -108,7 +110,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
     }
 
     unsolicitedAtFirst.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         // with a command waiting for its reply, the first reply to arrive would be taken for it
         IO.sleep(500.millis) >> untilReplied(
           client
@@ -123,7 +125,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
     val leavingOnce = FakeRedisServer((n, requests) => if (n == 1) requests.take(1).as(bulk("first")) else requests.as(bulk("back")))
 
     leavingOnce.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         for {
           first <- client.send(get[String]("k"), 2.seconds)
           _     <- IO.sleep(500.millis)
@@ -139,7 +141,8 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
   test("a server that closes each connection before answering anything isn't connected to again and again") {
     IO.ref(0).flatMap { connections =>
       FakeRedisServer((n, _) => Stream.exec(connections.set(n))).use { port =>
-        RedisClient[IO].to("127.0.0.1", port).use(_ => IO.sleep(1.second)) >> connections.get.map(n => assert(n <= 2, s"$n connections"))
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use(_ => IO.sleep(1.second)) >> connections.get
+          .map(n => assert(n <= 2, s"$n connections"))
       }
     }
   }
@@ -150,7 +153,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
         FakeRedisServer((n, requests) => Stream.exec(connections.set(n)) ++ (if (n == 1) Stream.empty else requests.as(bulk("back"))))
 
       idleClosedOnce.use { port =>
-        RedisClient[IO].to("127.0.0.1", port).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
           for {
             _      <- IO.sleep(500.millis)
             before <- connections.get
@@ -172,7 +175,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
       val refusing =
         FakeRedisServer((_, requests) => Stream.exec(IO.monotonic.flatMap(now => came.update(_ :+ now))) ++ requests.take(1).drain)
       refusing.use { port =>
-        RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(50.millis, 800.millis)).use { client =>
+        RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(50.millis, 800.millis), cluster = ClusterMode.Standalone).use { client =>
           // sends keep coming, as each connection is opened for one
           (client.send(get[String]("k"), 1.second).attempt >> IO.sleep(10.millis)).foreverM.timeoutTo(4500.millis, IO.unit)
         } >> came.get.map { times =>
@@ -188,7 +191,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
 
   test("a server that comes back is used again after a short wait") {
     unusedPort.use { port =>
-      RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(50.millis, 200.millis)).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(50.millis, 200.millis), cluster = ClusterMode.Standalone).use { client =>
         client.send(get[String]("k"), 1.second).attempt >>
           FakeRedisServer.on(port)((_, requests) => requests.as(bulk("back"))).use { _ =>
             untilBack(client).timed.map { case (took, reply) =>
@@ -215,7 +218,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
       }
 
     unusedPort.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use(untilUnavailable).map { unavailable =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use(untilUnavailable).map { unavailable =>
         assert(unavailable.getCause eq unavailable.cause)
         assert(!unavailable.cause.isInstanceOf[ServerUnavailable], unavailable.cause.toString)
         assertEquals(unavailable.getMessage, s"No server available: ${unavailable.cause.getMessage}")
@@ -229,7 +232,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
     }
 
     silentAtFirst.use { port =>
-      RedisClient[IO].to("127.0.0.1", port).use { client =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
         for {
           first <- client.send(get[String]("k"), 1.second).attempt
           later <- untilReplied(client.send(get[String]("k"), 1.second))
@@ -254,7 +257,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
 
   test("toNodes stays on its server when the server closes a connection with nothing waiting on it, instead of moving to the next address") {
     (closingAfterReply("a"), closingAfterReply("b")).tupled.use { case (a, b) =>
-      RedisClient[IO].toNodes(NonEmptySet.of(address(a), address(b))).use { client =>
+      RedisClient[IO].toNodes(NonEmptySet.of(address(a), address(b)), cluster = ClusterMode.Standalone).use { client =>
         everyFewHundredMillis(5)(client.send(get[String]("k"), 2.seconds)).map { replies =>
           assert(replies.forall(_.isRight), replies.toString)
           assertEquals(replies.distinct.size, 1, replies.toString)
@@ -265,7 +268,7 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
 
   test("toNodes keeps answering from a server that closes idle connections while another address is unreachable") {
     (closingIdle("up"), unusedPort).tupled.use { case (up, down) =>
-      RedisClient[IO].toNodes(NonEmptySet.of(address(up), address(down))).use { client =>
+      RedisClient[IO].toNodes(NonEmptySet.of(address(up), address(down)), cluster = ClusterMode.Standalone).use { client =>
         everyFewHundredMillis(6)(client.send(get[String]("k"), 2.seconds)).map { replies =>
           assertEquals(replies, List.fill(6)(Right(Some("up"))))
         }

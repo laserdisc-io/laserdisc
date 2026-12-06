@@ -44,7 +44,7 @@ final class Fs2InternalsSpec extends FunSuite {
   test("requests and batches can't be built outside of laserdisc.fs2") {
     assert(
       compileErrors(
-        "laserdisc.fs2.Request[cats.effect.IO, String](protocol.Protocol(\"PING\", Nil).using(protocol.RESPRead.raw), _ => cats.effect.IO.unit)"
+        "laserdisc.fs2.Request[cats.effect.IO, String](protocol.Protocol(\"PING\", Nil).as(using protocol.RESPRead.raw), _ => cats.effect.IO.unit)"
       ).nonEmpty
     )
     assert(compileErrors("laserdisc.fs2.Batch[cats.effect.IO](Vector.empty, null, scala.concurrent.duration.Duration.Zero)").nonEmpty)

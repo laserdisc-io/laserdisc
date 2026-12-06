@@ -89,5 +89,11 @@ final class RESPReadSpec extends BaseSpec {
     }
     assertEquals(RESPDecErr.shown(Arr(Bulk("a"), Num(1L), NullBulk)), "Arr(Bulk(a),Num(1),NullBulk)")
     assert(RESPDecErr.shown(big).length <= RESPDecErr.MaxLength + 1)
+    List(
+      Dict(List.fill(200000)(Bulk("key") -> Bulk("value"))),
+      Uniq(many.elements),
+      Push(many.elements),
+      Verbatim("txt", "x" * 20000000)
+    ).foreach(resp => assert(RESPDecErr.shown(resp).length <= RESPDecErr.MaxLength + 1, resp.getClass.getName))
   }
 }

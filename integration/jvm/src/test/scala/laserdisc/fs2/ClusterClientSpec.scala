@@ -63,9 +63,12 @@ final class ValkeyClusterClientSpec extends ClusterClientSpec(LiveServers.port(7
   }
 }
 
-// a master with all the slots, its replica, another master with no slots, and a node that's on its own
+// a primary with all the slots, its replica, another primary with no slots, and a node that's on its own: each node is sent its own commands,
+// so the clients don't route them
 abstract class ClusterClientSpec(p: Port, dest: String, cluster: Cluster6_2) extends LaserdiscFs2Suite(p) {
   import cluster.*
+
+  override protected def clusterMode: ClusterMode = ClusterMode.Standalone
 
   private val replicaPort = Port.unsafeFrom(p.value + 1)
   private val otherPort   = Port.unsafeFrom(p.value + 2)
@@ -75,9 +78,9 @@ abstract class ClusterClientSpec(p: Port, dest: String, cluster: Cluster6_2) ext
   private def result[A](on: String, sent: IO[Maybe[A]]): A =
     sent.unsafeRunSync()(using runtime).fold(e => fail(s"$dest $on replied with an error: ${e.getMessage}"), identity)
 
-  protected final def send[A](protocol: Protocol[A]): A       = result("master", client.send(protocol))
+  protected final def send[A](protocol: Protocol[A]): A       = result("primary", client.send(protocol))
   private def sendTo[A](port: Port)(protocol: Protocol[A]): A =
-    result(s"on $port", RedisClient[IO].to("127.0.0.1", port).use(_.send(protocol)))
+    result(s"on $port", LiveServers.connector.to("127.0.0.1", port, cluster = ClusterMode.Standalone).use(_.send(protocol)))
 
   private def waitUntil(what: String)(done: =>Boolean): Unit = {
     @tailrec def retry(attempts: Int): Unit =
@@ -94,33 +97,33 @@ abstract class ClusterClientSpec(p: Port, dest: String, cluster: Cluster6_2) ext
 
   // what's already been done is skipped, as the servers outlive the tests
   private lazy val ids: (NodeId, NodeId, NodeId) = {
-    val (master, replica, other) = (send(myid), sendTo(replicaPort)(myid), sendTo(otherPort)(myid))
+    val (primary, replica, other) = (send(myid), sendTo(replicaPort)(myid), sendTo(otherPort)(myid))
 
     if (send(nodes).nodes.size < 3) {
       assertEquals(send(meet("127.0.0.1", replicaPort)), OK)
       assertEquals(send(meet("127.0.0.1", otherPort)), OK)
     }
     waitUntil("the nodes meeting") {
-      List(p, replicaPort, otherPort).forall(seenBy(_).map(_.id).toSet == Set(master, replica, other))
+      List(p, replicaPort, otherPort).forall(seenBy(_).map(_.id).toSet == Set(primary, replica, other))
     }
-    if (send(nodes).nodes.find(_.id == master).exists(_.slots.isEmpty)) assertEquals(send(addslots(everySlot)), OK)
+    if (send(nodes).nodes.find(_.id == primary).exists(_.slots.isEmpty)) assertEquals(send(addslots(everySlot)), OK)
     if (seenBy(replicaPort).find(_.id == replica).exists(!_.flags.contains(Flag.replica))) {
       waitUntil("the replica learning who has the slots") {
-        seenBy(replicaPort).find(_.id == master).exists(_.flags.contains(Flag.master))
+        seenBy(replicaPort).find(_.id == primary).exists(_.flags.contains(Flag.master))
       }
-      assertEquals(sendTo(replicaPort)(replicate(master)), OK)
+      assertEquals(sendTo(replicaPort)(replicate(primary)), OK)
     }
     // pongs are timestamps, which is what's made the replies of real clusters different from a fresh node's
     waitUntil("the nodes hearing from each other") {
-      val others = send(nodes).nodes.filter(_.id != master)
+      val others = send(nodes).nodes.filter(_.id != primary)
       others.size == 2 && others.forall(n => n.pong.value > 0L && n.link == LinkState.connected) &&
       others.find(_.id == replica).exists(_.flags.contains(Flag.replica))
     }
-    waitUntil("the master seeing its replica") {
+    waitUntil("the primary seeing its replica") {
       send(slots).infoFor(Slot.unsafeFrom(0)).exists(_.replicas.map(_.nodeId) == Seq(replica))
     }
 
-    (master, replica, other)
+    (primary, replica, other)
   }
 
   test(s"a cluster client reads the help of CLUSTER") {
@@ -128,21 +131,21 @@ abstract class ClusterClientSpec(p: Port, dest: String, cluster: Cluster6_2) ext
   }
 
   test(s"a cluster client reads the nodes of a cluster, with when they were last heard from and where they are") {
-    val (master, replica, other) = ids
-    val all                      = send(nodes).nodes.map(n => n.id -> n).toMap
+    val (primary, replica, other) = ids
+    val all                       = send(nodes).nodes.map(n => n.id -> n).toMap
 
-    assertEquals(all.keySet, Set(master, replica, other))
-    assertEquals(all(master).flags.toSet, Set[ClusterP.Flag](Flag.myself, Flag.master))
-    assertEquals(all(master).slots, Seq[SlotType](SlotType.Range(Slot.unsafeFrom(0), Slot.unsafeFrom(16383))))
-    assertEquals(all(master).maybeMaster, None)
+    assertEquals(all.keySet, Set(primary, replica, other))
+    assertEquals(all(primary).flags.toSet, Set[ClusterP.Flag](Flag.myself, Flag.master))
+    assertEquals(all(primary).slots, Seq[SlotType](SlotType.Range(Slot.unsafeFrom(0), Slot.unsafeFrom(16383))))
+    assertEquals(all(primary).maybePrimary, None)
     assertEquals(all(replica).flags, Seq[ClusterP.Flag](Flag.replica))
-    assertEquals(all(replica).maybeMaster, Some(master))
+    assertEquals(all(replica).maybePrimary, Some(primary))
     assertEquals(all(other).flags, Seq[ClusterP.Flag](Flag.master))
 
     val milliseconds2020 = 1577836800000L
     assert(all(replica).pong.value > milliseconds2020, s"pong was ${all(replica).pong}")
 
-    List(master -> p, replica -> replicaPort, other -> otherPort).foreach { case (id, port) =>
+    List(primary -> p, replica -> replicaPort, other -> otherPort).foreach { case (id, port) =>
       val address = all(id).address.getOrElse(fail(s"no address for $id"))
       assertEquals(address.host, Some("127.0.0.1"))
       assertEquals(address.port, port)
@@ -159,22 +162,22 @@ abstract class ClusterClientSpec(p: Port, dest: String, cluster: Cluster6_2) ext
     assertEquals(address.port, freshPort)
   }
 
-  test("a cluster client reads the replicas of a master") {
-    val (master, replica, other) = ids
+  test("a cluster client reads the replicas of a primary") {
+    val (primary, replica, other) = ids
 
-    assertEquals(send(replicas(master)).nodes.map(_.id), Seq(replica))
-    assertEquals(send(slaves(master)).nodes.map(_.id), Seq(replica))
-    assertEquals(send(replicas(master)).nodes.flatMap(_.maybeMaster), Seq(master))
+    assertEquals(send(replicas(primary)).nodes.map(_.id), Seq(replica))
+    assertEquals(send(slaves(primary)).nodes.map(_.id), Seq(replica))
+    assertEquals(send(replicas(primary)).nodes.flatMap(_.maybePrimary), Seq(primary))
     assertEquals(send(replicas(other)).nodes, Seq.empty[ClusterP.Node6_2])
   }
 
   test("a cluster client reads who serves the slots") {
-    val (master, replica, _) = ids
-    val info                 = send(slots).infoFor(Slot.unsafeFrom(12345)).getOrElse(fail("no one serves the slot"))
+    val (primary, replica, _) = ids
+    val info                  = send(slots).infoFor(Slot.unsafeFrom(12345)).getOrElse(fail("no one serves the slot"))
 
-    assertEquals(info.master.nodeId, master)
-    assertEquals(info.master.port, p)
-    assertEquals(info.master.host, Some("127.0.0.1"))
+    assertEquals(info.primary.nodeId, primary)
+    assertEquals(info.primary.port, p)
+    assertEquals(info.primary.host, Some("127.0.0.1"))
     assertEquals(info.replicas.map(_.nodeId), Seq(replica))
     assertEquals(info.replicas.map(_.port), Seq(replicaPort))
   }
@@ -186,13 +189,13 @@ abstract class ClusterClientSpec(p: Port, dest: String, cluster: Cluster6_2) ext
     assertEquals(send(clusterinfo).get[String]("cluster_slots_assigned"), Right("16384"))
   }
 
-  // sets the hostname on the master with the command given, then reads it back with the version's own replies
+  // sets the hostname on the primary with the command given, then reads it back with the version's own replies
   protected final def hostname(version: Cluster7_0, set: Protocol[OK]): Unit = {
-    val (master, _, _) = ids
-    val name           = "my.host.example"
+    val (primary, _, _) = ids
+    val name            = "my.host.example"
 
     assertEquals(send(set), OK)
-    assertEquals(send(version.nodes).nodes.find(_.id == master).flatMap(_.address).flatMap(_.hostname), Some(name))
-    assertEquals(send(version.slots).infoFor(Slot.unsafeFrom(0)).map(_.master.metadata.get("hostname")), Some(Some(name)))
+    assertEquals(send(version.nodes).nodes.find(_.id == primary).flatMap(_.address).flatMap(_.hostname), Some(name))
+    assertEquals(send(version.slots).infoFor(Slot.unsafeFrom(0)).map(_.primary.metadata.get("hostname")), Some(Some(name)))
   }
 }

@@ -31,7 +31,7 @@ import scala.annotation.{implicitNotFound, nowarn}
 @implicitNotFound(
   """Implicit not found RESPSub[${A}].
 
-${A} must be one of the RESP types Arr, Arr.Of, Arr.OfPairs, Arr.AsTupleThen, Arr.AsTuple, Bulk, NilArr, NullBulk, Num or Str, a OneOf of them, or RESP for any of them
+${A} must be one of the RESP types Arr, Arr.Of, Arr.OfPairs, Arr.AsTupleThen, Arr.AsTuple, Bulk, NilArr, NullBulk, Num or Str, RESP3's Dict.Of, Uniq.Of, Dbl, Bool, BigNum, Verbatim or NullReply, a OneOf of them, or RESP for any of them
   """
 ) sealed abstract class RESPSub[A] {
   def unapply(resp: RESP): Option[A]
@@ -45,12 +45,22 @@ object RESPSub {
       override final def unapply(resp: RESP): Option[A] = pf.lift(resp)
     }
 
+  // RESP2's kinds, each only as it's sent: RESP3's own kinds read only as themselves
   implicit final val arrRESPSub: RESPSub[Arr]           = instance { case arr: Arr => arr }
   implicit final val bulkRESPSub: RESPSub[Bulk]         = instance { case bulk: Bulk => bulk }
   implicit final val nilArrRESPSub: RESPSub[NilArr]     = instance { case NilArr => NilArr }
   implicit final val nullBulkRESPSub: RESPSub[NullBulk] = instance { case NullBulk => NullBulk }
   implicit final val numRESPSub: RESPSub[Num]           = instance { case num: Num => num }
   implicit final val strRESPSub: RESPSub[Str]           = instance { case str: Str => str }
+
+  // RESP3's own kinds, each only as RESP3 sends it
+  implicit final def dictOfRESPSub[K, V]: RESPSub[Dict.Of[K, V]] = instance { case Dict(entries) => new Dict.Of[K, V](entries) }
+  implicit final def uniqOfRESPSub[A]: RESPSub[Uniq.Of[A]]       = instance { case Uniq(elements) => new Uniq.Of[A](elements) }
+  implicit final val dblRESPSub: RESPSub[Dbl]                    = instance { case dbl: Dbl => dbl }
+  implicit final val boolRESPSub: RESPSub[Bool]                  = instance { case bool: Bool => bool }
+  implicit final val bigNumRESPSub: RESPSub[BigNum]              = instance { case n: BigNum => n }
+  implicit final val verbatimRESPSub: RESPSub[Verbatim]          = instance { case text: Verbatim => text }
+  implicit final val nullReplyRESPSub: RESPSub[NullReply]        = instance { case NullReply => NullReply }
 
   // any array: its elements are checked as they're read
   implicit final def arrOfRESPSub[A]: RESPSub[Arr.Of[A]]                 = instance { case Arr(elements) => new Arr.Of[A](elements) }
@@ -112,6 +122,13 @@ object RESPRead {
     }
 
   implicit final def derive[A: RESPSub, B](implicit R: Read[A, B]): RESPRead.Aux[A, B] = instance(R)
+
+  // the same reader, saying only that it reads some reply: for readers that differ in the kind they read, from one version to the next
+  private[laserdisc] final def anyReply[B](R: RESPRead[B]): RESPRead.Aux[RESP, B] =
+    new RESPRead[B] {
+      override final type Sub = RESP
+      override final def read(resp: RESP): Maybe[B] = R.read(resp)
+    }
 
   /** Reads OK as `None`, and a message as `Some`, for commands that reply OK when all is well and explain otherwise (e.g. ACL DRYRUN) */
   private[laserdisc] final val okOrMessage: RESPRead.Aux[RESP, Option[String]] =

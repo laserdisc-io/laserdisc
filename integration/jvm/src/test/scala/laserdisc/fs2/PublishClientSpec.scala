@@ -40,11 +40,8 @@ abstract class PublishClientSpec(p: Port, dest: String) extends LaserdiscFs2Suit
     client.send(protocol).unsafeRunSync()(using runtime).fold(e => fail(s"$dest replied with an error: ${e.getMessage}", e), identity)
 
   // a subscriber that stays quiet, for the others to see
-  private def subscribed[A](command: String, name: String)(f: =>A): A =
-    RedisClient[IO]
-      .to("127.0.0.1", p)
-      .use(subscriber => subscriber.send(Protocol(command, name :: Nil).using(protocol.RESPRead.raw)) *> IO(f))
-      .unsafeRunSync()(using runtime)
+  private def subscribed[A](feed: protocol.Feed[?])(f: =>A): A =
+    RedisSubscriber[IO].to("127.0.0.1", p, feed).use(_ => IO(f)).unsafeRunSync()(using runtime)
 
   test(s"a $dest client sees channels and patterns with subscribers, and publishes to them") {
     import laserdisc.redis_6_2.*
@@ -54,7 +51,7 @@ abstract class PublishClientSpec(p: Port, dest: String) extends LaserdiscFs2Suit
     assertEquals(send(pubsub.channels(GlobPattern("pub:*"))), Seq.empty[Key])
     assertEquals(send(publish(Key("pub:c"), "m")), NonNegInt(0))
 
-    subscribed("SUBSCRIBE", "pub:c") {
+    subscribed(subscribe[String](OneOrMoreKeys.unsafeFrom(List(Key("pub:c"))))) {
       assert(send(pubsub.channels).contains(Key("pub:c")))
       assertEquals(send(pubsub.channels(GlobPattern("pub:*"))), Seq(Key("pub:c")))
       assertEquals(send(pubsub.numsub(names)), Seq(Key("pub:c") -> NonNegInt(1), Key("pub:none") -> NonNegInt(0)))
@@ -62,7 +59,7 @@ abstract class PublishClientSpec(p: Port, dest: String) extends LaserdiscFs2Suit
     }
 
     val patterns = send(pubsub.numpat)
-    subscribed("PSUBSCRIBE", "pub:p*") {
+    subscribed(psubscribe[String](OneOrMore.unsafeFrom(List(GlobPattern("pub:p*"))))) {
       assertEquals(send(pubsub.numpat).value, patterns.value + 1)
       assertEquals(send(publish(Key("pub:p1"), "m")), NonNegInt(1))
     }
@@ -77,7 +74,7 @@ abstract class PublishClientSpec(p: Port, dest: String) extends LaserdiscFs2Suit
     assertEquals(send(pubsub.shardchannels(GlobPattern("pub:*"))), Seq.empty[Key])
     assertEquals(send(spublish(Key("pub:s"), "m")), NonNegInt(0))
 
-    subscribed("SSUBSCRIBE", "pub:s") {
+    subscribed(v.ssubscribe[String](OneOrMoreKeys.unsafeFrom(List(Key("pub:s"))))) {
       assert(send(pubsub.shardchannels).contains(Key("pub:s")))
       assertEquals(send(pubsub.shardchannels(GlobPattern("pub:*"))), Seq(Key("pub:s")))
       assertEquals(send(pubsub.shardnumsub(names)), Seq(Key("pub:s") -> NonNegInt(1), Key("pub:none") -> NonNegInt(0)))

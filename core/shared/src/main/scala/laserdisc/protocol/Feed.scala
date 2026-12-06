@@ -34,7 +34,9 @@ final class Feed[A] private[protocol] (
     private[laserdisc] val confirmations: Set[String],
     private[laserdisc] val confirmed: RESP => Option[String],
     private[laserdisc] val message: RESP => Maybe[Option[A]],
-    private[laserdisc] val keptAlive: Boolean = true
+    private[laserdisc] val keptAlive: Boolean = true,
+    // the channel a shard channel's subscription ended for, as the server says when the channel's slot is no longer its own
+    private[laserdisc] val moved: RESP => Option[String] = (_: RESP) => None
 ) {
 
   // what a reply gives the stream: nothing, as for a confirmation, a message, or one that can't be read, also when a reader throws. Only
@@ -151,7 +153,8 @@ object Feed {
           } yield Some(ShardMessage(key, a))
         case resp if confirmation(resp).nonEmpty => Right(None)
         case resp                                => unexpected(resp)
-      }
+      },
+      moved = confirmedAs("sunsubscribe")
     )
   }
 
@@ -165,18 +168,31 @@ object Feed {
       confirmation,
       {
         case Arr(Bulk("message") :: Bulk(`invalidationChannel`) :: NullBulk :: Nil)  => Right(Some(Invalidation.Everything))
-        case Arr(Bulk("message") :: Bulk(`invalidationChannel`) :: Arr(keys) :: Nil) =>
-          keys
-            .foldRight[Maybe[List[Key]]](Right(Nil)) {
-              case (bulk: Bulk, rest) => rest.flatMap(found => Read[Bulk, Key].read(bulk).map(_ :: found))
-              case (other, _)         => Left(RESPDecErr(s"Unexpected key in a tracking notice: ${RESPDecErr.shown(other)}"))
-            }
-            .map(found => Some(Invalidation.Keys(found)))
-        case resp if confirmation(resp).nonEmpty => Right(None)
-        case resp                                => unexpected(resp)
+        case Arr(Bulk("message") :: Bulk(`invalidationChannel`) :: Arr(keys) :: Nil) => invalidatedKeys(keys).map(Some(_))
+        case resp if confirmation(resp).nonEmpty                                     => Right(None)
+        case resp                                                                    => unexpected(resp)
       }
     )
   }
+
+  private final def invalidatedKeys(keys: List[RESP]): Maybe[Invalidation] =
+    keys
+      .foldRight[Maybe[List[Key]]](Right(Nil)) {
+        case (bulk: Bulk, rest) => rest.flatMap(found => Read[Bulk, Key].read(bulk).map(_ :: found))
+        case (other, _)         => Left(RESPDecErr(s"Unexpected key in a tracking notice: ${RESPDecErr.shown(other)}"))
+      }
+      .map(Invalidation.Keys(_))
+
+  // a tracking notice under RESP3, which comes as a push on the connection that turned tracking on: a null for every key, as after
+  // FLUSHALL, and otherwise the keys. Another push is None
+  private[laserdisc] final def invalidation(push: Push): Option[Either[Unreadable, Invalidation]] =
+    push.elements match {
+      case Bulk("invalidate") :: (NullBulk | NullReply | NilArr) :: Nil => Some(Right(Invalidation.Everything))
+      case Bulk("invalidate") :: Arr(keys) :: Nil                       => Some(invalidatedKeys(keys).left.map(Unreadable(_, push)))
+      case Bulk("invalidate") :: _                                      =>
+        Some(Left(Unreadable(RESPDecErr(s"Unexpected tracking notice: ${RESPDecErr.shown(push)}"), push)))
+      case _ => None
+    }
 
   // the client is an address and port, with an IPv6 address in brackets, a Unix socket, or lua
   private final val MonitorLine = """(\d+\.\d+) \[(\d+) (\[[^\]]*\]:\d+|[^\]]*)\] (.*)""".r

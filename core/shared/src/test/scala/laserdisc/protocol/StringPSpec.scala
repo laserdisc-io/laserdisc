@@ -55,7 +55,7 @@ final class StringPSpec extends BaseSpec with StringP {
   test("The String protocol decoding the wrong type gives details about the decoding error") {
     val correct = redis_8_10.strings.set("a", 23)
     assertLeftEquals(
-      correct.decode(Arr(Bulk("wrong type"))).leftMap(_.getMessage),
+      correct.decodeRESP2(Arr(Bulk("wrong type"))).leftMap(_.getMessage),
       "RESP type(s) did not match: Arr(Bulk(wrong type))"
     )
   }
@@ -63,7 +63,7 @@ final class StringPSpec extends BaseSpec with StringP {
   test("The String protocol decoding the correct type with the wrong encoding gives details about the decoding error") {
     val correct = redis_8_10.strings.set("a", 23)
     assertLeftEquals(
-      correct.decode(Str("wrong")).leftMap(_.getMessage),
+      correct.decodeRESP2(Str("wrong")).leftMap(_.getMessage),
       "RESP type(s) matched but failed to deserialize correctly with error Read Error: expected Str(OK) but was Str(wrong), reading Str(wrong)"
     )
   }
@@ -71,18 +71,18 @@ final class StringPSpec extends BaseSpec with StringP {
   property("The String protocol using append reads the new length") {
     forAll { (k: Key, v: String, n: NonNegInt) =>
       assertEquals(append(k, v).encode, Arr(Bulk("APPEND"), Bulk(k), Bulk(v)))
-      assertEquals(append(k, v).decode(Num(n.value.toLong)), n)
+      assertEquals(append(k, v).decodeRESP2(Num(n.value.toLong)), n)
     }
   }
 
   property("The String protocol using decr, decrby and incrby reads the new number") {
     forAll { (k: Key, by: PosLong, n: Long) =>
       assertEquals(decr[Long](k).encode, Arr(Bulk("DECR"), Bulk(k)))
-      assertEquals(decr[Long](k).decode(Num(n)), n)
+      assertEquals(decr[Long](k).decodeRESP2(Num(n)), n)
       assertEquals(decrby[Long](k, by).encode, Arr(Bulk("DECRBY"), Bulk(k), Bulk(by)))
-      assertEquals(decrby[Long](k, by).decode(Num(n)), n)
+      assertEquals(decrby[Long](k, by).decodeRESP2(Num(n)), n)
       assertEquals(incrby[Long](k, by).encode, Arr(Bulk("INCRBY"), Bulk(k), Bulk(by)))
-      assertEquals(incrby[Long](k, by).decode(Num(n)), n)
+      assertEquals(incrby[Long](k, by).decodeRESP2(Num(n)), n)
     }
   }
 
@@ -90,52 +90,66 @@ final class StringPSpec extends BaseSpec with StringP {
     forAll { (k: Key, by: NonZeroDouble, d: ValidDouble) =>
       val protocol = incrbyfloat(k, by)
       assertEquals(protocol.encode, Arr(Bulk("INCRBYFLOAT"), Bulk(k), Bulk(by)))
-      assertEquals(protocol.decode(Bulk(d)), d.value)
+      assertEquals(protocol.decodeRESP2(Bulk(d)), d.value)
     }
   }
 
   property("The String protocol using getbit reads a bit") {
     forAll { (k: Key, o: StringLength) =>
       assertEquals(getbit(k, o).encode, Arr(Bulk("GETBIT"), Bulk(k), Bulk(o)))
-      assertEquals(getbit(k, o).decode(Num(0L)), stringtypes.bit.unset)
-      assertEquals(getbit(k, o).decode(Num(1L)), stringtypes.bit.set)
+      assertEquals(getbit(k, o).decodeRESP2(Num(0L)), stringtypes.bit.unset)
+      assertEquals(getbit(k, o).decodeRESP2(Num(1L)), stringtypes.bit.set)
     }
   }
 
   property("The String protocol using getrange and setrange sends the positions") {
     forAll { (k: Key, s: Index, e: Index, o: RangeOffset, v: String, n: NonNegInt) =>
       assertEquals(getrange[String](k, s, e).encode, Arr(Bulk("GETRANGE"), Bulk(k), Bulk(s), Bulk(e)))
-      assertEquals(getrange[String](k, s, e).decode(Bulk(v)), v)
+      assertEquals(getrange[String](k, s, e).decodeRESP2(Bulk(v)), v)
       assertEquals(setrange(k, o, v).encode, Arr(Bulk("SETRANGE"), Bulk(k), Bulk(o), Bulk(v)))
-      assertEquals(setrange(k, o, v).decode(Num(n.value.toLong)), n)
+      assertEquals(setrange(k, o, v).decodeRESP2(Num(n.value.toLong)), n)
     }
   }
 
   property("The String protocol using setex and psetex sends the expiry before the value") {
     forAll { (k: Key, t: PosLong, v: String) =>
       assertEquals(setex(k, v, t).encode, Arr(Bulk("SETEX"), Bulk(k), Bulk(t), Bulk(v)))
-      assertEquals(setex(k, v, t).decode(Str(OK.value)), OK)
+      assertEquals(setex(k, v, t).decodeRESP2(Str(OK.value)), OK)
       assertEquals(psetex(k, t, v).encode, Arr(Bulk("PSETEX"), Bulk(k), Bulk(t), Bulk(v)))
-      assertEquals(psetex(k, t, v).decode(Str(OK.value)), OK)
+      assertEquals(psetex(k, t, v).decodeRESP2(Str(OK.value)), OK)
     }
   }
 
   property("The String protocol using setnx and msetnx read whether they set anything") {
     forAll { (k: Key, v: String) =>
       assertEquals(setnx(k, v).encode, Arr(Bulk("SETNX"), Bulk(k), Bulk(v)))
-      assertEquals(setnx(k, v).decode(Num(1L)), true)
-      assertEquals(setnx(k, v).decode(Num(0L)), false)
+      assertEquals(setnx(k, v).decodeRESP2(Num(1L)), true)
+      assertEquals(setnx(k, v).decodeRESP2(Num(0L)), false)
       val values = OneOrMore.unsafeFrom(List(k -> v))
       assertEquals(msetnx(values).encode, Arr(Bulk("MSETNX"), Bulk(k), Bulk(v)))
-      assertEquals(msetnx(values).decode(Num(1L)), true)
-      assertEquals(msetnx(values).decode(Num(0L)), false)
+      assertEquals(msetnx(values).decodeRESP2(Num(1L)), true)
+      assertEquals(msetnx(values).decodeRESP2(Num(0L)), false)
     }
   }
 
   property("The String protocol using bitopnot sends the destination before the key") {
     forAll { (k: Key, d: Key, n: NonNegInt) =>
       assertEquals(bitopnot(k, d).encode, Arr(Bulk("BITOP"), Bulk("NOT"), Bulk(d), Bulk(k)))
-      assertEquals(bitopnot(k, d).decode(Num(n.value.toLong)), n)
+      assertEquals(bitopnot(k, d).decodeRESP2(Num(n.value.toLong)), n)
     }
+  }
+
+  test("The String protocol reads the replies RESP3 sends, which only it sends") {
+    val k = Key("k")
+    val v = RESPVersion.RESP3
+    assertEquals(get[String](k).decode(NullReply, v), None)
+    assertEquals(getdel[String](k).decode(NullReply, v), None)
+    assertEquals(getex[String](k).decode(NullReply, v), None)
+    assertEquals(set(k, "v", StringP.Flag.nx).decode(NullReply, v), None)
+    assertEquals(set(k, "v", StringP.Flag.nx).decode(Str("OK"), v), Some(OK))
+    assertEquals(mget[Seq[Option[String]]](OneOrMoreKeys.unsafeFrom(List(k, k))).decode(Arr(Bulk("a"), NullReply), v), Seq(Some("a"), None))
+    assertEquals(incrbyfloat(k, NonZeroDouble(1.5)).decode(Bulk("1.5"), v), 1.5)
+    assertEquals(increx(k, ValidDouble(1.5)).decode(Arr(Dbl(1.5), Dbl(1.5)), v), StringP.Incremented(1.5, 1.5))
+    assertEquals(increx(k).decode(Arr(Num(1L), Num(1L)), v), StringP.Incremented(1L, 1L))
   }
 }

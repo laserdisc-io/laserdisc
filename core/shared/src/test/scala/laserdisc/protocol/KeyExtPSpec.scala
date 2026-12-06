@@ -31,28 +31,28 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
     forAll { (k1: Key, nni: NonNegInt) =>
       val protocol = del(k1)
       assertEquals(protocol.encode, Arr(Bulk("DEL"), Bulk(k1)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
   property("The Key extended protocol using del roundtrips successfully given key1, key2") {
     forAll { (k1: Key, k2: Key, nni: NonNegInt) =>
       val protocol = del(k1, k2)
       assertEquals(protocol.encode, Arr(Bulk("DEL"), Bulk(k1), Bulk(k2)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
   property("The Key extended protocol using exists roundtrips successfully given key1") {
     forAll { (k1: Key, opi: Option[PosInt]) =>
       val protocol = exists(k1)
       assertEquals(protocol.encode, Arr(Bulk("EXISTS"), Bulk(k1)))
-      assertEquals(protocol.decode(Num(opi.fold(0L)(_.value.toLong))), opi)
+      assertEquals(protocol.decodeRESP2(Num(opi.fold(0L)(_.value.toLong))), opi)
     }
   }
   property("The Key extended protocol using exists roundtrips successfully given key1, key2") {
     forAll { (k1: Key, k2: Key, opi: Option[PosInt]) =>
       val protocol = exists(k1, k2)
       assertEquals(protocol.encode, Arr(Bulk("EXISTS"), Bulk(k1), Bulk(k2)))
-      assertEquals(protocol.decode(Num(opi.fold(0L)(_.value.toLong))), opi)
+      assertEquals(protocol.decodeRESP2(Num(opi.fold(0L)(_.value.toLong))), opi)
     }
   }
   property("The Key extended protocol using migrate roundtrips successfully given key1, key2, host, port, db index and timeout") {
@@ -66,7 +66,7 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
           Bulk("MIGRATE") :: Bulk(h) :: Bulk(p) :: Bulk("") :: Bulk(dbi) :: Bulk(nni) :: Bulk("KEYS") :: Bulk(k1) :: Bulk(k2) :: Nil
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
   property("The Key extended protocol using migrate roundtrips successfully given key1, key2, key3, host, port, db index and timeout") {
@@ -82,7 +82,7 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
           ) :: Nil
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
   property(
@@ -100,7 +100,7 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
           ) :: Bulk(k4) :: Nil
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
   property(
@@ -118,7 +118,7 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
           ) :: Bulk(k4) :: Bulk(k5) :: Nil
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
   property(
@@ -136,7 +136,7 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
           ) :: Bulk(k4) :: Bulk(k5) :: Bulk(k6) :: Nil
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
   property(
@@ -153,7 +153,7 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
             .map(Bulk(_)) ::: (Bulk("KEYS") :: Bulk(k1) :: Bulk(k2) :: Nil)
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
   property(
@@ -170,7 +170,7 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
             .map(Bulk(_)) ::: (Bulk("KEYS") :: Bulk(k1) :: Bulk(k2) :: Bulk(k3) :: Nil)
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
   property(
@@ -187,7 +187,7 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
             .map(Bulk(_)) ::: (Bulk("KEYS") :: Bulk(k1) :: Bulk(k2) :: Bulk(k3) :: Bulk(k4) :: Nil)
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
   property(
@@ -204,7 +204,7 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
             .map(Bulk(_)) ::: (Bulk("KEYS") :: Bulk(k1) :: Bulk(k2) :: Bulk(k3) :: Bulk(k4) :: Bulk(k5) :: Nil)
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
   property(
@@ -221,35 +221,35 @@ final class KeyExtPSpec extends KeyPSpec with ExtPArguments {
             .map(Bulk(_)) ::: (Bulk("KEYS") :: Bulk(k1) :: Bulk(k2) :: Bulk(k3) :: Bulk(k4) :: Bulk(k5) :: Bulk(k6) :: Nil)
         )
       )
-      assertEquals(protocol.decode(noKeyOrOkToStr(nkOrOk)), nkOrOk)
+      assertEquals(protocol.decodeRESP2(noKeyOrOkToStr(nkOrOk)), nkOrOk)
     }
   }
   property("The Key extended protocol using touch roundtrips successfully given key1") {
     forAll { (k1: Key, nni: NonNegInt) =>
       val protocol = touch(k1)
       assertEquals(protocol.encode, Arr(Bulk("TOUCH"), Bulk(k1)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
   property("The Key extended protocol using touch roundtrips successfully given key1, key2") {
     forAll { (k1: Key, k2: Key, nni: NonNegInt) =>
       val protocol = touch(k1, k2)
       assertEquals(protocol.encode, Arr(Bulk("TOUCH"), Bulk(k1), Bulk(k2)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
   property("The Key extended protocol using unlink roundtrips successfully given key1") {
     forAll { (k1: Key, nni: NonNegInt) =>
       val protocol = unlink(k1)
       assertEquals(protocol.encode, Arr(Bulk("UNLINK"), Bulk(k1)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
   property("The Key extended protocol using unlink roundtrips successfully given key1, key2") {
     forAll { (k1: Key, k2: Key, nni: NonNegInt) =>
       val protocol = unlink(k1, k2)
       assertEquals(protocol.encode, Arr(Bulk("UNLINK"), Bulk(k1), Bulk(k2)))
-      assertEquals(protocol.decode(Num(nni.value.toLong)), nni)
+      assertEquals(protocol.decodeRESP2(Num(nni.value.toLong)), nni)
     }
   }
 

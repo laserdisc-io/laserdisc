@@ -34,14 +34,20 @@ final type Maybe[+A] = Either[Throwable, A]
 
 // Export all protocol
 export protocol.{Arr, Bulk, Err, Forever, NilArr, NullBulk, Num, OneOf, Protocol, RESP, RESPDecErr, Read, Show, Str, Value}
-final type NilArr   = protocol.NilArr.type
-final type NullBulk = protocol.NullBulk.type
+// protocol 3
+export protocol.{BigNum, Bool, Dbl, Dict, NullReply, Push, Uniq, Verbatim}
+final type NilArr    = protocol.NilArr.type
+final type NullBulk  = protocol.NullBulk.type
+final type NullReply = protocol.NullReply.type
 
 /** A reply that may be missing, as for a string, a number or a simple string: an `A`, or the null RESP2 sends instead */
 final type OrNullBulk[A] = OneOf[NullBulk *: A *: EmptyTuple]
 
 /** An array reply that may be missing: an `A`, or the null array RESP2 sends instead */
 final type OrNilArr[A] = OneOf[NilArr *: A *: EmptyTuple]
+
+/** A reply that may be missing under RESP3: an `A`, or RESP3's one null instead */
+final type OrNull[A] = OneOf[NullReply *: A *: EmptyTuple]
 
 /** What a type whose values are checked, such as `Key` or `Port`, can do: `apply` takes a literal, checked when your code compiles; `from`
   * gives a `Left` for a value that doesn't fit; `unsafeFrom` throws an `IllegalArgumentException` instead; `unapply` matches a value that

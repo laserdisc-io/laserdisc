@@ -426,9 +426,13 @@ lazy val `fs2-bench` = project
   .enablePlugins(JmhPlugin, NoPublishPlugin)
   .settings(commonSettings)
   .settings(
-    // rediculous isn't published for 2.12
-    crossScalaVersions := Seq(scala_213, scala_3),
-    scalaVersion       := scala_213,
+    // rediculous isn't published for 2.12, where its driver only says so
+    Compile / unmanagedSourceDirectories ++= {
+      if (scalaBinaryVersion.value == "2.12") Nil else Seq(sourceDirectory.value / "main" / "scala-2.13+")
+    },
+    libraryDependencies ++= {
+      if (scalaBinaryVersion.value == "2.12") Nil else Seq("io.chrisdavenport" %% "rediculous" % V.rediculous)
+    },
     libraryDependencies ++= Seq(
       "ch.qos.logback"          % "logback-classic"         % V.logback,
       "dev.profunktor"         %% "redis4cats-effects"      % V.redis4Cats,
@@ -437,7 +441,6 @@ lazy val `fs2-bench` = project
       ("io.valkey"              % "valkey-glide"            % V.glide).classifier(glideClassifier),
       "org.slf4j"               % "slf4j-api"               % V.slf4j,
       "redis.clients"           % "jedis"                   % V.jedis,
-      "io.chrisdavenport"      %% "rediculous"              % V.rediculous,
       "org.scala-lang.modules" %% "scala-collection-compat" % V.`collection-compat`
     )
   )

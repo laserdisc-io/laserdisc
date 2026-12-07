@@ -434,8 +434,9 @@ lazy val `fs2-bench` = project
     libraryDependencies ++= {
       if (scalaBinaryVersion.value == "2.12") Nil else Seq("io.chrisdavenport" %% "rediculous" % V.rediculous)
     },
-    // Lettuce, and redis4cats through it, bring an older Netty, with known vulnerabilities: each of its modules is held at a later one
-    dependencyOverrides ++= Seq(
+    // Lettuce, and redis4cats through it, bring an older Netty, with known vulnerabilities: each of its modules is a direct dependency at a
+    // later one, which scanners that don't run sbt see too
+    libraryDependencies ++= Seq(
       "netty-buffer",
       "netty-codec-base",
       "netty-codec-dns",

@@ -50,7 +50,7 @@ final class TimeoutsSpec extends CatsEffectSuite {
   }
 
   test("an earlier deadline wakes the timer while it sleeps until a later one") {
-    Timeouts[IO].use { timeouts =>
+    Timeouts.timer[IO].use { timeouts =>
       for {
         log   <- IO.ref(Vector.empty[(String, FiniteDuration)])
         start <- IO.monotonic

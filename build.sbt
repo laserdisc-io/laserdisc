@@ -23,6 +23,7 @@ val V = new {
   val munit                  = "1.3.6"
   val `munit-cats-effect`    = "2.2.1"
   val `munit-scalacheck`     = "1.3.1"
+  val netty                  = "4.2.21.Final"
   val `parallel-collections` = "1.3.0"
   val redis4Cats             = "2.0.6"
   val rediculous             = "0.6.0"
@@ -433,6 +434,18 @@ lazy val `fs2-bench` = project
     libraryDependencies ++= {
       if (scalaBinaryVersion.value == "2.12") Nil else Seq("io.chrisdavenport" %% "rediculous" % V.rediculous)
     },
+    // Lettuce, and redis4cats through it, bring an older Netty, with known vulnerabilities: each of its modules is held at a later one
+    dependencyOverrides ++= Seq(
+      "netty-buffer",
+      "netty-codec-base",
+      "netty-codec-dns",
+      "netty-common",
+      "netty-handler",
+      "netty-resolver",
+      "netty-resolver-dns",
+      "netty-transport",
+      "netty-transport-native-unix-common"
+    ).map("io.netty" % _ % V.netty),
     libraryDependencies ++= Seq(
       "ch.qos.logback"          % "logback-classic"         % V.logback,
       "dev.profunktor"         %% "redis4cats-effects"      % V.redis4Cats,

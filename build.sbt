@@ -437,16 +437,16 @@ lazy val `fs2-bench` = project
     // Lettuce, and redis4cats through it, bring an older Netty, with known vulnerabilities: each of its modules is a direct dependency at a
     // later one, which scanners that don't run sbt see too
     libraryDependencies ++= Seq(
-      "netty-buffer",
-      "netty-codec-base",
-      "netty-codec-dns",
-      "netty-common",
-      "netty-handler",
-      "netty-resolver",
-      "netty-resolver-dns",
-      "netty-transport",
-      "netty-transport-native-unix-common"
-    ).map("io.netty" % _ % V.netty),
+      "io.netty" % "netty-buffer"                       % V.netty,
+      "io.netty" % "netty-codec-base"                   % V.netty,
+      "io.netty" % "netty-codec-dns"                    % V.netty,
+      "io.netty" % "netty-common"                       % V.netty,
+      "io.netty" % "netty-handler"                      % V.netty,
+      "io.netty" % "netty-resolver"                     % V.netty,
+      "io.netty" % "netty-resolver-dns"                 % V.netty,
+      "io.netty" % "netty-transport"                    % V.netty,
+      "io.netty" % "netty-transport-native-unix-common" % V.netty
+    ),
     libraryDependencies ++= Seq(
       "ch.qos.logback"          % "logback-classic"         % V.logback,
       "dev.profunktor"         %% "redis4cats-effects"      % V.redis4Cats,

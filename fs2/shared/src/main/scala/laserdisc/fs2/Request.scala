@@ -23,7 +23,7 @@ package laserdisc
 package fs2
 
 import cats.Functor
-import cats.effect.kernel.Ref
+import cats.effect.kernel.{Concurrent, Deferred, Ref}
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -114,3 +114,62 @@ private[fs2] final case class InFlight[F[_]](
     replies: Vector[RESP],
     setup: Boolean = false
 )
+
+// the replies of a send's requests, the n-th request's in the n-th place: a request keeps the first reply it's given, and the send has them
+// all once the last is in
+private[fs2] sealed abstract class Answers[F[_]] {
+
+  // gives the n-th request its reply, unless it has one already
+  def answer(n: Int, reply: Maybe[Any]): F[Unit]
+
+  // the first request without a reply, if any
+  def unanswered: F[Option[Int]]
+
+  // gives each request without a reply the one given for it
+  def expire(reply: Int => Maybe[Any]): F[Unit]
+
+  // waits for every request's reply
+  def all: F[Int => Maybe[Any]]
+}
+
+private[fs2] object Answers {
+  final case class State(left: Int, replies: Vector[Maybe[Any]])
+
+  def apply[F[_]](size: Int)(implicit F: Concurrent[F]): F[Answers[F]] =
+    if (size == 1) F.map(F.deferred[Maybe[Any]])(new One(_))
+    else F.map2(F.ref(State(size, Vector.fill[Maybe[Any]](size)(null))), F.deferred[Vector[Maybe[Any]]])(new Many(_, _))
+
+  // a send of one request needs only its reply
+  private final class One[F[_]](done: Deferred[F, Maybe[Any]])(implicit F: Concurrent[F]) extends Answers[F] {
+    override def answer(n: Int, reply: Maybe[Any]): F[Unit] = F.void(done.complete(reply))
+    override def unanswered: F[Option[Int]]                 = F.map(done.tryGet)(reply => if (reply.isEmpty) Some(0) else None)
+    override def expire(reply: Int => Maybe[Any]): F[Unit]  = F.void(done.complete(reply(0)))
+    override def all: F[Int => Maybe[Any]]                  = F.map(done.get)(reply => (_: Int) => reply)
+  }
+
+  private final class Many[F[_]](state: Ref[F, State], done: Deferred[F, Vector[Maybe[Any]]])(implicit F: Concurrent[F])
+      extends Answers[F] {
+    override def answer(n: Int, reply: Maybe[Any]): F[Unit] =
+      F.flatten(state.modify { s =>
+        if (s.replies(n) ne null) s -> F.unit
+        else {
+          val replies = s.replies.updated(n, reply)
+          val left    = s.left - 1
+          State(left, replies) -> (if (left == 0) F.void(done.complete(replies)) else F.unit)
+        }
+      })
+
+    override def unanswered: F[Option[Int]] = F.map(state.get)(s => Some(s.replies.indexWhere(_ eq null)).filter(_ >= 0))
+
+    override def expire(reply: Int => Maybe[Any]): F[Unit] =
+      F.flatten(state.modify { s =>
+        if (s.left == 0) s -> F.unit
+        else {
+          val replies = s.replies.zipWithIndex.map { case (kept, n) => if (kept eq null) reply(n) else kept }
+          State(0, replies) -> F.void(done.complete(replies))
+        }
+      })
+
+    override def all: F[Int => Maybe[Any]] = F.widen(done.get)
+  }
+}

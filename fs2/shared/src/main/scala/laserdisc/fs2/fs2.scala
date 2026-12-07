@@ -26,53 +26,67 @@ import cats.effect.kernel.{Concurrent, Deferred, Temporal}
 import cats.effect.syntax.all.*
 import cats.syntax.all.*
 
+import scala.collection.mutable
 import scala.concurrent.TimeoutException
 import scala.concurrent.duration.FiniteDuration
 
 package fs2 {
   // a send's requests are queued in one go, so they reach the server together, and then their replies are awaited
   sealed abstract class RedisHandler[F[_], In <: Tuple](implicit F: Temporal[F]) extends Handler[F, Env[F], In] {
-    def prepare(in: In): F[Prepared[F, LOut]]
 
-    override final def apply(env: Env[F], in: In): F[LOut] = {
-      val (offer, timeout) = env
-      prepare(in).flatMap {
-        case (requests, replies) if requests.isEmpty => replies
-        case (requests, replies)                     =>
+    // how many commands a send has
+    private[fs2] def size: Int
+
+    // the send's requests from the n-th on, each answered into answers
+    private[fs2] def requestsOf(in: In, answers: Answers[F], n: Int, into: mutable.Builder[Request[F], Vector[Request[F]]]): Unit
+
+    // what the send gives, from the n-th reply on
+    private[fs2] def results(replies: Int => Maybe[Any], n: Int): LOut
+
+    override final def apply(env: Env[F], in: In): F[LOut] =
+      if (size == 0) F.pure(results(_ => null, 0))
+      else {
+        val (offer, timeout) = env
+        (Answers[F](size), Claim[F], F.monotonic).flatMapN { (answers, claim, now) =>
+          val into = Vector.newBuilder[Request[F]]
+          requestsOf(in, answers, 0, into)
+          val requests = into.result()
+          val replies  = F.map(answers.all)(results(_, 0))
           // blocking commands get their wait on the server on top of the timeout
-          val duration = RedisClient.impl.upToNever(timeout, protocol.Blocking.waitOf(requests.map(_._1.protocol)))
-          (Claim[F], F.monotonic).flatMapN { (claim, now) =>
-            // what gives up and times out the send is built only when it's needed, as most sends are answered in time
-            def giveUp   = claim.giveUp.void
-            val batch    = Batch(requests.map(_._1), claim, duration, RedisClient.impl.dueBy(now, duration))
-            def timedOut = requests.findM(_._2.map(!_)).map(unanswered => RequestTimedOut(unanswered.getOrElse(requests.head)._1.protocol))
+          val duration = RedisClient.impl.upToNever(timeout, protocol.Blocking.waitOf(requests.map(_.protocol)))
+          // what gives up and times out the send is built only when it's needed, as most sends are answered in time
+          def giveUp   = claim.giveUp.void
+          val batch    = Batch(requests, claim, duration, RedisClient.impl.dueBy(now, duration))
+          def timedOut = answers.unanswered.map(unanswered => RequestTimedOut(requests(unanswered.getOrElse(0)).protocol))
 
-            offer match {
-              // the client's timer keeps the timeout: once it's up, the send is given up, so a batch still queued is never sent, and the
-              // requests still waiting are answered, so the caller stops waiting. Nothing on the way to the queue waits past it
-              case timed: TimedOffer[F @unchecked] if duration < RedisClient.impl.longestTimer =>
-                Deferred[F, RequestTimedOut[?]].flatMap { expired =>
-                  val expire = F.unit.flatMap(_ => giveUp >> timedOut.flatMap(expired.complete) >> requests.traverse_(_._3))
-                  timed.timeouts
-                    .at(batch.due, expire)
-                    .flatMap { takeBack =>
-                      // what waits on the way to the queue stops once the time is up, and the send is then timed out without waiting for
-                      // the timer
-                      val offered = offer(batch) >> F.monotonic.flatMap(later => expire.whenA(later >= batch.due))
-                      (offered >> replies).guaranteeCase(outcome => giveUp.whenA(outcome.isCanceled) >> takeBack)
-                    }
-                    .flatMap(out => expired.tryGet.flatMap(_.fold(F.pure(out))(F.raiseError[LOut])))
+          offer match {
+            // the client's timer keeps the timeout: once it's up, the send is given up, so a batch still queued is never sent, and the
+            // requests still waiting are answered, so the caller stops waiting. Nothing on the way to the queue waits past it
+            case timed: TimedOffer[F @unchecked] if duration < RedisClient.impl.longestTimer =>
+              Deferred[F, RequestTimedOut[?]].flatMap { expired =>
+                // the error is made only once the time is up, as most requests are answered in time
+                val expire = F.unit.flatMap { _ =>
+                  giveUp >> timedOut.flatMap(expired.complete) >> answers.expire(n => Left(RequestTimedOut(requests(n).protocol)))
                 }
-              // waiting for room in the queue counts towards the timeout: a send that times out before it's queued is never sent
-              case _ =>
-                RedisClient.impl
-                  .within(offer(batch) >> replies, duration, F.raiseError[LOut](new TimeoutException))
-                  .onCancel(giveUp)
-                  .recoverWith { case _: TimeoutException => giveUp >> timedOut.flatMap(F.raiseError[LOut]) }
-            }
+                timed.timeouts
+                  .at(batch.due, expire)
+                  .flatMap { takeBack =>
+                    // what waits on the way to the queue stops once the time is up, and the send is then timed out without waiting for
+                    // the timer
+                    val offered = offer(batch) >> F.monotonic.flatMap(later => expire.whenA(later >= batch.due))
+                    (offered >> replies).guaranteeCase(outcome => giveUp.whenA(outcome.isCanceled) >> takeBack)
+                  }
+                  .flatMap(out => expired.tryGet.flatMap(_.fold(F.pure(out))(F.raiseError[LOut])))
+              }
+            // waiting for room in the queue counts towards the timeout: a send that times out before it's queued is never sent
+            case _ =>
+              RedisClient.impl
+                .within(offer(batch) >> replies, duration, F.raiseError[LOut](new TimeoutException))
+                .onCancel(giveUp)
+                .recoverWith { case _: TimeoutException => giveUp >> timedOut.flatMap(F.raiseError[LOut]) }
           }
+        }
       }
-    }
   }
 
   object RedisHandler {
@@ -163,14 +177,18 @@ package object fs2 extends LowerPriorityClientOps {
       }
   }
 
-  // the requests of a send, each with a check for whether its reply arrived and what answers it once the send's time is up, and the action
-  // that waits for all the replies
-  private[fs2] final type Prepared[F[_], Out] = (Vector[(Request[F], F[Boolean], F[Unit])], F[Out])
-
   implicit final def emptyRedisHandler[F[_]](implicit F: Temporal[F]): RedisHandler.Aux[F, EmptyTuple, EmptyTuple] =
     new RedisHandler[F, EmptyTuple] {
       override final type LOut = EmptyTuple
-      override final def prepare(in: EmptyTuple): F[Prepared[F, EmptyTuple]] = F.pure(Vector.empty -> F.pure(EmptyTuple))
+      override private[fs2] final val size: Int = 0
+      override private[fs2] final def requestsOf(
+          in: EmptyTuple,
+          answers: Answers[F],
+          n: Int,
+          into: mutable.Builder[Request[F], Vector[Request[F]]]
+      ): Unit =
+        ()
+      override private[fs2] final def results(replies: Int => Maybe[Any], n: Int): EmptyTuple = EmptyTuple
     }
 
   implicit final def consRedisHandler[F[_], A, T <: Tuple, LT <: Tuple](
@@ -179,17 +197,20 @@ package object fs2 extends LowerPriorityClientOps {
   ): RedisHandler.Aux[F, Protocol[A] *: T, Maybe[A] *: LT] =
     new RedisHandler[F, Protocol[A] *: T] {
       override final type LOut = Maybe[A] *: LT
-      override final def prepare(in: Protocol[A] *: T): F[Prepared[F, LOut]] =
+      override private[fs2] final val size: Int = T.size + 1
+      override private[fs2] final def requestsOf(
+          in: Protocol[A] *: T,
+          answers: Answers[F],
+          n: Int,
+          into: mutable.Builder[Request[F], Vector[Request[F]]]
+      ): Unit =
         in match {
           case protocol *: rest =>
-            F.map2(Deferred[F, Maybe[A]], T.prepare(rest)) { case (promise, (requests, replies)) =>
-              val request = Request(protocol, (reply: Maybe[A]) => promise.complete(reply).void)
-              // the error is made only once the time is up, as most requests are answered in time
-              val expire   = F.unit.flatMap(_ => promise.complete(Left(RequestTimedOut(protocol))).void)
-              val answered = F.unit.flatMap(_ => promise.tryGet.map(_.isDefined))
-              ((request, answered, expire) +: requests) -> F.map2(promise.get, replies)(_ *: _)
-            }
+            into += Request(protocol, (reply: Maybe[A]) => answers.answer(n, reply))
+            T.requestsOf(rest, answers, n + 1, into)
         }
+      override private[fs2] final def results(replies: Int => Maybe[Any], n: Int): LOut =
+        replies(n).asInstanceOf[Maybe[A]] *: T.results(replies, n + 1)
     }
 
   implicit final def functorForCats[F[_]](implicit F: cats.Functor[F]): Functor[F] =

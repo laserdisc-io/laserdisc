@@ -43,6 +43,30 @@ def setAndGet(client: RedisClient[IO]): IO[(Maybe[OK], Maybe[Option[PosInt]])] =
 Each result is a `Maybe[A]`, which is an `Either[Throwable, A]`: a `Left` if
 that command failed. See [Errors](#errors).
 
+## Sending a list of commands
+
+When you know the commands only once your program runs, such as one for each
+key of a list, build them with `Protocols` and send them together:
+
+```scala mdoc:compile-only
+import cats.effect.IO
+
+import laserdisc.*
+import laserdisc.redis_8_10.*
+import laserdisc.fs2.*
+
+def getAll(client: RedisClient[IO], keys: List[Key]): IO[List[Maybe[Option[String]]]] =
+  client.send(Protocols.traverse(keys)(key => Protocols(get[String](key))))
+```
+
+`Protocols(command)` is one command, with its result as `send` gives it.
+`map`, `map2` and `zip` combine them, and `Protocols.traverse` and
+`Protocols.sequence` make one of a list. With cats, `traverse` and the like
+work too, as in `keys.traverse(key => Protocols(get[String](key)))`.
+
+The commands go to the server in the order you combined them. The timeout is
+for all of them, as for any `send`.
+
 ## Timeouts
 
 A `send` times out after 20 seconds. To choose another timeout, pass it after
@@ -116,6 +140,9 @@ Otherwise you get an error such as:
 ```
 client.tracking(servertypes.trackingOptions.here) needs RESP3: open the client with RedisClient.resp3, and take a RedisClient3 where you send it
 ```
+
+The same goes for `Protocols` with such a command among them. Their type says
+so: `Protocols[RESPVersion.RESP3, A]`, rather than `Protocols[RESPVersion, A]`.
 
 Servers older than Redis 6 refuse RESP3, and commands then fail with
 `ConnectionSetupRefused`.

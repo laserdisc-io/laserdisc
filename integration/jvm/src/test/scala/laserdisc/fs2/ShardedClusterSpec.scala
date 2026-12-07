@@ -124,6 +124,17 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(replies, (Right(Some("foo")), Right(Some("b")), Right(Some("c")), Right(NonNegInt(1))))
   }
 
+  test("a client routes each command of Protocols to the primary that serves its key's slot, and makes their result in its order") {
+    ready
+    spread.foreach(key => assertEquals(send(set(key, key.value)), Right(OK)))
+    val gets    = Protocols.traverse(spread.reverse)(key => Protocols(get[String](key)))
+    val replies = client.send(gets.map2(Protocols(mget[String, String]("b", "c")))((values, refused) => values -> refused.isLeft))
+    assertEquals(
+      replies.unsafeRunSync()(using runtime),
+      List[Maybe[Option[String]]](Right(Some("foo")), Right(Some("c")), Right(Some("b"))) -> true
+    )
+  }
+
   test("a command whose keys are in different slots isn't sent, and one whose keys share a tag is") {
     ready
     val refused = send(mget[String, String]("b", "c")).fold(identity, ok => fail(s"MGET was sent: $ok"))

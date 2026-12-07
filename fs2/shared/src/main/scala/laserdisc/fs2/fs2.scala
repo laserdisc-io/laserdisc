@@ -35,23 +35,22 @@ package fs2 {
   sealed abstract class RedisHandler[F[_], In <: Tuple](implicit F: Temporal[F]) extends Handler[F, Env[F], In] {
 
     // how many commands a send has
-    private[fs2] def size: Int
+    private[fs2] def size(in: In): Int
 
-    // the send's requests from the n-th on, each answered into answers
-    private[fs2] def requestsOf(in: In, answers: Answers[F], n: Int, into: mutable.Builder[Request[F], Vector[Request[F]]]): Unit
+    // the send's requests, each answered into answers
+    private[fs2] def requests(in: In, answers: Answers[F]): Vector[Request[F]]
 
-    // what the send gives, from the n-th reply on
-    private[fs2] def results(replies: Int => Maybe[Any], n: Int): LOut
+    // what the send gives, from the replies
+    private[fs2] def results(in: In, replies: Int => Maybe[Any]): LOut
 
-    override final def apply(env: Env[F], in: In): F[LOut] =
-      if (size == 0) F.pure(results(_ => null, 0))
+    override final def apply(env: Env[F], in: In): F[LOut] = {
+      val commands = size(in)
+      if (commands == 0) F.pure(results(in, _ => null))
       else {
         val (offer, timeout) = env
-        (Answers[F](size), Claim[F], F.monotonic).flatMapN { (answers, claim, now) =>
-          val into = Vector.newBuilder[Request[F]]
-          requestsOf(in, answers, 0, into)
-          val requests = into.result()
-          val replies  = F.map(answers.all)(results(_, 0))
+        (Answers[F](commands), Claim[F], F.monotonic).flatMapN { (answers, claim, now) =>
+          val requests = this.requests(in, answers)
+          val replies  = F.map(answers.all)(results(in, _))
           // blocking commands get their wait on the server on top of the timeout
           val duration = RedisClient.impl.upToNever(timeout, protocol.Blocking.waitOf(requests.map(_.protocol)))
           // what gives up and times out the send is built only when it's needed, as most sends are answered in time
@@ -87,10 +86,36 @@ package fs2 {
           }
         }
       }
+    }
   }
 
   object RedisHandler {
     type Aux[F[_], In <: Tuple, LOut0 <: Tuple] = RedisHandler[F, In] { type LOut = LOut0 }
+  }
+
+  // a send of a tuple of commands, its requests and results built an element at a time
+  sealed abstract class TupleRedisHandler[F[_], In <: Tuple](implicit F: Temporal[F]) extends RedisHandler[F, In] {
+
+    // how many commands the tuple has
+    private[fs2] def count: Int
+
+    // the send's requests from the n-th on, each answered into answers
+    private[fs2] def requestsOf(in: In, answers: Answers[F], n: Int, into: mutable.Builder[Request[F], Vector[Request[F]]]): Unit
+
+    // what the send gives, from the n-th reply on
+    private[fs2] def resultsFrom(replies: Int => Maybe[Any], n: Int): LOut
+
+    override private[fs2] final def size(in: In): Int                                         = count
+    override private[fs2] final def requests(in: In, answers: Answers[F]): Vector[Request[F]] = {
+      val into = Vector.newBuilder[Request[F]]
+      requestsOf(in, answers, 0, into)
+      into.result()
+    }
+    override private[fs2] final def results(in: In, replies: Int => Maybe[Any]): LOut = resultsFrom(replies, 0)
+  }
+
+  object TupleRedisHandler {
+    type Aux[F[_], In <: Tuple, LOut0 <: Tuple] = TupleRedisHandler[F, In] { type LOut = LOut0 }
   }
 
   // what a client offers its sends' batches to, with the timer that keeps their timeouts
@@ -177,10 +202,10 @@ package object fs2 extends LowerPriorityClientOps {
       }
   }
 
-  implicit final def emptyRedisHandler[F[_]](implicit F: Temporal[F]): RedisHandler.Aux[F, EmptyTuple, EmptyTuple] =
-    new RedisHandler[F, EmptyTuple] {
+  implicit final def emptyRedisHandler[F[_]](implicit F: Temporal[F]): TupleRedisHandler.Aux[F, EmptyTuple, EmptyTuple] =
+    new TupleRedisHandler[F, EmptyTuple] {
       override final type LOut = EmptyTuple
-      override private[fs2] final val size: Int = 0
+      override private[fs2] final val count: Int = 0
       override private[fs2] final def requestsOf(
           in: EmptyTuple,
           answers: Answers[F],
@@ -188,16 +213,16 @@ package object fs2 extends LowerPriorityClientOps {
           into: mutable.Builder[Request[F], Vector[Request[F]]]
       ): Unit =
         ()
-      override private[fs2] final def results(replies: Int => Maybe[Any], n: Int): EmptyTuple = EmptyTuple
+      override private[fs2] final def resultsFrom(replies: Int => Maybe[Any], n: Int): EmptyTuple = EmptyTuple
     }
 
   implicit final def consRedisHandler[F[_], A, T <: Tuple, LT <: Tuple](
       implicit F: Temporal[F],
-      T: RedisHandler.Aux[F, T, LT]
-  ): RedisHandler.Aux[F, Protocol[A] *: T, Maybe[A] *: LT] =
-    new RedisHandler[F, Protocol[A] *: T] {
+      T: TupleRedisHandler.Aux[F, T, LT]
+  ): TupleRedisHandler.Aux[F, Protocol[A] *: T, Maybe[A] *: LT] =
+    new TupleRedisHandler[F, Protocol[A] *: T] {
       override final type LOut = Maybe[A] *: LT
-      override private[fs2] final val size: Int = T.size + 1
+      override private[fs2] final val count: Int = T.count + 1
       override private[fs2] final def requestsOf(
           in: Protocol[A] *: T,
           answers: Answers[F],
@@ -209,8 +234,41 @@ package object fs2 extends LowerPriorityClientOps {
             into += Request(protocol, (reply: Maybe[A]) => answers.answer(n, reply))
             T.requestsOf(rest, answers, n + 1, into)
         }
-      override private[fs2] final def results(replies: Int => Maybe[Any], n: Int): LOut =
-        replies(n).asInstanceOf[Maybe[A]] *: T.results(replies, n + 1)
+      override private[fs2] final def resultsFrom(replies: Int => Maybe[Any], n: Int): LOut =
+        replies(n).asInstanceOf[Maybe[A]] *: T.resultsFrom(replies, n + 1)
+    }
+
+  // a send of Protocols, its commands known only once it's sent
+  implicit final def protocolsRedisHandler[F[_], N, A](
+      implicit F: Temporal[F]
+  ): RedisHandler.Aux[F, Protocols[N, A] *: EmptyTuple, A *: EmptyTuple] =
+    new RedisHandler[F, Protocols[N, A] *: EmptyTuple] {
+      override final type LOut = A *: EmptyTuple
+      override private[fs2] final def size(in: Protocols[N, A] *: EmptyTuple): Int = in.head.protocols.length
+      override private[fs2] final def requests(in: Protocols[N, A] *: EmptyTuple, answers: Answers[F]): Vector[Request[F]] = {
+        val protocols = in.head.protocols
+        val into      = Vector.newBuilder[Request[F]]
+        into.sizeHint(protocols.length)
+        var n = 0
+        while (n < protocols.length) {
+          val answered = n
+          into += Request(protocols(n), (reply: Maybe[Any]) => answers.answer(answered, reply))
+          n += 1
+        }
+        into.result()
+      }
+      override private[fs2] final def results(in: Protocols[N, A] *: EmptyTuple, replies: Int => Maybe[Any]): LOut =
+        in.head.results(replies) *: EmptyTuple
+    }
+
+  /** Protocols combine as an `Applicative`, so that cats builds them, as in `keys.traverse(key => Protocols(get[String](key)))` */
+  implicit final def applicativeForProtocols[N]: cats.Applicative[Protocols[N, _]] =
+    new cats.Applicative[Protocols[N, _]] {
+      override final def pure[A](a: A): Protocols[N, A]                                                           = Protocols.pure(a)
+      override final def ap[A, B](ff: Protocols[N, A => B])(fa: Protocols[N, A]): Protocols[N, B]                 = ff.map2(fa)(_(_))
+      override final def map[A, B](fa: Protocols[N, A])(f: A => B): Protocols[N, B]                               = fa.map(f)
+      override final def map2[A, B, C](fa: Protocols[N, A], fb: Protocols[N, B])(f: (A, B) => C): Protocols[N, C] = fa.map2(fb)(f)
+      override final def product[A, B](fa: Protocols[N, A], fb: Protocols[N, B]): Protocols[N, (A, B)]            = fa.zip(fb)
     }
 
   implicit final def functorForCats[F[_]](implicit F: cats.Functor[F]): Functor[F] =

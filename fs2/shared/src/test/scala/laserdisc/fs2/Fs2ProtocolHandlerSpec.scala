@@ -25,6 +25,7 @@ package fs2
 import cats.effect.std.Queue
 import cats.effect.IO
 import cats.syntax.foldable.*
+import cats.syntax.traverse.*
 import munit.CatsEffectSuite
 
 import scala.concurrent.duration.*
@@ -145,6 +146,57 @@ final class Fs2ProtocolHandlerSpec extends CatsEffectSuite {
         assertEquals(out, Left(RequestTimedOut(num)))
         assert(!sent, "a batch given up on should not be sent")
       }
+    }
+  }
+
+  test("The fs2 protocol handler queues the requests of Protocols together, in order, and makes their result of the responses") {
+    val handler = implicitly[RedisHandler.Aux[IO, Protocols[RESPVersion, List[Maybe[Long]]] *: EmptyTuple, List[Maybe[Long]] *: EmptyTuple]]
+    val protocols = List(1L, 2L, 3L).traverse(n => Protocols(Protocol("NUM", n).as[Num, Long]))
+
+    for {
+      queue <- Queue.unbounded[IO, Batch[IO]]
+      fiber <- handler((queue.offer(_)) -> 1.second, protocols *: EmptyTuple).start
+      batch <- queue.take
+      // answered last first, as the order they're answered in doesn't matter
+      _   <- batch.requests.zipWithIndex.reverse.traverse_ { case (r, i) => r.callback(r.protocol.decodeReplies(Seq(Num(i + 1L)))) }
+      out <- fiber.joinWithNever
+    } yield {
+      assertEquals(batch.requests.map(_.protocol.frames), Vector(1, 2, 3).map(n => Seq(Arr(Bulk("NUM"), Bulk(n.toString)))))
+      assertEquals(out.head, List[Maybe[Long]](Right(1L), Right(2L), Right(3L)))
+    }
+  }
+
+  test("The fs2 protocol handler gives Protocols without commands their value, queueing nothing") {
+    val handler = implicitly[RedisHandler.Aux[IO, Protocols[Any, Int] *: EmptyTuple, Int *: EmptyTuple]]
+
+    for {
+      queue  <- Queue.unbounded[IO, Batch[IO]]
+      out    <- handler((queue.offer(_)) -> 1.second, Protocols.pure(7) *: EmptyTuple)
+      queued <- queue.size
+    } yield {
+      assertEquals(out.head, 7)
+      assertEquals(queued, 0)
+    }
+  }
+
+  test("With a client's timer, the fs2 protocol handler names the first command of Protocols without a response when it times out") {
+    val handler = implicitly[
+      RedisHandler.Aux[IO, Protocols[RESPVersion, (Maybe[Long], Maybe[String])] *: EmptyTuple, (Maybe[Long], Maybe[String]) *: EmptyTuple]
+    ]
+
+    Timeouts[IO].use { timeouts =>
+      for {
+        queue <- Queue.unbounded[IO, Batch[IO]]
+        fiber <- handler(
+          new TimedOffer[IO](queue.offer(_), timeouts) -> 200.millis,
+          Protocols(num).zip(Protocols(str)) *: EmptyTuple
+        ).attempt.start
+        batch <- queue.take
+        _     <- batch.claim.take
+        first = batch.requests.head
+        _   <- first.callback(first.protocol.decodeReplies(Seq(Num(42L))))
+        out <- fiber.joinWithNever
+      } yield assertEquals(out, Left(RequestTimedOut(str)))
     }
   }
 

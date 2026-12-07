@@ -46,8 +46,9 @@ final class LaserdiscDriver private (client: RedisClient[IO], release: IO[Unit],
   override def callers(keys: IndexedSeq[Key], each: Int): Unit =
     run(keys.toList.parTraverse_(key => client.send(cmd.get[String](key)).rethrow.replicateA_(each)))
 
+  // one send of all the SETs, as the other clients pipeline them
   override def batch(keys: IndexedSeq[Key], value: String): Unit =
-    run(keys.toList.parTraverse_(key => client.send(cmd.set(key, value)).rethrow))
+    run(client.send(Protocols.traverse(keys)(key => Protocols(cmd.set(key, value)))).map(_.sequence).rethrow.void)
 
   override def mget(keys: IndexedSeq[Key]): Any =
     run(client.send(cmd.mget[Seq[Option[String]]](OneOrMoreKeys.unsafeFrom(keys.toList))).rethrow)

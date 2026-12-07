@@ -353,6 +353,8 @@ lazy val fs2 = laserdiscCrossModule("fs2", CrossType.Full)
       "io.laserdisc"  %%% "log-effect-fs2"    % V.`log-effect`,
       "org.typelevel" %%% "cats-core"         % V.cats,
       "org.typelevel" %%% "cats-effect"       % V.`cats-effect`,
+      "org.typelevel" %%% "cats-laws"         % V.cats                % Test,
+      "org.typelevel" %%% "discipline-munit"  % V.`discipline-munit`  % Test,
       "org.scalameta" %%% "munit"             % V.munit               % Test,
       "org.typelevel" %%% "munit-cats-effect" % V.`munit-cats-effect` % Test
     )

@@ -202,6 +202,15 @@ sealed abstract class LaserdiscFs2ClientSpec(p: Port, dest: String) extends Lase
     assertAllEqual(responses, bulk)
   }
 
+  test(s"an fs2 $dest client sends a list's commands together with Protocols, and makes their result of the replies") {
+    val keys = (1 to 300).toList.map(i => Key.unsafeFrom(s"protocols-key-$i"))
+    val sets = keys.traverse(k => Protocols(set(k, k.value)))
+    val gets = Protocols.traverse(keys)(k => Protocols(get[String](k))).map(_.map(_.toOption.flatten))
+    val out  = run(client.send(sets) >> client.send(gets.zip(Protocols(del(keys.head)))))
+
+    assertEquals(out, keys.map(k => Some(k.value)) -> Right(NonNegInt(1)))
+  }
+
   test(s"an fs2 $dest client runs the commands of a multi and returns their results") {
     val k: Key = "multi-key"
     val out    = run(client.send(multi(set(k, "1"), incr[Long](k), get[String](k))))

@@ -115,7 +115,7 @@ private[laserdisc] final class RESPReader {
     start += delta
   }
 
-  private def roomFor(needed: Long): Int = math.min(MaxBuffer, math.max(needed, own.length.toLong * 2L)).toInt
+  private def roomFor(needed: Long): Int = math.min(MaxBuffer.toLong, math.max(needed, own.length.toLong * 2L)).toInt
 
   // the next reply, or null when it hasn't all come
   private def next(): RESP =

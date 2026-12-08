@@ -428,13 +428,15 @@ final class CLISpec extends CatsEffectSuite {
   }
 
   test("given -3, it shows the tracking notices that come at the prompt, once CLIENT TRACKING ON is typed, and prompts again") {
-    // GET's reply, and a moment later a notice for its key: the first comes before tracking is on, and isn't shown
+    // a notice for the first key comes before GET's reply, long before CLIENT TRACKING ON is typed, and isn't shown; one for the next comes a
+    // moment after GET's reply
     val tracking = FakeRedisServer { (_, commands) =>
       commands.flatMap {
-        case Arr(Bulk("HELLO") :: _)          => Stream.emit(helloReply)
-        case Arr(Bulk("GET") :: Bulk(k) :: _) => Stream.emit(bulk("v")) ++ Stream.sleep_[IO](300.millis) ++ Stream.emit(notice(k))
-        case Arr(Bulk(name) :: _)             => Stream.emit(if (name == "CLIENT") "+OK\r\n" else s"+$name\r\n")
-        case other                            => Stream.raiseError[IO](new Exception(s"unexpected command $other"))
+        case Arr(Bulk("HELLO") :: _)            => Stream.emit(helloReply)
+        case Arr(Bulk("GET") :: Bulk("a") :: _) => Stream.emit(notice("a")) ++ Stream.emit(bulk("v"))
+        case Arr(Bulk("GET") :: Bulk(k) :: _)   => Stream.emit(bulk("v")) ++ Stream.sleep_[IO](300.millis) ++ Stream.emit(notice(k))
+        case Arr(Bulk(name) :: _)               => Stream.emit(if (name == "CLIENT") "+OK\r\n" else s"+$name\r\n")
+        case other                              => Stream.raiseError[IO](new Exception(s"unexpected command $other"))
       }
     }
     tracking.use { port =>

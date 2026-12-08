@@ -36,19 +36,21 @@ private[fs2] final class Waiting[F[_]] private (state: Ref[F, Waiting.State[F]],
   import Waiting.State
 
   // queues the batch, unless there's no room. One due before the deadline the timer sleeps until wakes it, and one that comes while the timer
-  // looks is noted, for it to sleep until if it's the earliest
+  // looks is noted, for it to sleep until if it's the earliest. Once queued, the taker and the timer are told, even if the offer is cancelled
   def tryOffer(batch: Batch[F]): F[Boolean] =
-    state.modify { s =>
-      if (s.size >= capacity) s -> F.pure(false)
-      else {
-        val due    = batch.due.toNanos
-        val queued = s.copy(queued = s.queued.enqueue(batch), size = s.size + 1, taker = None)
-        val told   = s.taker.fold(F.unit)(_.complete(()).void)
-        if (s.armed == Waiting.Looking) queued.copy(noted = s.noted min due) -> told.as(true)
-        else if (due < s.armed) queued.copy(armed = due) -> (told >> s.wake.complete(())).as(true)
-        else queued                                      -> told.as(true)
-      }
-    }.flatten
+    F.uncancelable(_ =>
+      state.modify { s =>
+        if (s.size >= capacity) s -> F.pure(false)
+        else {
+          val due    = batch.due.toNanos
+          val queued = s.copy(queued = s.queued.enqueue(batch), size = s.size + 1, taker = None)
+          val told   = s.taker.fold(F.unit)(_.complete(()).void)
+          if (s.armed == Waiting.Looking) queued.copy(noted = s.noted min due) -> told.as(true)
+          else if (due < s.armed) queued.copy(armed = due) -> (told >> s.wake.complete(())).as(true)
+          else queued                                      -> told.as(true)
+        }
+      }.flatten
+    )
 
   // queues the batch, waiting for room
   def offer(batch: Batch[F]): F[Unit] =
@@ -63,7 +65,7 @@ private[fs2] final class Waiting[F[_]] private (state: Ref[F, Waiting.State[F]],
   // takes the queued batches to send, waiting for one. Their chunk is made after taking them, as making it while taking would make it again
   // each time an offer gets in first
   def takeQueued: F[Chunk[Batch[F]]] =
-    whenQueued(s => s.copy(queued = Queue.empty, size = 0, taken = s.queued, room = Nil) -> s.queued).map(Chunk.from(_))
+    whenQueued(s => s.copy(queued = Queue.empty, size = 0, taken = s.queued, room = Nil) -> s.queued)(Chunk.from(_))
 
   // takes the batches to send again, if any
   def takeAgain: F[Chunk[Batch[F]]] = state.modify(s => s.copy(again = Queue.empty, taken = s.again) -> s.again).map(Chunk.from(_))
@@ -76,16 +78,18 @@ private[fs2] final class Waiting[F[_]] private (state: Ref[F, Waiting.State[F]],
     }
 
   // takes the first batch queued, waiting for one, as the connection fails it
-  def takeOne: F[Batch[F]] = whenQueued(s => s.copy(queued = s.queued.tail, size = s.size - 1, room = Nil) -> s.queued.head)
+  def takeOne: F[Batch[F]] = whenQueued(s => s.copy(queued = s.queued.tail, size = s.size - 1, room = Nil) -> s.queued.head)(identity)
 
   // takes the batches to send again, as the connection fails them
   def dropAgain: F[Chunk[Batch[F]]] = state.modify(s => s.copy(again = Queue.empty) -> s.again).map(Chunk.from(_))
 
   // takes the batches to send again and those queued, as the connection fails them
   def dropAll: F[Chunk[Batch[F]]] =
-    state
-      .modify(s => s.copy(queued = Queue.empty, size = 0, again = Queue.empty, room = Nil) -> ((s.again ++ s.queued) -> s.room))
-      .flatMap { case (dropped, room) => room.traverse_(_.complete(())).as(Chunk.from(dropped)) }
+    F.uncancelable(_ =>
+      state
+        .modify(s => s.copy(queued = Queue.empty, size = 0, again = Queue.empty, room = Nil) -> ((s.again ++ s.queued) -> s.room))
+        .flatMap { case (dropped, room) => room.traverse_(_.complete(())).as(Chunk.from(dropped)) }
+    )
 
   // waits for something to send: a batch to send again, or one queued
   def anything: F[Unit] =
@@ -95,16 +99,20 @@ private[fs2] final class Waiting[F[_]] private (state: Ref[F, Waiting.State[F]],
         .flatten
     }
 
-  // what taking leaves, once there's a batch queued, waiting for one: the offerers waiting for room are told there's some
-  private def whenQueued[A](taking: State[F] => (State[F], A)): F[A] =
-    Deferred[F, Unit].flatMap { offered =>
-      state.modify { s =>
-        if (s.size == 0) s.copy(taker = Some(offered)) -> (offered.get >> whenQueued(taking))
-        else {
-          val (left, taken) = taking(s)
-          left -> s.room.traverse_(_.complete(())).as(taken)
-        }
-      }.flatten
+  // what taking leaves, once there's a batch queued, waiting for one, and what's made of what it takes: the offerers waiting for room are
+  // told there's some. Only the wait can be cancelled: what's taken is given to the taker, as a batch taken and then dropped would never be
+  // answered, nor seen by the timer
+  private def whenQueued[A, B](taking: State[F] => (State[F], A))(made: A => B): F[B] =
+    F.uncancelable { poll =>
+      Deferred[F, Unit].flatMap { offered =>
+        state.modify { s =>
+          if (s.size == 0) s.copy(taker = Some(offered)) -> poll(offered.get >> whenQueued(taking)(made))
+          else {
+            val (left, taken) = taking(s)
+            left -> s.room.traverse_(_.complete(())).map(_ => made(taken))
+          }
+        }.flatten
+      }
     }
 
   // by the timer, as it starts to look for what's overdue: every batch not sent yet, and, until it's armed again, what wakes it

@@ -241,6 +241,37 @@ final class RedisClientSendSpec extends CatsEffectSuite {
       }
   }
 
+  test("a send sent to a server that doesn't answer times out at its deadline, before the connection finds the server has stopped") {
+    RedisClient.impl
+      .connection[IO](RedisClient.impl.piped(silent), List(address(6379)))
+      .flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_))
+      .use { client =>
+        client.send(get[String]("k"), 300.millis).attempt.timed.map { case (took, out) =>
+          assert(out.left.exists(_.isInstanceOf[RequestTimedOut[?]]), s"expected a timeout, got $out")
+          // the connection looks for a server that stopped answering once a second
+          assert(took >= 300.millis && took < 900.millis, took.toString)
+        }
+      }
+  }
+
+  test("a send due before those ahead of it times out at its own deadline") {
+    RedisClient.impl
+      .connection[IO](RedisClient.impl.piped(silent), List(address(6379)))
+      .flatMap(RedisClient.impl.mkClient[IO, RESPVersion.RESP2](_))
+      .use { client =>
+        for {
+          longer  <- client.send(get[String]("a"), 10.seconds).attempt.start
+          _       <- IO.sleep(100.millis)
+          shorter <- client.send(get[String]("b"), 200.millis).attempt.timed
+          _       <- longer.cancel
+        } yield {
+          val (took, out) = shorter
+          assert(out.left.exists(_.isInstanceOf[RequestTimedOut[?]]), s"expected a timeout, got $out")
+          assert(took >= 200.millis && took < 900.millis, took.toString)
+        }
+      }
+  }
+
   test("a send once the connection has ended fails with ClientTerminated at once, instead of waiting for its timeout") {
     RedisClient.impl.connection[IO](RedisClient.impl.piped(silent), List(address(6379))).allocated.flatMap { case (connection, end) =>
       RedisClient.impl.mkClient[IO, RESPVersion.RESP2](connection).use { client =>

@@ -71,12 +71,33 @@ object Request {
 
 // the requests of one send, which go to the server together and in order. Whoever takes the claim first has them: the connection, which
 // sends them, or the caller, who stops waiting for the replies. due is when the send's time is up, on the monotonic clock: nothing on the
-// way to the connection's queue waits past it
-sealed abstract case class Batch[F[_]](requests: Vector[Request[F]], claim: Claim[F], timeout: FiniteDuration, due: FiniteDuration)
+// way to the connection's queue waits past it, and then the connection runs expire, which gives the send up and answers its caller
+sealed abstract case class Batch[F[_]](
+    requests: Vector[Request[F]],
+    claim: Claim[F],
+    timeout: FiniteDuration,
+    due: FiniteDuration,
+    expire: F[Unit]
+)
 
 object Batch {
-  private[fs2] def apply[F[_]](requests: Vector[Request[F]], claim: Claim[F], timeout: FiniteDuration, due: FiniteDuration): Batch[F] =
-    new Batch[F](requests, claim, timeout, due) {}
+  private[fs2] def apply[F[_]](
+      requests: Vector[Request[F]],
+      claim: Claim[F],
+      timeout: FiniteDuration,
+      due: FiniteDuration,
+      expire: F[Unit]
+  ): Batch[F] =
+    new Batch[F](requests, claim, timeout, due, expire) {}
+
+  // one whose caller keeps its own time, and only needs it given up
+  private[fs2] def apply[F[_]: Functor](
+      requests: Vector[Request[F]],
+      claim: Claim[F],
+      timeout: FiniteDuration,
+      due: FiniteDuration
+  ): Batch[F] =
+    apply(requests, claim, timeout, due, Functor[F].void(claim.giveUp))
 }
 
 // a send's claim, or the claim of one part of a send split among a cluster's nodes, each part going to its node's connection: they share
@@ -106,13 +127,14 @@ private[fs2] object Claim {
 }
 
 // a request sent to the server: its reply is due by due, and it's answered once all the expected replies have arrived. setup says it's
-// one of what the connection is set up with
+// one of what the connection is set up with, and of is the batch it's sent for, if any, whose time can run out while it's in flight
 private[fs2] final case class InFlight[F[_]](
     request: Request[F],
     due: FiniteDuration,
     expected: Int,
     replies: Vector[RESP],
-    setup: Boolean = false
+    setup: Boolean = false,
+    of: Option[Batch[F]] = None
 )
 
 // the replies of a send's requests, the n-th request's in the n-th place: a request keeps the first reply it's given, and the send has them

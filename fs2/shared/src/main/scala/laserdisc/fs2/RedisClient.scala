@@ -232,12 +232,10 @@ object RedisClient {
       def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]]
     }
 
-    // what a client is built with, for its primaries and a client of one node, which is released with it and keeps its timeouts with the
-    // same timer
+    // what a client is built with, for its primaries and a client of one node, which is released with it
     private[fs2] trait Routed[F[_]] {
       def nodes: ClusterRouter.Nodes[F]
       def released: Ref[F, Boolean]
-      def timeouts: Timeouts[F]
     }
 
     // once released, the client refuses new commands. One made of a connection alone, as for a test, has no nodes but that one
@@ -257,24 +255,20 @@ object RedisClient {
         nodes: ClusterRouter.Nodes[F],
         invalidations: Stream[F, Either[Unreadable, Invalidation]]
     ): Resource[F, RedisClient[F] { type Speaks = V }] =
-      (Resource.make(Ref.of[F, Boolean](false))(_.set(true)), Timeouts[F]).mapN { (released, timeouts) =>
-        client[F, V](released, nodes, nodes.offer, invalidations, timeouts)
-      }
+      Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map(client[F, V](_, nodes, nodes.offer, invalidations))
 
     // a client of the batches offer takes, until released: of every node, or of one, which has no invalidations
     private[fs2] def client[F[_]: Concurrent, V <: RESPVersion](
         releasedWith: Ref[F, Boolean],
         routed: ClusterRouter.Nodes[F],
         offer: Batch[F] => F[Unit],
-        invalidations: Stream[F, Either[Unreadable, Invalidation]],
-        timedWith: Timeouts[F]
+        invalidations: Stream[F, Either[Unreadable, Invalidation]]
     ): RedisClient[F] { type Speaks = V } =
       new RedisClient[F] with Pushes[F] with Routed[F] {
         override type Speaks = V
         override final def nodes: ClusterRouter.Nodes[F]                                  = routed
         override final def released: Ref[F, Boolean]                                      = releasedWith
-        override final def timeouts: Timeouts[F]                                          = timedWith
-        private val timedOffer: Batch[F] => F[Unit]                                       = new TimedOffer(offer, timedWith)
+        private val timedOffer: Batch[F] => F[Unit]                                       = new TimedOffer(offer)
         override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = invalidations
         override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
             implicit @nowarn ev0: Supported[V, In],
@@ -294,14 +288,13 @@ object RedisClient {
         routed: ClusterRouter.Nodes[F],
         notices: Stream[F, Either[Unreadable, Invalidation]]
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
-      (Resource.eval(Mutex[F]), Timeouts[F]).tupled.flatMap { case (mutex, timedWith) =>
+      Resource.eval(Mutex[F]).flatMap { mutex =>
         Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map { releasedWith =>
           new DedicatedClient[F] with Pushes[F] with Routed[F] {
             override type Speaks = V
             override final def nodes: ClusterRouter.Nodes[F]                                  = routed
             override final def released: Ref[F, Boolean]                                      = releasedWith
-            override final def timeouts: Timeouts[F]                                          = timedWith
-            private val timedOffer: Batch[F] => F[Unit]                                       = new TimedOffer(routed.offer(_), timedWith)
+            private val timedOffer: Batch[F] => F[Unit]                                       = new TimedOffer(routed.offer(_))
             override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = notices
             override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
                 implicit @nowarn ev0: Supported[V, In],
@@ -430,11 +423,11 @@ object RedisClient {
         // the tracking notices go to those of the client's other connections, for a cluster's, and what a client set its other
         // connections to is what this one is set to first
         val ownNotices = sharedNotices.fold(Invalidations[F])(Concurrent[F].pure(_))
-        Resource.eval((Queue.bounded[F, Batch[F]](1024), ownNotices).tupled).flatMap { case (queue, notices) =>
+        Resource.eval((Waiting[F](1024), ownNotices).tupled).flatMap { case (queue, notices) =>
           // the requests sent and waiting for their replies, those of a batch the connection went before sending, the address to try
           // next, the number of the current connection, the number of the connection a WATCH last succeeded on, until a transaction or
-          // UNWATCH ends it, the batches to send again, what each new connection is set to again, and the connection a MULTI typed as a
-          // plain command was sent on, until EXEC or DISCARD ends its transaction
+          // UNWATCH ends it, what each new connection is set to again, and the connection a MULTI typed as a plain command was sent on,
+          // until EXEC or DISCARD ends its transaction
           Resource
             .eval(
               (
@@ -443,7 +436,6 @@ object RedisClient {
                 Ref.of[F, Int](0),
                 Ref.of[F, Long](0L),
                 Ref.of[F, Option[Long]](None),
-                Ref.of[F, Chunk[Batch[F]]](Chunk.empty),
                 Ref.of[F, Option[Throwable]](None),
                 Ref.of[F, Option[(Deferred[F, Unit], Deferred[F, Unit])]](None),
                 Ref.of[F, Kept](keptFirst),
@@ -457,7 +449,6 @@ object RedisClient {
                     nextIndex,
                     connections,
                     watchedOn,
-                    retries,
                     stopped,
                     resetting,
                     kept,
@@ -480,14 +471,19 @@ object RedisClient {
                 // replies come in order, so a request isn't due before those sent ahead of it, like a blocking command still waiting
                 def dueAfter(in: Vector[InFlight[F]], due: FiniteDuration): FiniteDuration = in.lastOption.fold(due)(_.due max due)
 
-                def sending(due: FiniteDuration, requests: List[Request[F]], setup: Boolean = false): F[Chunk[RESP]] =
+                def sending(
+                    due: FiniteDuration,
+                    requests: List[Request[F]],
+                    setup: Boolean = false,
+                    of: Option[Batch[F]] = None
+                ): F[Chunk[RESP]] =
                   if (requests.isEmpty) Chunk.empty[RESP].pure[F]
                   else {
                     val frames = requests.map(framesOf)
                     inFlight.modify { in =>
                       val sent =
                         requests.zip(frames).map { case (request, fs) =>
-                          InFlight(request, dueAfter(in, due), fs.size, Vector.empty, setup)
+                          InFlight(request, dueAfter(in, due), fs.size, Vector.empty, setup, of)
                         }
                       (in ++ sent) -> Chunk.from(frames.flatten)
                     }
@@ -503,7 +499,8 @@ object RedisClient {
                     connection: Long,
                     due: FiniteDuration,
                     sent: Ref[F, Int],
-                    request: Request[F]
+                    request: Request[F],
+                    of: Option[Batch[F]]
                 )(write: Chunk[RESP] => F[Unit]): F[Unit] =
                   Deferred[F, Boolean].flatMap { accepted =>
                     val frames = framesOf(request)
@@ -543,7 +540,7 @@ object RedisClient {
                     }
 
                     val sendingMulti =
-                      inFlight.modify(in => (in :+ InFlight(multi, dueAfter(in, due), 1, Vector.empty)) -> Chunk(frames.head))
+                      inFlight.modify(in => (in :+ InFlight(multi, dueAfter(in, due), 1, Vector.empty, of = of)) -> Chunk(frames.head))
 
                     // the transaction counts as sent once its commands are, or the DISCARD and UNWATCH sent instead of them, in the same
                     // step: until then, the connection going leaves it to be failed with the batch's unsent requests. When MULTI fails,
@@ -556,13 +553,14 @@ object RedisClient {
                               // the caller hears once the server has ended the watch
                               def lost(refusal: Option[WatchCleanupRefused]) =
                                 watchedOn.set(None) >> request.callback(Left(refusal.getOrElse(WatchLost(address))))
-                              val cleanup = sending(due, List(ending("DISCARD")(_ => Concurrent[F].unit), ending("UNWATCH")(lost)))
+                              val cleanup =
+                                sending(due, List(ending("DISCARD")(_ => Concurrent[F].unit), ending("UNWATCH")(lost)), of = of)
                               (cleanup <* sent.update(_ + 1)).uncancelable.flatMap(write)
                             case _ =>
                               val commands =
                                 inFlight
                                   .modify(in =>
-                                    (in :+ InFlight(request, dueAfter(in, due), frames.size, Vector(Str("OK")))) -> Chunk
+                                    (in :+ InFlight(request, dueAfter(in, due), frames.size, Vector(Str("OK")), of = of)) -> Chunk
                                       .from(frames.tail)
                                   )
                               (commands <* sent.update(_ + 1)).uncancelable.flatMap(write)
@@ -577,14 +575,16 @@ object RedisClient {
                     connection: Long,
                     due: FiniteDuration,
                     sent: Ref[F, Int],
-                    requests: List[Request[F]]
+                    requests: List[Request[F]],
+                    of: Option[Batch[F]]
                 )(write: Chunk[RESP] => F[Unit]): F[Unit] = {
                   val (before, rest) = requests.span(request => !isTransaction(request))
-                  (guarded(address, connection, before).flatMap(sending(due, _)) <* sent.update(_ + before.size)).uncancelable
+                  (guarded(address, connection, before).flatMap(sending(due, _, of = of)) <* sent.update(_ + before.size)).uncancelable
                     .flatMap(write) >>
                     (rest match {
                       case request :: after =>
-                        transaction(address, connection, due, sent, request)(write) >> sendAll(address, connection, due, sent, after)(write)
+                        transaction(address, connection, due, sent, request, of)(write) >>
+                          sendAll(address, connection, due, sent, after, of)(write)
                       case Nil => Concurrent[F].unit
                     })
                 }
@@ -638,7 +638,9 @@ object RedisClient {
                       .uncancelable
                       .flatMap { claimed =>
                         Temporal[F].monotonic
-                          .flatMap(now => sendAll(address, connection, dueBy(now, batch.timeout), sent, batch.requests.toList)(write))
+                          .flatMap(now =>
+                            sendAll(address, connection, dueBy(now, batch.timeout), sent, batch.requests.toList, Some(batch))(write)
+                          )
                           .whenA(claimed)
                       }
                       .guarantee(unsent(batch, sent))
@@ -661,7 +663,10 @@ object RedisClient {
                     batches
                       .traverse { batch =>
                         batch.claim.take.flatMap { claimed =>
-                          if (claimed) guarded(address, connection, batch.requests.toList).flatMap(sending(dueBy(now, batch.timeout), _))
+                          if (claimed)
+                            guarded(address, connection, batch.requests.toList).flatMap(
+                              sending(dueBy(now, batch.timeout), _, of = Some(batch))
+                            )
                           else Chunk.empty[RESP].pure[F]
                         }
                       }
@@ -767,31 +772,47 @@ object RedisClient {
 
                 def failBatch(error: Throwable)(batch: Batch[F]): F[Unit] = batch.requests.traverse_(_.callback(Left(error)))
 
-                def failQueued(error: Throwable): F[Unit] =
-                  (retries.getAndSet(Chunk.empty), queue.tryTakeN(None)).flatMapN { (again, queued) =>
-                    (again.toList ++ queued).traverse_(failBatch(error))
-                  }.uncancelable
+                def failQueued(error: Throwable): F[Unit] = queue.dropAll.flatMap(_.traverse_(failBatch(error))).uncancelable
 
-                // replies come in order, so when the oldest one is overdue the server has stopped answering
+                // replies come in order, so when the oldest one is overdue the server has stopped answering. The sends whose time is up
+                // expire first, as the timer would have them, so that they time out rather than fail with the connection
                 def watchdog(address: RedisAddress): Stream[F, Unit] =
                   Stream.awakeEvery[F](1.second).evalMap { _ =>
                     (inFlight.get, Temporal[F].monotonic).flatMapN {
-                      case (oldest +: _, now) if now > oldest.due => Temporal[F].raiseError[Unit](ServerNotResponding(address))
-                      case _                                      => Temporal[F].unit
+                      case (in @ (oldest +: _), now) if now > oldest.due =>
+                        in.flatMap(_.of).filter(_.due <= now).distinct.traverse_(_.expire.attempt) >>
+                          Temporal[F].raiseError[Unit](ServerNotResponding(address))
+                      case _ => Temporal[F].unit
                     }
                   }
+
+                // the connection keeps its sends' time: its timer sleeps until the earliest deadline of the batches it hasn't sent and of
+                // those in flight, then expires each whose time is up, wherever it is. One offered due before the timer's deadline wakes it
+                val timer: F[Unit] =
+                  Deferred[F, Unit].flatMap { wake =>
+                    (queue.look(wake), inFlight.get, Temporal[F].monotonic).flatMapN { (unsent, sent, now) =>
+                      // a batch's requests are in flight one after the other, and it expires once
+                      val (overdue, earliest) =
+                        (unsent.all ++ sent.iterator.flatMap(_.of)).foldLeft((List.empty[Batch[F]], Long.MaxValue)) {
+                          case ((overdue, earliest), batch) =>
+                            val due = batch.due.toNanos
+                            if (due > now.toNanos) overdue -> (earliest min due)
+                            else if (overdue.headOption.exists(_ eq batch)) overdue -> earliest
+                            else (batch :: overdue)                                 -> earliest
+                        }
+                      overdue.reverse.traverse_(_.expire.attempt.void) >> queue.arm(earliest).flatMap { at =>
+                        if (at == Long.MaxValue) wake.get
+                        else
+                          Temporal[F].monotonic.flatMap { later =>
+                            Temporal[F].race(Temporal[F].sleep((at - later.toNanos).max(0L).nanos), wake.get).void
+                          }
+                      }
+                    }
+                  }.foreverM
 
                 // the addresses are tried in turn, starting from the first
                 val nextAddress: F[RedisAddress] =
                   nextIndex.getAndUpdate(i => (i + 1) % addresses.size).map(addresses(_))
-
-                // the batches are taken off the queue several at a time: when the connection goes, those of them it didn't get to weren't
-                // sent, so they're sent again on the next connection, before the queue and in their order. One that's claimed already was
-                // sent, or its caller gave up on it
-                def unclaimed(taken: Chunk[Batch[F]]): F[Unit] =
-                  taken.filterA(_.claim.free).flatMap(again => retries.update(_ ++ again).whenA(again.nonEmpty))
-
-                def giveBack(current: Ref[F, Chunk[Batch[F]]]): F[Unit] = current.getAndSet(Chunk.empty).flatMap(unclaimed).uncancelable
 
                 // a server refusing to set up a connection would refuse the next ones too, so the client stops, unless it refuses for now
                 def stop(error: Throwable): F[Unit] = termSignal.complete(Left(error)).void
@@ -849,25 +870,19 @@ object RedisClient {
                         ready.get
                     }
 
-                // the batches are taken all at once, as many as are queued, which the queue's size bounds. They're kept in current from the
+                // the batches are taken all at once, as many as are queued, which the queue's size bounds. They're kept as taken from the
                 // moment they're taken, in the same step, so that a connection that goes while they're on their way to being sent leaves them
                 // to be sent again: sending them gives them back however it ends, or if the connection went before it started, the end of
                 // the connection does. Whichever comes first takes them
-                def serverAvailable(
-                    address: RedisAddress,
-                    connection: Long,
-                    usage: Ref[F, Usage],
-                    current: Ref[F, Chunk[Batch[F]]]
-                ): Stream[F, Unit] = {
+                def serverAvailable(address: RedisAddress, connection: Long, usage: Ref[F, Usage]): Stream[F, Unit] = {
                   def pushing(write: Chunk[RESP] => F[Unit])(taking: Poll[F] => F[Chunk[Batch[F]]]): F[Unit] =
                     Concurrent[F].uncancelable { poll =>
-                      taking(poll).flatTap(current.set).flatMap { taken =>
-                        poll(pushAll(address, connection, write)(taken.toList)).guarantee(giveBack(current)).whenA(taken.nonEmpty)
+                      taking(poll).flatMap { taken =>
+                        poll(pushAll(address, connection, write)(taken.toList)).guarantee(queue.giveBack).whenA(taken.nonEmpty)
                       }
                     }
-                  val again  = (_: Poll[F]) => retries.getAndSet(Chunk.empty)
-                  val queued =
-                    (poll: Poll[F]) => poll(queue.take).flatMap(first => queue.tryTakeN(None).map(rest => Chunk.from(first :: rest)))
+                  val again         = (_: Poll[F]) => queue.takeAgain
+                  val queued        = (poll: Poll[F]) => poll(queue.takeQueued)
                   val stopsTracking = kept.getAndUpdate(_.copy(redirected = None)).flatTap {
                     _.redirected.traverse_ { id =>
                       log.warn(
@@ -900,8 +915,8 @@ object RedisClient {
                 // ones queued. Each fails with why the last connection failed
                 def serverUnavailable(cause: Throwable, wait: FiniteDuration): Stream[F, Unit] = {
                   val unavailable = ServerUnavailable(cause)
-                  val again       = retries.getAndSet(Chunk.empty).flatMap(_.traverse_(failBatch(unavailable))).uncancelable
-                  val queued      = Concurrent[F].uncancelable(poll => poll(queue.take).flatMap(failBatch(unavailable)))
+                  val again       = queue.dropAgain.flatMap(_.traverse_(failBatch(unavailable))).uncancelable
+                  val queued      = Concurrent[F].uncancelable(poll => poll(queue.takeOne).flatMap(failBatch(unavailable)))
                   log.errorS(
                     s"No server could be reached, trying again in ${wait.toMillis} ms: commands fail with ServerUnavailable until then"
                   ) >>
@@ -911,13 +926,7 @@ object RedisClient {
                 // a connection that closed with nothing sent on it, as a server closes idle clients, is opened again only once there's
                 // something to send: the send waiting for it goes first on the new connection. What it was given to send and didn't is
                 // something to send, so then it's opened again at once
-                val nextSend: F[Unit] =
-                  Concurrent[F].uncancelable { poll =>
-                    retries.get.flatMap { again =>
-                      if (again.nonEmpty) Concurrent[F].unit
-                      else poll(queue.take).flatMap(batch => retries.update(Chunk.singleton(batch) ++ _))
-                    }
-                  }
+                val nextSend: F[Unit] = queue.anything
 
                 // failures counts the addresses that couldn't be reached, or that closed the connection before answering what was sent on
                 // it, since the last connection that answered. When that one goes with commands waiting on it, every address is tried again,
@@ -939,18 +948,17 @@ object RedisClient {
                           Ref.of[F, Usage](Usage.Connecting),
                           connections.updateAndGet(_ + 1),
                           Deferred[F, Unit],
-                          Deferred[F, Unit],
-                          Ref.of[F, Chunk[Batch[F]]](Chunk.empty)
+                          Deferred[F, Unit]
                         ).tupled
                       )
-                      .flatMap { case (address, usage, connection, reset, ended, current) =>
+                      .flatMap { case (address, usage, connection, reset, ended) =>
                         // a connection closed to stop a command waiting on the server isn't a failure: the next send connects again. ended
                         // is completed once what was sent on the connection has failed, so that nothing more is sent on it. What it took and
                         // didn't send is given back however it ends, also when the client is closed, which interrupts it without an error
                         val resettable = (Stream.exec(resetting.set(Some(reset -> ended))) ++
-                          serverAvailable(address, connection, usage, current).concurrently(
+                          serverAvailable(address, connection, usage).concurrently(
                             Stream.exec(reset.get) ++ Stream.raiseError[F](ConnectionReset)
-                          )).onFinalize(giveBack(current))
+                          )).onFinalize(queue.giveBack)
                         resettable.handleErrorWith { error =>
                           // a socket's error once connected means the server closed or reset the connection; before, it says why connecting
                           // failed, as it's refused or the TLS handshake fails, and is kept as it is
@@ -964,7 +972,7 @@ object RedisClient {
                                 .eval(
                                   waiting
                                     .flatMap(w =>
-                                      giveBack(current) >> failInFlight(failure) >> ended.complete(()) >> usage.get.tupleRight(w)
+                                      queue.giveBack.uncancelable >> failInFlight(failure) >> ended.complete(()) >> usage.get.tupleRight(w)
                                     )
                                 )
                                 .flatMap {
@@ -985,12 +993,11 @@ object RedisClient {
 
                 // once the connection has ended, nothing takes from the queue, so a send queued after it fails at once, whether it came
                 // before the queue was emptied or after, with the reason the client stopped. A full queue is waited on until the batch's time
-                // is up: then the batch isn't queued, and its requests fail as timed out
+                // is up: then the batch isn't queued, and it expires
                 val queueing: Batch[F] => F[Unit] = { batch =>
-                  val timedOut = batch.requests.traverse_(request => request.callback(Left(RequestTimedOut(request.protocol))))
                   queue.tryOffer(batch).flatMap { queued =>
                     if (queued) Concurrent[F].unit
-                    else until(queue.offer(batch).as(true), batch.due, Concurrent[F].pure(false)).flatMap(timedOut.unlessA(_))
+                    else until(queue.offer(batch).as(true), batch.due, Concurrent[F].pure(false)).flatMap(batch.expire.unlessA(_))
                   } >> stopped.get.flatMap(_.traverse_(failQueued))
                 }
 
@@ -998,6 +1005,7 @@ object RedisClient {
                   override final def run: F[Fiber[F, Throwable, Unit]] =
                     log.debug("Starting connection") >>
                       runner(0, None, 0)
+                        .concurrently(Stream.exec(timer))
                         .interruptWhen(termSignal)
                         .compile
                         .drain

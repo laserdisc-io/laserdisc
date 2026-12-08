@@ -79,73 +79,53 @@ final class Fs2ProtocolHandlerSpec extends CatsEffectSuite {
     } yield assertEquals(out, Left(RequestTimedOut(str)))
   }
 
-  test(
-    "With a client's timer, the fs2 protocol handler fails with RequestTimedOut and withdraws the requests when no response arrives in time"
-  ) {
+  // a client's offer to a queue, whose batches expire at their deadline, as a connection has those it holds expire
+  private def expiring(queue: Queue[IO, Batch[IO]]): TimedOffer[IO] =
+    new TimedOffer[IO](batch => queue.offer(batch) >> (IO.monotonic.flatMap(now => IO.sleep(batch.due - now)) >> batch.expire).start.void)
+
+  test("With a client's offer, the fs2 protocol handler fails with RequestTimedOut and withdraws the requests once their batch expires") {
     val handler = implicitly[RedisHandler.Aux[IO, Protocol[Long] *: EmptyTuple, Maybe[Long] *: EmptyTuple]]
 
-    Timeouts[IO].use { timeouts =>
-      for {
-        queue     <- Queue.unbounded[IO, Batch[IO]]
-        out       <- handler(new TimedOffer[IO](queue.offer(_), timeouts) -> 50.millis, num *: EmptyTuple).attempt
-        batch     <- queue.take
-        canBeSent <- batch.claim.take
-      } yield {
-        assertEquals(out, Left(RequestTimedOut(num)))
-        assert(!canBeSent, "a batch given up on should not be sent")
-      }
+    for {
+      queue     <- Queue.unbounded[IO, Batch[IO]]
+      out       <- handler(expiring(queue) -> 50.millis, num *: EmptyTuple).attempt
+      batch     <- queue.take
+      canBeSent <- batch.claim.take
+    } yield {
+      assertEquals(out, Left(RequestTimedOut(num)))
+      assert(!canBeSent, "a batch given up on should not be sent")
     }
   }
 
-  test("With a client's timer, the fs2 protocol handler names the first request without a response when it times out") {
+  test("With a client's offer, the fs2 protocol handler names the first request without a response when its batch expires") {
     val handler =
       implicitly[RedisHandler.Aux[IO, Protocol[Long] *: Protocol[String] *: EmptyTuple, Maybe[Long] *: Maybe[String] *: EmptyTuple]]
 
-    Timeouts[IO].use { timeouts =>
-      for {
-        queue <- Queue.unbounded[IO, Batch[IO]]
-        fiber <- handler(new TimedOffer[IO](queue.offer(_), timeouts) -> 200.millis, num *: str *: EmptyTuple).attempt.start
-        batch <- queue.take
-        _     <- batch.claim.take
-        first = batch.requests.head
-        _   <- first.callback(first.protocol.decodeReplies(Seq(Num(42L))))
-        out <- fiber.joinWithNever
-      } yield assertEquals(out, Left(RequestTimedOut(str)))
-    }
+    for {
+      queue <- Queue.unbounded[IO, Batch[IO]]
+      fiber <- handler(expiring(queue) -> 200.millis, num *: str *: EmptyTuple).attempt.start
+      batch <- queue.take
+      _     <- batch.claim.take
+      first = batch.requests.head
+      _   <- first.callback(first.protocol.decodeReplies(Seq(Num(42L))))
+      out <- fiber.joinWithNever
+    } yield assertEquals(out, Left(RequestTimedOut(str)))
   }
 
-  test("With a client's timer, the fs2 protocol handler collects the responses that arrive in time, and leaves nothing to the timer") {
+  test("With a client's offer, the fs2 protocol handler leaves the timeout to the connection, and collects what's answered however late") {
     val handler = implicitly[RedisHandler.Aux[IO, Protocol[Long] *: EmptyTuple, Maybe[Long] *: EmptyTuple]]
 
-    Timeouts[IO].use { timeouts =>
-      for {
-        queue <- Queue.unbounded[IO, Batch[IO]]
-        fiber <- handler(new TimedOffer[IO](queue.offer(_), timeouts) -> 100.millis, num *: EmptyTuple).start
-        batch <- queue.take
-        _     <- batch.requests.traverse_(r => r.callback(r.protocol.decodeReplies(Seq(Num(42L)))))
-        out   <- fiber.joinWithNever
-        _     <- IO.sleep(200.millis)
-        kept  <- batch.claim.take
-      } yield {
-        assertEquals(out, (Right(42L): Maybe[Long]) *: EmptyTuple)
-        assert(kept, "the timer gave up a send that was answered in time")
-      }
-    }
-  }
-
-  test("With a client's timer, the fs2 protocol handler times out a send whose offer returns after its time is up") {
-    val handler = implicitly[RedisHandler.Aux[IO, Protocol[Long] *: EmptyTuple, Maybe[Long] *: EmptyTuple]]
-
-    Timeouts[IO].use { timeouts =>
-      for {
-        queue <- Queue.unbounded[IO, Batch[IO]]
-        out   <- handler(new TimedOffer[IO](b => IO.sleep(200.millis) >> queue.offer(b), timeouts) -> 50.millis, num *: EmptyTuple).attempt
-        batch <- queue.take
-        sent  <- batch.claim.take
-      } yield {
-        assertEquals(out, Left(RequestTimedOut(num)))
-        assert(!sent, "a batch given up on should not be sent")
-      }
+    for {
+      queue <- Queue.unbounded[IO, Batch[IO]]
+      fiber <- handler(new TimedOffer[IO](queue.offer(_)) -> 50.millis, num *: EmptyTuple).start
+      batch <- queue.take
+      _     <- IO.sleep(200.millis)
+      _     <- batch.requests.traverse_(r => r.callback(r.protocol.decodeReplies(Seq(Num(42L)))))
+      out   <- fiber.joinWithNever
+      kept  <- batch.claim.take
+    } yield {
+      assertEquals(out, (Right(42L): Maybe[Long]) *: EmptyTuple)
+      assert(kept, "the handler gave up a send the connection didn't expire")
     }
   }
 
@@ -179,25 +159,20 @@ final class Fs2ProtocolHandlerSpec extends CatsEffectSuite {
     }
   }
 
-  test("With a client's timer, the fs2 protocol handler names the first command of Protocols without a response when it times out") {
+  test("With a client's offer, the fs2 protocol handler names the first command of Protocols without a response when its batch expires") {
     val handler = implicitly[
       RedisHandler.Aux[IO, Protocols[RESPVersion, (Maybe[Long], Maybe[String])] *: EmptyTuple, (Maybe[Long], Maybe[String]) *: EmptyTuple]
     ]
 
-    Timeouts[IO].use { timeouts =>
-      for {
-        queue <- Queue.unbounded[IO, Batch[IO]]
-        fiber <- handler(
-          new TimedOffer[IO](queue.offer(_), timeouts) -> 200.millis,
-          Protocols(num).zip(Protocols(str)) *: EmptyTuple
-        ).attempt.start
-        batch <- queue.take
-        _     <- batch.claim.take
-        first = batch.requests.head
-        _   <- first.callback(first.protocol.decodeReplies(Seq(Num(42L))))
-        out <- fiber.joinWithNever
-      } yield assertEquals(out, Left(RequestTimedOut(str)))
-    }
+    for {
+      queue <- Queue.unbounded[IO, Batch[IO]]
+      fiber <- handler(expiring(queue) -> 200.millis, Protocols(num).zip(Protocols(str)) *: EmptyTuple).attempt.start
+      batch <- queue.take
+      _     <- batch.claim.take
+      first = batch.requests.head
+      _   <- first.callback(first.protocol.decodeReplies(Seq(Num(42L))))
+      out <- fiber.joinWithNever
+    } yield assertEquals(out, Left(RequestTimedOut(str)))
   }
 
   test("The fs2 protocol handler can be inferred correctly") {

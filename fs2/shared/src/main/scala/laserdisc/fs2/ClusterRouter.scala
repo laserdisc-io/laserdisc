@@ -285,8 +285,15 @@ private[fs2] object ClusterRouter {
       modeFor(batch.due).flatMap {
         case Right(Mode.Clustered(topology)) => route(topology, batch)
         case Right(_)                        => seed.offer(batch)
-        case Left(error)                     => batch.requests.traverse_(_.callback(Left(error)))
+        case Left(error)                     => batch.requests.traverse_(failed(batch, _, error))
       }
+
+    // a request the router can't send fails, unless the send's time ran out while the router waited: then the send expires, as when
+    // a connection finds it overdue
+    private def failed(batch: Batch[F], request: Request[F], error: Throwable): F[Unit] = error match {
+      case _: RequestTimedOut[?] => batch.expire
+      case _                     => request.callback(Left(error))
+    }
 
     // a command for the router itself, sent on the connection the client was opened with, which can be to any node
     private def ask[A](protocol: Protocol[A], due: FiniteDuration): F[Maybe[A]] = askAt(None, protocol, due)
@@ -653,7 +660,7 @@ private[fs2] object ClusterRouter {
             def offered(connection: Connection[F], counting: Request[F] => Vector[Request[F]]) =
               (Deferred[F, Maybe[request.A]], batch.claim.another).flatMapN { (reply, part) =>
                 val asked = Request.answering(request)(reply.complete(_).void)
-                connection.offer(Batch(counting(asked), part, batch.timeout, batch.due)).as(reply)
+                connection.offer(Batch(counting(asked), part, batch.timeout, batch.due, batch.expire)).as(reply)
               }
             (offered(seed, Vector(_)) :: counted.map(node => offered(node.connection, asked => tracked(node, Vector(asked))))).sequence
           }
@@ -746,7 +753,7 @@ private[fs2] object ClusterRouter {
               sending.flatMap { parts =>
                 routed match {
                   case None                                        => sendParts(parts) >> everyConnection(request, batch).as(Vector.empty)
-                  case Some(Left(refused))                         => request.callback(Left(refused)).as(parts)
+                  case Some(Left(refused))                         => failed(batch, request, refused).as(parts)
                   case Some(Right(Target(address, follows, slot))) =>
                     val sent = if (follows) redirecting(request, address, slot, 0, batch) else request
                     F.pure(parts.indexWhere(_._1 == address) match {
@@ -772,10 +779,10 @@ private[fs2] object ClusterRouter {
         .traverse(entered(_, requests.size, batch.due))
         .attempt
         .flatMap {
-          case Right(None)         => claim.flatMap(part => seed.offer(Batch(requests, part, batch.timeout, batch.due)))
+          case Right(None)         => claim.flatMap(part => seed.offer(Batch(requests, part, batch.timeout, batch.due, batch.expire)))
           case Right(Some(opened)) =>
-            claim.flatMap(part => opened.connection.offer(Batch(tracked(opened, requests), part, batch.timeout, batch.due)))
-          case Left(error) => requests.traverse_(_.callback(Left(error)))
+            claim.flatMap(part => opened.connection.offer(Batch(tracked(opened, requests), part, batch.timeout, batch.due, batch.expire)))
+          case Left(error) => requests.traverse_(failed(batch, _, error))
         }
 
     // a request whose reply says it goes elsewhere is sent there, as part of the same send, without its caller hearing of it: after a

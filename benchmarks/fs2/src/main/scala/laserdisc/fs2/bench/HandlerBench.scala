@@ -30,9 +30,7 @@ import org.openjdk.jmh.annotations.*
 
 import scala.concurrent.duration.*
 
-/** Sends per second through the client's handler alone, with no connection: each send's commands are answered as soon as they're queued,
-  * and the client's timer keeps the timeouts
-  */
+/** Sends per second through the client's handler alone, with no connection: each send's commands are answered as soon as they're queued */
 @State(Scope.Benchmark)
 @BenchmarkMode(Array(Mode.Throughput))
 @Fork(1)
@@ -41,20 +39,8 @@ import scala.concurrent.duration.*
 class HandlerBench {
   import HandlerBench.*
 
-  private var offer: TimedOffer[IO]         = null
-  private var release: IO[Unit]             = null
-  private val answer: Batch[IO] => IO[Unit] =
-    _.requests.traverse_(request => request.callback(request.protocol.decodeReplies(Reply)))
-
-  @Setup
-  def open(): Unit = {
-    val (timeouts, close) = Timeouts[IO].allocated.unsafeRunSync()
-    offer = new TimedOffer[IO](answer, timeouts)
-    release = close
-  }
-
-  @TearDown
-  def close(): Unit = release.unsafeRunSync()
+  private val offer: TimedOffer[IO] =
+    new TimedOffer[IO](_.requests.traverse_(request => request.callback(request.protocol.decodeReplies(Reply))))
 
   private def sends[In <: Tuple, Out <: Tuple](in: In)(implicit handler: RedisHandler.Aux[IO, In, Out]): Unit =
     handler(offer -> 1.second, in).replicateA_(Sends).unsafeRunSync()

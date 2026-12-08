@@ -97,10 +97,10 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
       slotsReply: (Port, Port) => IO[String] = (a, b) => IO.pure(slots(a, b)),
       described: Option[String] = None
   ): Resource[IO, (Port, Received, Received)] =
-    (unusedPort, unusedPort, Resource.eval(IO.ref(Vector.empty[List[String]])), Resource.eval(IO.ref(Vector.empty[List[String]]))).tupled
-      .flatMap { case (a, b, gotA, gotB) =>
-        FakeRedisServer.on(a)(primary(slotsReply(a, b), gotA, described)(first(a, b, gotA))) >>
-          FakeRedisServer.on(b)(primary(slotsReply(a, b), gotB, described)(second(a, b, gotB))).as((a, gotA, gotB))
+    (toldLater, toldLater, Resource.eval(IO.ref(Vector.empty[List[String]])), Resource.eval(IO.ref(Vector.empty[List[String]]))).tupled
+      .evalMap { case ((a, answerA), (b, answerB), gotA, gotB) =>
+        answerA(primary(slotsReply(a, b), gotA, described)(first(a, b, gotA))) >>
+          answerB(primary(slotsReply(a, b), gotB, described)(second(a, b, gotB))).as((a, gotA, gotB))
       }
 
   // the first primary serving every slot, as once the second failed, and only the first's slots, as when the cluster lost the second
@@ -114,20 +114,17 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
       slotsReply: (Port, Port) => IO[String]
   ): Resource[IO, (Port, Port, Received, Received, IO[Unit], IO[Int])] =
     (
-      unusedPort,
-      unusedPort,
+      toldLater,
+      Resource.make(toldLater.allocated.flatMap { case (second, stop) => stop.memoize.tupleLeft(second) })(_._2),
       Resource.eval(IO.ref(Vector.empty[List[String]])),
       Resource.eval(IO.ref(Vector.empty[List[String]])),
       Resource.eval(IO.ref(0))
     ).tupled
-      .flatMap { case (a, b, gotA, gotB, openB) =>
+      .evalMap { case ((a, answerA), ((b, answerB), stopB), gotA, gotB, openB) =>
         val secondServing                                          = primary(slotsReply(a, b), gotB)(second(a, b, gotB))
         val counted: (Int, Stream[IO, RESP]) => Stream[IO, String] =
           (n, requests) => Stream.exec(openB.update(_ + 1)) ++ secondServing(n, requests).onFinalize(openB.update(_ - 1))
-        FakeRedisServer.on(a)(primary(slotsReply(a, b), gotA)(first(a, b, gotA))) >>
-          Resource
-            .make(FakeRedisServer.on(b)(counted).allocated.flatMap(_._2.memoize))(identity)
-            .map(stop => (a, b, gotA, gotB, stop, openB.get))
+        answerA(primary(slotsReply(a, b), gotA)(first(a, b, gotA))) >> answerB(counted).as((a, b, gotA, gotB, stopB, openB.get))
       }
 
   // until what's checked holds, for at most 10 seconds

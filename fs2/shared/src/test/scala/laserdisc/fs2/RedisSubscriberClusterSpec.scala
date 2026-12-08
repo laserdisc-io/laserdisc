@@ -47,10 +47,12 @@ final class RedisSubscriberClusterSpec extends CatsEffectSuite {
   private val endedRESP       = Arr(Bulk("sunsubscribe"), Bulk("c"), Num(0L))
   private def moved(to: Port) = s"-MOVED 7365 127.0.0.1:${to.value}\r\n"
 
-  // a node answering SSUBSCRIBE on its n-th connection as `answer` says, and leaving the PINGs keeping it alive unanswered, counting
-  // the connections open to it in open
-  private def node(port: Port, open: Option[Ref[IO, Int]] = None)(answer: Int => String) =
-    FakeRedisServer.on(port) { (n, commands) =>
+  // a node, told how to answer by `told`, answering SSUBSCRIBE on its n-th connection as `answer` says, and leaving the PINGs keeping it
+  // alive unanswered, counting the connections open to it in open
+  private def node(told: ((Int, Stream[IO, RESP]) => Stream[IO, String]) => IO[Unit], open: Option[Ref[IO, Int]] = None)(
+      answer: Int => String
+  ): IO[Unit] =
+    told { (n, commands) =>
       Stream.exec(open.traverse_(_.update(_ + 1))) ++ commands
         .map {
           case Arr(Bulk("SSUBSCRIBE") :: _) => answer(n)
@@ -60,21 +62,18 @@ final class RedisSubscriberClusterSpec extends CatsEffectSuite {
     }
 
   test("a shard channel's subscription that a node refuses with MOVED is opened on the node it names") {
-    (unusedPort, unusedPort).tupled
-      .use { case (first, second) =>
-        (node(first)(_ => moved(second)) >> node(second)(_ => confirmed + published)).use { _ =>
+    (toldLater, toldLater).tupled
+      .use { case ((first, answerFirst), (second, answerSecond)) =>
+        node(answerFirst)(_ => moved(second)) >> node(answerSecond)(_ => confirmed + published) >>
           RedisSubscriber[IO].to("127.0.0.1", first, feed).use(_.take(1).compile.toList)
-        }
       }
       .map(read => assertEquals(read, List(Right(ShardMessage(Key("c"), "x")))))
   }
 
   test("a shard channel's subscription that the cluster ends, moving its slot, fails the stream with ShardChannelMoved") {
-    unusedPort
-      .use { port =>
-        node(port)(_ => confirmed + ended).use { _ =>
-          RedisSubscriber[IO].to("127.0.0.1", port, feed).use(_.compile.toList.attempt)
-        }
+    toldLater
+      .use { case (port, answer) =>
+        node(answer)(_ => confirmed + ended) >> RedisSubscriber[IO].to("127.0.0.1", port, feed).use(_.compile.toList.attempt)
       }
       .map(read => assertEquals(read, Left(ShardChannelMoved("c"))))
   }
@@ -82,18 +81,16 @@ final class RedisSubscriberClusterSpec extends CatsEffectSuite {
   test(
     "a subscriber resubscribing opens a shard channel's subscription again where its slot moved, saying so, and closes the one it was on"
   ) {
-    (unusedPort, unusedPort, unusedPort, Resource.eval((IO.ref(0), IO.ref(0), IO.ref(0)).tupled)).tupled
-      .use { case (first, second, third, (openOnFirst, openOnSecond, openOnThird)) =>
+    (toldLater, toldLater, toldLater, Resource.eval((IO.ref(0), IO.ref(0), IO.ref(0)).tupled)).tupled
+      .use { case ((first, answerFirst), (second, answerSecond), (third, answerThird), (openOnFirst, openOnSecond, openOnThird)) =>
         // c's slot moves from the first node to the second, then to the third
         val nodes =
-          node(first, Some(openOnFirst))(n => if (n == 1) confirmed + ended else moved(second)) >>
-            node(second, Some(openOnSecond))(n => if (n == 1) confirmed + ended else moved(third)) >>
-            node(third, Some(openOnThird))(_ => confirmed + published)
+          node(answerFirst, Some(openOnFirst))(n => if (n == 1) confirmed + ended else moved(second)) >>
+            node(answerSecond, Some(openOnSecond))(n => if (n == 1) confirmed + ended else moved(third)) >>
+            node(answerThird, Some(openOnThird))(_ => confirmed + published)
         def open = (openOnFirst.get, openOnSecond.get, openOnThird.get).tupled
-        nodes.use { _ =>
-          RedisSubscriber[IO].resubscribing.to("127.0.0.1", first, feed).use { messages =>
-            messages.take(3).compile.toList.flatMap(read => open.iterateUntil(_ == ((0, 0, 1))).timeout(5.seconds).tupleLeft(read))
-          }
+        nodes >> RedisSubscriber[IO].resubscribing.to("127.0.0.1", first, feed).use { messages =>
+          messages.take(3).compile.toList.flatMap(read => open.iterateUntil(_ == ((0, 0, 1))).timeout(5.seconds).tupleLeft(read))
         }
       }
       .map { case (read, open) =>

@@ -22,6 +22,15 @@ with every client, over RESP2 and over RESP3. They use
 Each client is set up the way its own documentation suggests. Jedis uses a
 pool of connections and a thread per caller. The others share one connection.
 
+## Laserdisc alone
+
+These run without a server, only for laserdisc:
+
+| Benchmark | What it measures |
+| --- | --- |
+| `HandlerBench` | Sends per second through the client's handler alone, each answered at once |
+| `FloorBench` | Sends per second with 1, 16 or 256 callers, through the client's handler and queue to a fiber that answers them, against the same with Cats Effect alone |
+
 ## Running them
 
 Start Redis on port 6400. For `ClusterCallersBench`, also start a cluster with

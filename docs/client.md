@@ -461,10 +461,23 @@ If the server's machine goes away without closing the connection, the command
 only fails when the system gives up on the connection: after about two hours on
 Linux and macOS.
 
+## Speed
+
+Cats Effect records where each step of your program comes from, so that an
+error's stack trace shows where it started. This takes time on every step. In
+our benchmarks, with it off, a command took about 3% less time, and a client
+sent up to 16% more commands when many were sent at once.
+
+To turn it off on the JVM, start your program with
+`-Dcats.effect.tracing.mode=none`. On Scala.js and Scala Native, set the
+environment variable `CATS_EFFECT_TRACING_MODE` to `none`. Errors then show
+less of where they started. See
+[Cats Effect's tracing](https://typelevel.org/cats-effect/docs/tracing).
+
 ## Logging
 
 The client logs through [log-effect](https://github.com/laserdisc-io/log-effect).
-To see its logs, put a `LogWriter` in implicit scope, such as
+To see its logs, define an implicit `LogWriter`, such as
 `SyncLogWriter.consoleLogUpToLevel(LogLevels.Info)`. Without one, it logs
 nothing.
 

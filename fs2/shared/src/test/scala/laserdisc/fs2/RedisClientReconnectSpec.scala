@@ -32,6 +32,7 @@ import laserdisc.auto.*
 import laserdisc.fs2.FakeRedisServer.*
 import munit.CatsEffectSuite
 
+import java.util.concurrent.TimeoutException
 import scala.concurrent.duration.*
 
 final class RedisClientReconnectSpec extends CatsEffectSuite {
@@ -174,10 +175,15 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
     IO.ref(Vector.empty[FiniteDuration]).flatMap { came =>
       val refusing =
         FakeRedisServer((_, requests) => Stream.exec(IO.monotonic.flatMap(now => came.update(_ :+ now))) ++ requests.take(1).drain)
-      refusing.use { port =>
-        RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(50.millis, 800.millis), cluster = ClusterMode.Standalone).use { client =>
+      // each step that could hang fails on its own, saying which, rather than the test as a whole
+      closedWithin(refusing, "the server").use { port =>
+        val client = RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(50.millis, 800.millis), cluster = ClusterMode.Standalone)
+        closedWithin(client, "the client").use { client =>
           // sends keep coming, as each connection is opened for one
-          (client.send(get[String]("k"), 1.second).attempt >> IO.sleep(10.millis)).foreverM.timeoutTo(4500.millis, IO.unit)
+          (client.send(get[String]("k"), 1.second).attempt >> IO.sleep(10.millis)).foreverM
+            .timeoutTo(4500.millis, IO.unit)
+            .timeoutAndForget(15.seconds)
+            .adaptError { case _: TimeoutException => new AssertionError("the sends didn't stop within 15 seconds") }
         } >> came.get.map { times =>
           val gaps = times.zip(times.drop(1)).map { case (a, b) => b - a }
           assert(gaps.size >= 5, s"only ${times.size} connections")
@@ -202,6 +208,16 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
       }
     }
   }
+
+  // the resource, whose closing fails, saying what didn't close, instead of hanging
+  private def closedWithin[A](resource: Resource[IO, A], what: String): Resource[IO, A] =
+    Resource
+      .make(resource.allocated) { case (_, close) =>
+        close.timeoutAndForget(10.seconds).adaptError { case _: TimeoutException =>
+          new AssertionError(s"$what didn't close within 10 seconds")
+        }
+      }
+      .map(_._1)
 
   // sends every 20 milliseconds until one is answered
   private def untilBack(client: RedisClient[IO]): IO[Option[String]] =

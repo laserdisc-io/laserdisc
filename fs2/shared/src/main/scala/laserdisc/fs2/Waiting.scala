@@ -60,31 +60,32 @@ private[fs2] final class Waiting[F[_]] private (state: Ref[F, Waiting.State[F]],
         }
     }
 
-  // takes the queued batches to send, waiting for one
+  // takes the queued batches to send, waiting for one. Their chunk is made after taking them, as making it while taking would make it again
+  // each time an offer gets in first
   def takeQueued: F[Chunk[Batch[F]]] =
-    whenQueued(s => s.copy(queued = Queue.empty, size = 0, taken = Chunk.from(s.queued), room = Nil) -> Chunk.from(s.queued))
+    whenQueued(s => s.copy(queued = Queue.empty, size = 0, taken = s.queued, room = Nil) -> s.queued).map(Chunk.from(_))
 
   // takes the batches to send again, if any
-  def takeAgain: F[Chunk[Batch[F]]] = state.modify(s => s.copy(again = Chunk.empty, taken = s.again) -> s.again)
+  def takeAgain: F[Chunk[Batch[F]]] = state.modify(s => s.copy(again = Queue.empty, taken = s.again) -> s.again).map(Chunk.from(_))
 
   // the batches taken that weren't sent are to be sent again, after those already to be sent again: one that's claimed was sent, or its
   // caller gave up on it
   def giveBack: F[Unit] =
-    state.get.flatMap(_.taken.filterA(_.claim.free)).flatMap { free =>
-      state.update(s => s.copy(again = s.again ++ free, taken = Chunk.empty))
+    state.get.flatMap(s => Chunk.from(s.taken).filterA(_.claim.free)).flatMap { free =>
+      state.update(s => s.copy(again = s.again ++ free.iterator, taken = Queue.empty))
     }
 
   // takes the first batch queued, waiting for one, as the connection fails it
   def takeOne: F[Batch[F]] = whenQueued(s => s.copy(queued = s.queued.tail, size = s.size - 1, room = Nil) -> s.queued.head)
 
   // takes the batches to send again, as the connection fails them
-  def dropAgain: F[Chunk[Batch[F]]] = state.modify(s => s.copy(again = Chunk.empty) -> s.again)
+  def dropAgain: F[Chunk[Batch[F]]] = state.modify(s => s.copy(again = Queue.empty) -> s.again).map(Chunk.from(_))
 
   // takes the batches to send again and those queued, as the connection fails them
   def dropAll: F[Chunk[Batch[F]]] =
     state
-      .modify(s => s.copy(queued = Queue.empty, size = 0, again = Chunk.empty, room = Nil) -> ((s.again ++ Chunk.from(s.queued)) -> s.room))
-      .flatMap { case (dropped, room) => room.traverse_(_.complete(())).as(dropped) }
+      .modify(s => s.copy(queued = Queue.empty, size = 0, again = Queue.empty, room = Nil) -> ((s.again ++ s.queued) -> s.room))
+      .flatMap { case (dropped, room) => room.traverse_(_.complete(())).as(Chunk.from(dropped)) }
 
   // waits for something to send: a batch to send again, or one queued
   def anything: F[Unit] =
@@ -124,8 +125,8 @@ private[fs2] object Waiting {
   final case class State[F[_]](
       queued: Queue[Batch[F]],
       size: Int,
-      taken: Chunk[Batch[F]],
-      again: Chunk[Batch[F]],
+      taken: Queue[Batch[F]],
+      again: Queue[Batch[F]],
       taker: Option[Deferred[F, Unit]],
       room: List[Deferred[F, Unit]],
       armed: Long,
@@ -140,6 +141,6 @@ private[fs2] object Waiting {
 
   def apply[F[_]](capacity: Int)(implicit F: Concurrent[F]): F[Waiting[F]] =
     Deferred[F, Unit]
-      .flatMap(wake => Ref.of[F, State[F]](State(Queue.empty, 0, Chunk.empty, Chunk.empty, None, Nil, Long.MaxValue, Long.MaxValue, wake)))
+      .flatMap(wake => Ref.of[F, State[F]](State(Queue.empty, 0, Queue.empty, Queue.empty, None, Nil, Long.MaxValue, Long.MaxValue, wake)))
       .map(new Waiting(_, capacity))
 }

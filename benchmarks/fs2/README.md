@@ -30,6 +30,7 @@ These run without a server, only for laserdisc:
 | --- | --- |
 | `HandlerBench` | Sends per second through the client's handler alone, each answered at once |
 | `FloorBench` | Sends per second with 1, 16 or 256 callers, through the client's handler and queue to a fiber that answers them, against the same with Cats Effect alone |
+| `WireBench` | `GET`s per second with 1, 16 or 256 callers through the whole client, over a socket in memory that answers each command at once |
 
 ## Running them
 

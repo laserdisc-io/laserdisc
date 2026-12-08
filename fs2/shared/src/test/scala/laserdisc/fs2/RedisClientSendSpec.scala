@@ -297,6 +297,30 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     }
   }
 
+  test("commands written in place and joined with *: are sent together, more than 22 of them and each read as its own type") {
+    val echoing = FakeRedisServer((_, commands) => commands.map(c => if (name(c) == "SET") "+OK\r\n" else bulk(keyOf(c))))
+    // a GET written in place, and the reply it gets
+    def g(key: Key)    = get[String](key)
+    def r(key: String) = Right(Some(key))
+
+    echoing.use { port =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+        // format: off
+        client.send(set("a", 1) *: get[String]("b") *: EmptyTuple).assertEquals(Right(OK) *: Right(Some("b")) *: EmptyTuple) >>
+          client.send(
+            g("a") *: g("b") *: g("c") *: g("d") *: g("e") *: g("f") *: g("g") *: g("h") *:
+            g("i") *: g("j") *: g("k") *: g("l") *: g("m") *: g("n") *: g("o") *: g("p") *:
+            g("q") *: g("r") *: g("s") *: g("t") *: g("u") *: g("v") *: g("w") *: EmptyTuple
+          ).assertEquals(
+            r("a") *: r("b") *: r("c") *: r("d") *: r("e") *: r("f") *: r("g") *: r("h") *:
+            r("i") *: r("j") *: r("k") *: r("l") *: r("m") *: r("n") *: r("o") *: r("p") *:
+            r("q") *: r("r") *: r("s") *: r("t") *: r("u") *: r("v") *: r("w") *: EmptyTuple
+          )
+        // format: on
+      }
+    }
+  }
+
   test("a reader that throws fails only its own command, and the commands sent with it and after it still get their replies") {
     val thrown                                       = new IllegalStateException("thrown")
     implicit val throwing: Read[Bulk, Throwing.type] = Read.instance(_ => throw thrown)

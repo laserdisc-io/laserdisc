@@ -43,6 +43,20 @@ def setAndGet(client: RedisClient[IO]): IO[(Maybe[OK], Maybe[Option[PosInt]])] =
 Each result is a `Maybe[A]`, which is an `Either[Throwable, A]`: a `Left` if
 that command failed. See [Errors](#errors).
 
+For more than 22 commands, join them with `*:` and end with `EmptyTuple`:
+
+```scala mdoc:compile-only
+import cats.effect.IO
+
+import laserdisc.*
+import laserdisc.redis_8_10.*
+import laserdisc.auto.*
+import laserdisc.fs2.*
+
+def setAndGet(client: RedisClient[IO]): IO[Maybe[OK] *: Maybe[Option[PosInt]] *: EmptyTuple] =
+  client.send(set("a", 23) *: get[PosInt]("a") *: EmptyTuple)
+```
+
 ## Sending a list of commands
 
 When you know the commands only once your program runs, such as one for each

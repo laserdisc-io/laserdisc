@@ -219,22 +219,24 @@ package object fs2 extends LowerPriorityClientOps {
       override private[fs2] final def resultsFrom(replies: Int => Maybe[Any], n: Int): EmptyTuple = EmptyTuple
     }
 
-  implicit final def consRedisHandler[F[_], A, T <: Tuple, LT <: Tuple](
+  // any command, typed as a Protocol or as what built it, such as a Protocol.Single, as in a tuple written with *:
+  implicit final def consRedisHandler[F[_], P, A, T <: Tuple, LT <: Tuple](
       implicit F: Temporal[F],
+      isProtocol: P <:< Protocol[A],
       T: TupleRedisHandler.Aux[F, T, LT]
-  ): TupleRedisHandler.Aux[F, Protocol[A] *: T, Maybe[A] *: LT] =
-    new TupleRedisHandler[F, Protocol[A] *: T] {
+  ): TupleRedisHandler.Aux[F, P *: T, Maybe[A] *: LT] =
+    new TupleRedisHandler[F, P *: T] {
       override final type LOut = Maybe[A] *: LT
       override private[fs2] final val count: Int = T.count + 1
       override private[fs2] final def requestsOf(
-          in: Protocol[A] *: T,
+          in: P *: T,
           answers: Answers[F],
           n: Int,
           into: mutable.Builder[Request[F], Vector[Request[F]]]
       ): Unit =
         in match {
           case protocol *: rest =>
-            into += Request(protocol, (reply: Maybe[A]) => answers.answer(n, reply))
+            into += Request(isProtocol(protocol), (reply: Maybe[A]) => answers.answer(n, reply))
             T.requestsOf(rest, answers, n + 1, into)
         }
       override private[fs2] final def resultsFrom(replies: Int => Maybe[Any], n: Int): LOut =

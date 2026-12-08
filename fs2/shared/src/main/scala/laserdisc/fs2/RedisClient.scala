@@ -787,7 +787,8 @@ object RedisClient {
                   }
 
                 // the connection keeps its sends' time: its timer sleeps until the earliest deadline of the batches it hasn't sent and of
-                // those in flight, then expires each whose time is up, wherever it is. One offered due before the timer's deadline wakes it
+                // those in flight, then expires each whose time is up, wherever it is. One offered due before the timer's deadline wakes it.
+                // With none, or none before the longest timer, it only waits to be woken
                 val timer: F[Unit] =
                   Deferred[F, Unit].flatMap { wake =>
                     (queue.look(wake), inFlight.get, Temporal[F].monotonic).flatMapN { (unsent, sent, now) =>
@@ -801,11 +802,7 @@ object RedisClient {
                             else (batch :: overdue)                                 -> earliest
                         }
                       overdue.reverse.traverse_(_.expire.attempt.void) >> queue.arm(earliest).flatMap { at =>
-                        if (at == Long.MaxValue) wake.get
-                        else
-                          Temporal[F].monotonic.flatMap { later =>
-                            Temporal[F].race(Temporal[F].sleep((at - later.toNanos).max(0L).nanos), wake.get).void
-                          }
+                        Temporal[F].monotonic.flatMap(later => within(wake.get, (at - later.toNanos).max(0L).nanos, Temporal[F].unit))
                       }
                     }
                   }.foreverM

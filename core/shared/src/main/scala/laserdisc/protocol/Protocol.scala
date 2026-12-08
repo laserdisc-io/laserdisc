@@ -22,8 +22,6 @@
 package laserdisc
 package protocol
 
-import scala.annotation.nowarn
-
 /** A command, or a transaction of commands, to send with a client, whose reply is read as an `A`. A version's import, such as
   * `laserdisc.redis_8_10`, has its commands
   */
@@ -231,12 +229,12 @@ object Protocol {
     * when a watched key changed and nothing ran, and otherwise as a tuple of each command's result. It needs RESP3 when one of its commands
     * does.
     */
-  final def multi[In <: NonEmptyTuple, Out <: Tuple, N <: RESPVersion](in: In)(
+  final def multi[In <: NonEmptyTuple, Out <: Tuple](in: In)(
       implicit M: MultiResults.Aux[In, Out],
-      @nowarn needs: TransactionNeeds.Aux[In, N]
-  ): Multi[Option[Out]] { type Needs = N } =
+      needs: TransactionNeeds[In]
+  ): Multi[Option[Out]] { type Needs = needs.Needs } =
     new Multi[Option[Out]] {
-      override type Needs = N
+      override type Needs = needs.Needs
       override final val protocols: List[Single[Any]] = M.protocols(in)
 
       private def decodeExec(resp: RESP, version: RESPVersion): Maybe[Option[Out]] = resp match {

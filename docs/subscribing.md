@@ -8,10 +8,7 @@ including `publish`.
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 val channels = OneOrMoreKeys.unsafeFrom(List(Key("orders")))
 
@@ -38,7 +35,7 @@ the stream goes on.
 | `ssubscribe[A](channels)` | `ShardMessage(channel, value)` | Redis 7.0 and later, every Valkey, Dragonfly |
 | `monitor` | `MonitorEvent(time, db, client, command)` | Every server |
 
-To name these types, as in a `case`, import `laserdisc.protocol.Feed.*`.
+The version's import gives these types too, to name them, as in a `case`.
 
 Shard channels, for `ssubscribe`, live on one node of a cluster, and those of
 one subscription must be in one slot. Connect to any node: the subscriber goes
@@ -73,10 +70,7 @@ if there's one:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 val channels = OneOrMoreKeys.unsafeFrom(List(Key("orders")))
 
@@ -90,10 +84,7 @@ For TLS, start from `withTls`, with a `Tls` as for the [client](client.md):
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 val channels = OneOrMoreKeys.unsafeFrom(List(Key("orders")))
 
@@ -112,11 +103,7 @@ goes on:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
-import laserdisc.protocol.Feed.Unreadable
 
 val channels = OneOrMoreKeys.unsafeFrom(List(Key("orders")))
 
@@ -153,10 +140,7 @@ local cache of it. On a [client speaking RESP3](client.md#resp2-and-resp3):
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.fs2.*
-import laserdisc.protocol.Feed.Invalidation
 
 // forget drops keys from your cache, and forgetAll empties it
 def track(redisClient: RedisClient3[IO], forget: Seq[Key] => IO[Unit], forgetAll: IO[Unit]): IO[Unit] =
@@ -192,11 +176,7 @@ A client speaking RESP2 gets the notices on a subscriber:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
-import laserdisc.protocol.Feed.Invalidation
 
 // forget drops keys from your cache, and forgetAll empties it
 def track(redisClient: RedisClient[IO], forget: Seq[Key] => IO[Unit], forgetAll: IO[Unit]): IO[Unit] =

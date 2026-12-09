@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 import laserdisc.protocol.KeyP.TTLResponse
 import laserdisc.protocol.StringP.{Bit, LcsMatch, LcsRange}
 
@@ -85,7 +85,7 @@ final class RedisStringClientSpec extends StringClientSpec(LiveServers.port(6379
 
 final class KeyDbStringClientSpec extends StringClientSpec(LiveServers.port(6380), "keyDb") {
   test("a keyDb client compares strings with STRALGO") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import stringtypes.strAlgoInput
 
     send(del("s:a1", "s:a2"))
@@ -156,7 +156,7 @@ abstract class StringClientSpec(p: Port, dest: String, stringsOf: laserdisc.prot
   }
 
   test(s"a $dest client writes a value as its bytes, even ones that aren't UTF-8, and reads them back as they are") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     val binary = Bulk(scodec.bits.ByteVector(0xff, 0x80, 0x00))
 
     assertEquals(send(set("s:bin", binary)), OK)
@@ -166,7 +166,7 @@ abstract class StringClientSpec(p: Port, dest: String, stringsOf: laserdisc.prot
   }
 
   test(s"a $dest client reads, writes and increments numbers in a string with BITFIELD") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("s:f"))
     val bf = stringtypes.bitfield
@@ -182,7 +182,7 @@ abstract class StringClientSpec(p: Port, dest: String, stringsOf: laserdisc.prot
   }
 
   test(s"a $dest client reads keys that may be missing with mget") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("s:m1", "s:m2"))
     send(set("s:m1", 1))
@@ -192,7 +192,7 @@ abstract class StringClientSpec(p: Port, dest: String, stringsOf: laserdisc.prot
   }
 
   test(s"a $dest client appends, counts up and down and works on parts of a string") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("s:a", "s:n", "s:f", "s:r", "s:b", "s:d"))
     assertEquals(send(append("s:a", "foo")).value, 3)
@@ -218,7 +218,7 @@ abstract class StringClientSpec(p: Port, dest: String, stringsOf: laserdisc.prot
   }
 
   test(s"a $dest client sets only what is missing, and sets with an expiry") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("s:nx", "s:mx", "s:ex", "s:px"))
     assert(send(setnx("s:nx", 1)))

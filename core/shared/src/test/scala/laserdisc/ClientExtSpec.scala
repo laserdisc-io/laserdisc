@@ -23,7 +23,7 @@ package laserdisc
 
 import scala.annotation.nowarn
 
-import laserdisc.auto.*
+import laserdisc.literals.*
 import laserdisc.redis_6_2.*
 
 import scala.concurrent.duration.*

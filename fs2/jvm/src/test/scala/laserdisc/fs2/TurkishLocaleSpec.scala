@@ -23,7 +23,7 @@ package laserdisc
 package fs2
 
 import cats.effect.IO
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 import laserdisc.protocol.RESPRead
 import munit.CatsEffectSuite
 

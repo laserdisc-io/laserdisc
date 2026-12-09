@@ -23,8 +23,8 @@ package laserdisc
 package fs2
 
 import cats.effect.IO
-import laserdisc.redis_6_2.*
-import laserdisc.auto.*
+import commandsOf.redis_6_2.*
+import laserdisc.fs2.literals.*
 import laserdisc.fs2.FakeRedisServer.*
 import laserdisc.protocol.Feed.Invalidation
 import munit.CatsEffectSuite

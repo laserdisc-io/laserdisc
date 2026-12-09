@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisSortedSetClientSpec extends SortedSetClientSpec(LiveServers.port(6379), "redis") {
   since[Redis7_2]("a redis client counts, pops and ranks") { v =>
@@ -79,7 +79,7 @@ abstract class SortedSetClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
     client.send(protocol).unsafeRunSync()(using runtime).fold(e => fail(s"$dest replied with an error: ${e.getMessage}", e), identity)
 
   test(s"a $dest client reads infinite scores") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("ss:inf"))
     send(zadd("ss:inf", "top", Double.PositiveInfinity, "bottom", Double.NegativeInfinity))
@@ -91,7 +91,7 @@ abstract class SortedSetClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
   }
 
   test(s"a $dest client adds with INCR, NX, XX, GT and LT") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("ss:a"))
     assertEquals(send(zadd("ss:a", "x", 1.0, "y", 2.0)).value, 2)
@@ -105,7 +105,7 @@ abstract class SortedSetClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
   }
 
   test(s"a $dest client pops by score") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("ss:b"))
     send(zadd("ss:b", "a", 1.0, "b", 2.0, "c", 3.0))
@@ -120,7 +120,7 @@ abstract class SortedSetClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
   }
 
   test(s"a $dest client reads ranges of scores and of names with one ZRANGE") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import sortedsettypes.{lexrange, scorerange}
 
     send(del("ss:r", "ss:rl"))
@@ -146,7 +146,7 @@ abstract class SortedSetClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
   }
 
   test(s"a $dest client reads ranges with scores, and combines and stores sorted sets") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("ss:x", "ss:y", "ss:z", "ss:l"))
     send(zadd("ss:x", "a", 1.0, "b", 2.0, "c", 3.0))
@@ -182,7 +182,7 @@ abstract class SortedSetClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
   }
 
   test(s"a $dest client counts, ranks, increments and removes") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import sortedsettypes.{flag, lexrange, scorerange}
 
     send(del("ss:c", "ss:n"))
@@ -226,7 +226,7 @@ abstract class SortedSetClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
   }
 
   test(s"a $dest client stores combined sorted sets with weights and an aggregate") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import sortedsettypes.aggregate
 
     send(del("ss:p", "ss:q", "ss:d"))

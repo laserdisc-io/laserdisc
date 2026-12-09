@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisSetClientSpec extends SetClientSpec(LiveServers.port(6379), "redis") {
   since[Redis7_0]("a redis client counts intersections") { v =>
@@ -79,7 +79,7 @@ abstract class SetClientSpec(p: Port, dest: String, setsOf: laserdisc.protocol.S
     client.send(protocol).unsafeRunSync()(using runtime).fold(e => fail(s"$dest replied with an error: ${e.getMessage}", e), identity)
 
   test(s"a $dest client checks several members at once and pops from a missing set") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("s:m", "s:none"))
     send(sadd("s:m", OneOrMore.unsafeFrom(List("a", "b"))))
@@ -91,7 +91,7 @@ abstract class SetClientSpec(p: Port, dest: String, setsOf: laserdisc.protocol.S
   }
 
   test(s"a $dest client adds, moves, removes and combines members") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("s:x", "s:y", "s:d", "s:e"))
     assertEquals(send(scard("s:x")), None)

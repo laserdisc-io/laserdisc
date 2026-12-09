@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import laserdisc.auto.*
+import laserdisc.literals.*
 
 /** Each command taking its items as separate arguments sends what it sends given the same items in a list */
 final class VarargsSpec extends BaseSpec {

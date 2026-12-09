@@ -323,9 +323,8 @@ lazy val core = laserdiscCrossModule("core", CrossType.Full)
   .jvmSettings(
     javaOptions += "-Djava.net.preferIPv4Stack=true",
     initialCommands := s"""
-      |import laserdisc.*
-      |import laserdisc.auto.*
-      |import laserdisc.redis_8_10.*
+      |object redis_8_10 extends laserdisc.Redis8_10 with laserdisc.Replies8_10 with laserdisc.CoreExports
+      |import redis_8_10.*
       |""".stripMargin
   )
 

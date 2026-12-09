@@ -24,9 +24,9 @@ package fs2
 
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 import laserdisc.protocol.Feed.Message
-import laserdisc.redis_8_10.*
+import commandsOf.redis_8_10.*
 import munit.CatsEffectSuite
 
 import scala.concurrent.duration.*

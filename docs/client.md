@@ -11,9 +11,7 @@ you use it and closes when you're done:
 ```scala mdoc:compile-only
 import cats.effect.{IO, Resource}
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] = RedisClient[IO].to("localhost", 6379)
 ```
@@ -31,10 +29,7 @@ per command, in the same order:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 def setAndGet(client: RedisClient[IO]): IO[(Maybe[OK], Maybe[Option[PosInt]])] =
   client.send(set("a", 23), get[PosInt]("a"))
@@ -48,10 +43,7 @@ For more than 22 commands, join them with `*:` and end with `EmptyTuple`:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 def setAndGet(client: RedisClient[IO]): IO[Maybe[OK] *: Maybe[Option[PosInt]] *: EmptyTuple] =
   client.send(set("a", 23) *: get[PosInt]("a") *: EmptyTuple)
@@ -65,9 +57,7 @@ key of a list, build them with `Protocols` and send them together:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.fs2.*
 
 def getAll(client: RedisClient[IO], keys: List[Key]): IO[List[Maybe[Option[String]]]] =
   client.send(Protocols.traverse(keys)(key => Protocols(get[String](key))))
@@ -90,10 +80,7 @@ the commands:
 import cats.effect.IO
 import scala.concurrent.duration.*
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 def quickGet(client: RedisClient[IO]): IO[Maybe[Option[String]]] =
   client.send(get[String]("a"), 2.seconds)
@@ -137,9 +124,7 @@ such as [tracking keys](subscribing.md#knowing-when-keys-change).
 ```scala mdoc:compile-only
 import cats.effect.{IO, Resource}
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient3[IO]] = RedisClient.resp3[IO].to("localhost", 6379)
 ```
@@ -168,9 +153,7 @@ Pass `credentials` for a password, and `database` for a database other than 0:
 ```scala mdoc:compile-only
 import cats.effect.{IO, Resource}
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] =
   RedisClient[IO].to("localhost", 6379, credentials = Some(Credentials("app", "secret")), database = Some(DbIndex(2)))
@@ -181,8 +164,7 @@ User names and passwords are `Key`s, strings that can't be empty. To turn a
 `String` into one, use `Key.from`, which gives a `Left` if it's empty:
 
 ```scala mdoc:compile-only
-import laserdisc.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 def credentials(user: String, password: String): Either[String, Credentials] =
   for {
@@ -205,9 +187,7 @@ Pass `tls`. `Tls.system` trusts what your system trusts, as for a hosted Redis:
 ```scala mdoc:compile-only
 import cats.effect.{IO, Resource}
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] =
   Tls.system[IO].flatMap(tls => RedisClient[IO].to("redis.example.com", 6380, tls = Some(tls)))
@@ -225,9 +205,7 @@ import cats.effect.{IO, Resource}
 import fs2.io.file.Path
 import fs2.io.net.Network
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] =
   Resource
@@ -255,9 +233,7 @@ connection with commands waiting:
 import cats.data.NonEmptySet
 import cats.effect.{IO, Resource}
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] =
   RedisClient[IO].toNodes(NonEmptySet.of(RedisAddress("redis-1", 6379), RedisAddress("redis-2", 6379)))
@@ -302,9 +278,7 @@ Some commands are meant for every node, such as `DBSIZE`, `KEYS`, `FLUSHALL`,
 import cats.effect.IO
 import cats.syntax.all.*
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.fs2.*
 
 def keysOnEachPrimary(client: RedisClient[IO]): IO[List[Maybe[NonNegLong]]] =
   client.primaries.flatMap(_.traverse(primary => client.node(primary).send(dbsize)))
@@ -344,9 +318,7 @@ commands fail at once with `ServerUnavailable`. To wait differently, pass a
 import cats.effect.{IO, Resource}
 import scala.concurrent.duration.*
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val patient: Resource[IO, RedisClient[IO]] =
   RedisClient[IO].to("localhost", 6379, reconnect = Reconnect(500.millis, 30.seconds))
@@ -362,9 +334,7 @@ Connecting gives up after 10 seconds, and commands then fail with
 import cats.effect.{IO, Resource}
 import scala.concurrent.duration.*
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] = RedisClient[IO].to("localhost", 6379, connectTimeout = 2.seconds)
 ```
@@ -385,10 +355,7 @@ loops: `scanAll`, `hscanAll`, `hscannovaluesAll`, `sscanAll`, `zscanAll`,
 import cats.effect.IO
 import fs2.Stream
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 def userKeys(client: RedisClient[IO]): Stream[IO, Key] =
   client.stream(scanAll("user:*"))
@@ -403,7 +370,6 @@ do with the reply: its values, and where to go next, or `None` to stop. This
 one reads a list 100 items at a time:
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
 
 def wholeList(key: Key): Loop[String] =
@@ -420,10 +386,7 @@ wait is added to the timeout, so `blpop` with 30 seconds can take up to 50:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 val jobs = OneOrMoreKeys.unsafeFrom(List(Key("jobs")))
 
@@ -451,10 +414,7 @@ command at a time, so it's for one caller. It sends other commands too:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 val jobs = OneOrMoreKeys.unsafeFrom(List(Key("jobs")))
 

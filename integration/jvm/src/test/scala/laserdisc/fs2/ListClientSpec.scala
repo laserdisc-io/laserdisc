@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisListClientSpec extends ListClientSpec(LiveServers.port(6379), "redis") {
   since[Redis8_10]("a redis client moves several values at once") { v =>
@@ -71,7 +71,7 @@ abstract class ListClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
     client.send(protocol).unsafeRunSync()(using runtime).fold(e => fail(s"$dest replied with an error: ${e.getMessage}", e), identity)
 
   test(s"a $dest client pops several values, moves them and finds their positions") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import listtypes.*
 
     send(del("l:x", "l:y", "l:none"))
@@ -96,7 +96,7 @@ abstract class ListClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
   }
 
   test(s"a $dest client inserts before or after a value, and reads the reply when there's no such value or no list") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import listtypes.*
 
     send(del("l:i", "l:none"))
@@ -108,7 +108,7 @@ abstract class ListClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
   }
 
   test(s"a $dest client pops from the first list that has an element with blpop") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("l:b1", "l:b2"))
     send(rpush("l:b2", OneOrMore.unsafeFrom(List("x"))))
@@ -117,7 +117,7 @@ abstract class ListClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
   }
 
   test(s"a $dest client gets None when blmove or brpoplpush time out with nothing to move") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import listtypes.*
 
     send(del("l:t1", "l:t2"))
@@ -126,7 +126,7 @@ abstract class ListClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
   }
 
   test(s"a $dest client reads nothing to pop with a count, whichever null the server replies with") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("l:none"))
     assertEquals(send(lpop[String]("l:none", 1)), None)

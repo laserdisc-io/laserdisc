@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisInspectionClientSpec extends InspectionClientSpec(LiveServers.port(6379), "redis") {
   since[Redis7_0]("a redis client reads histograms and lists commands") { v =>

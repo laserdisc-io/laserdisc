@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import laserdisc.auto.*
+import laserdisc.literals.*
 
 /** The optional arguments of the commands with the most combinations of them, sent where the servers' documentation says they go */
 final class CommandOptionsSpec extends BaseSpec {

@@ -21,15 +21,16 @@
 
 package laserdisc
 
-import eu.timepit.refined.api.{RefType, Refined, Validate}
-import eu.timepit.refined.macros.RefineMacro
+import io.github.iltotore.iron.Constraint
 
-object auto {
-  implicit def autoUnwrap[F[_, _], T](tp: F[T, ?])(implicit rt: RefType[F]): T =
-    rt.unwrap(tp)
+import scala.language.implicitConversions
 
-  implicit def autoRefine[T, P](t: T)(
-      implicit rt: RefType[Refined],
-      v: Validate[T, P]
-  ): Refined[T, P] = macro RefineMacro.impl[Refined, T, P]
+/** Literals given where checked values are expected, as in `get("a")` for a `Key`, checked when your code compiles. A version's import,
+  * like `import laserdisc.redis_8_10.*`, gives them
+  */
+trait Literals {
+  inline implicit final def autoRefine[A, C, T](inline a: A)(
+      using m: RefinedTypeOps.Mirror[T] { type BaseType = A; type ConstraintType = C },
+      inline c: Constraint[A, C]
+  ): T = io.github.iltotore.iron.autoRefine[A, C](a).asInstanceOf[T]
 }

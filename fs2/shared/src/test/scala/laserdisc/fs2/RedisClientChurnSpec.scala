@@ -26,8 +26,8 @@ import _root_.fs2.Stream
 import cats.effect.IO
 import cats.syntax.all.*
 import laserdisc.fs2.FakeRedisServer.*
-import laserdisc.redis_6_2.*
-import laserdisc.auto.*
+import commandsOf.redis_6_2.*
+import laserdisc.fs2.literals.*
 import munit.CatsEffectSuite
 
 import scala.concurrent.duration.*

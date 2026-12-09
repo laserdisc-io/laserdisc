@@ -11,7 +11,7 @@ Types such as `Key` and `PosInt` come from
 `.value` work on both. Write types of your own like these with refined on Scala
 2, and with Iron on Scala 3.
 
-The examples use `*` imports, such as `import laserdisc.*`. On Scala 2, add
+The examples use `*` imports, such as `import laserdisc.redis_8_10.*`. On Scala 2, add
 `scalacOptions += "-Xsource:3"`, or write `_` instead. On Scala 2.12, also add
 `"-Ypartial-unification"`.
 

@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisScriptingClientSpec extends ScriptingClientSpec(LiveServers.port(6379), "redis") {
   since[Redis7_0]("a redis client loads, calls and lists functions")(v => functions(v))
@@ -50,7 +50,7 @@ abstract class ScriptingClientSpec(p: Port, dest: String) extends LaserdiscFs2Su
   private val args       = OneOrMore.unsafeFrom(List[Value](1, "two", 3.5))
 
   test(s"a $dest client runs scripts with keys and arguments, and caches them") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     val counts = "return #KEYS .. ' ' .. #ARGV"
     assertEquals(send(eval[Bulk, String](counts)), "0 0")

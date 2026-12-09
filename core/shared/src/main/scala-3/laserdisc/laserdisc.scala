@@ -71,7 +71,7 @@ trait RefinedTypeOps[A, C](using C: RuntimeConstraint[A, C]) {
 }
 object RefinedTypeOps {
 
-  // what a checked type is made of, for auto.autoRefine to find
+  // what a checked type is made of, for Literals.autoRefine to find
   trait Mirror[T] {
     type BaseType
     type ConstraintType

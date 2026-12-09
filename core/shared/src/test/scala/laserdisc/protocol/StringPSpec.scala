@@ -25,7 +25,7 @@ package protocol
 import org.scalacheck.Prop.forAll
 
 final class StringPSpec extends BaseSpec with StringP {
-  import laserdisc.auto.*
+  import laserdisc.literals.*
 
   test("The String protocol sends a Bulk value as its bytes, even ones that aren't UTF-8, through Show and through Value") {
     val binary                                             = Bulk(scodec.bits.ByteVector(0xff, 0x80))

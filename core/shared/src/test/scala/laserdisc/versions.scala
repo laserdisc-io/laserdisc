@@ -21,15 +21,38 @@
 
 package laserdisc
 
-import io.github.iltotore.iron.Constraint
+// each version's commands, for core's tests, as the version's imports are in the fs2 module, with its clients
+object dragonfly_2_0 extends Dragonfly2_0 with RepliesDragonfly2_0
 
-import scala.language.implicitConversions
+object redis_6_2 extends Redis6_2 with Replies6_2
 
-object auto {
+object redis_7_0 extends Redis7_0 with Replies7_0
 
-  /** Lets a literal be given where a checked type is expected, as in `val k: Key = "foo"`, checking it when your code compiles */
-  inline implicit def autoRefine[A, C, T](inline a: A)(
-      using m: RefinedTypeOps.Mirror[T] { type BaseType = A; type ConstraintType = C },
-      inline c: Constraint[A, C]
-  ): T = io.github.iltotore.iron.autoRefine[A, C](a).asInstanceOf[T]
-}
+object redis_7_2 extends Redis7_2 with Replies7_2
+
+object redis_7_4 extends Redis7_4 with Replies7_2
+
+object redis_8_0 extends Redis8_0 with Replies7_2
+
+object redis_8_2 extends Redis8_2 with Replies7_2
+
+object redis_8_4 extends Redis8_4 with Replies7_2
+
+object redis_8_6 extends Redis8_6 with Replies7_2
+
+object redis_8_8 extends Redis8_8 with Replies7_2
+
+object redis_8_10 extends Redis8_10 with Replies8_10
+
+object valkey_7_2 extends Valkey7_2 with Replies7_2
+
+object valkey_8_0 extends Valkey8_0 with Replies7_2
+
+object valkey_8_1 extends Valkey8_1 with Replies7_2
+
+object valkey_9_0 extends Valkey9_0 with Replies7_2
+
+object valkey_9_1 extends Valkey9_1 with RepliesValkey9_1
+
+// literals checked when the tests compile, as a version's import gives them
+object literals extends Literals

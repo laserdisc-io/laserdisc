@@ -4,9 +4,7 @@ A command is a `Protocol[A]`, where `A` is the type of its reply. Building one
 sends nothing: you send it with a [client](client.md).
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
 
 val setA: Protocol[OK]             = set("a", 23)
 val getA: Protocol[Option[PosInt]] = get[PosInt]("a")
@@ -67,8 +65,8 @@ Keys and other names are sent as UTF-8 text, so a `Key` can't hold half a
 character. A name that isn't valid UTF-8, written by another client, is read
 with those bytes replaced, so it can't be used to reach that key again.
 
-With `laserdisc.auto.*` imported, you can pass literals directly. They're
-checked when your code compiles, so this doesn't compile:
+You can pass literals directly. They're checked when your code compiles, so
+this doesn't compile:
 
 ```scala
 set("", 23) // doesn't compile: a key can't be empty
@@ -78,7 +76,7 @@ For values only known when your program runs, use `from`, which gives an
 `Either` with an error message on the left:
 
 ```scala mdoc:compile-only
-import laserdisc.*
+import laserdisc.redis_8_10.*
 
 def keyOf(name: String): Either[String, Key] = Key.from(name)
 ```
@@ -90,9 +88,7 @@ A command's options are in its family's `types` object, such as `stringtypes`
 for strings or `servertypes` for the server:
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
 
 // SET a 2 IFEQ 1: set a to 2 only if its value is 1
 val setIfOne = set("a", 2, stringtypes.ifEq(1))
@@ -112,9 +108,7 @@ the import:
 For example, with a selector:
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
 
 // ACL SETUSER app on >secret ~app:* +get +set ("~logs:*" "+xadd"): app reads and writes its keys, and may also add to its logs
 val app = acl.setuser(
@@ -151,9 +145,7 @@ To store values of your own types, give a `Show` to write them and a `Read` to
 read them back:
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
 
 final case class UserId(value: Long)
 
@@ -171,7 +163,7 @@ another type is read. `Show.instance` writes it as any text you like.
 doesn't fit:
 
 ```scala mdoc:compile-only
-import laserdisc.*
+import laserdisc.redis_8_10.*
 
 final case class Score(points: Long)
 
@@ -190,7 +182,7 @@ To send a command LaserDisc doesn't have, such as a module's, build it with
 it as:
 
 ```scala mdoc:compile-only
-import laserdisc.*
+import laserdisc.redis_8_10.*
 
 // KeyDB's EXPIREMEMBER: the member old of the set tags expires in 10 seconds, with 1 if it was there to expire
 val expireMember: Protocol[Long] = Protocol("EXPIREMEMBER", "tags" *: "old" *: 10 *: EmptyTuple).as[Num, Long]
@@ -203,7 +195,7 @@ way, unless the command replies differently under RESP3. Then give the RESP3
 kind with `whenRESP3`:
 
 ```scala mdoc:compile-only
-import laserdisc.*
+import laserdisc.redis_8_10.*
 
 // pairs under RESP2, and a map under RESP3
 val config: Protocol[Map[String, String]] =
@@ -224,9 +216,7 @@ You can store a case class in a hash, a field for each of its fields, and read
 it back:
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
 
 final case class User(name: String, age: Int, email: Option[String])
 
@@ -248,9 +238,7 @@ pairs, like `hgetall[Seq[(Key, Int)]]`.
 field that may be missing: any other missing field is an error naming it:
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
 
 val profile: Protocol[(Int, Option[String])] = hmget[Int, Option[String]]("user:1", "age", "email")
 ```
@@ -259,7 +247,6 @@ When the fields are in a list, pass them as `OneOrMoreKeys` and give the types
 as a tuple:
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
 
 val fields  = OneOrMoreKeys.unsafeFrom(List(Key("age"), Key("email")))
@@ -277,7 +264,6 @@ the script's `KEYS` and `ARGV`. Any value with a `Show`, such as a number or a
 string, can be an argument:
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
 
 val keys = OneOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
@@ -317,7 +303,6 @@ comes as a `Dbl`, and a table's nils as `NullReply`s. Give the RESP3 kind with
 `whenRESP3`, as for [commands of your own](#commands-of-your-own):
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
 
 val keys = OneOrMoreKeys.unsafeFrom(List(Key("a")))
@@ -336,10 +321,7 @@ You send it like any other command:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 def setAndIncrement(client: RedisClient[IO]): IO[Maybe[Option[(Maybe[OK], Maybe[Long])]]] =
   client.send(multi(set("a", 1), incr[Long]("a")))
@@ -372,9 +354,7 @@ If the connection closes between `watch` and `multi`, the watch is lost, and
 Each server and version has its own import, with only what that server has:
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.valkey_8_1.*
-import laserdisc.auto.*
 
 val setIfOne = set("a", 2, stringtypes.ifEq(1))
 ```

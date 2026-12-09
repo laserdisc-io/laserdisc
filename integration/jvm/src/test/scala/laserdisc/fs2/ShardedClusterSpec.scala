@@ -24,7 +24,7 @@ package fs2
 
 import cats.effect.IO
 import cats.syntax.all.*
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 import scala.annotation.tailrec
 import scala.concurrent.duration.*

@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 import laserdisc.protocol.ServerP.{ConnectedClients, InfoSection, InfoSectionKey}
 
 final class RedisServerClientSpec extends ServerClientSpec(LiveServers.port(6379), "redis") {
@@ -162,7 +162,7 @@ abstract class ServerClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite
   }
 
   test(s"a $dest client reads the server's time") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     assert(send(time).timestamp.value > 0L)
   }

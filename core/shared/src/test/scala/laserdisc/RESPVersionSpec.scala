@@ -21,7 +21,7 @@
 
 package laserdisc
 
-import laserdisc.auto.*
+import laserdisc.literals.*
 import laserdisc.redis_6_2.*
 
 import scala.annotation.nowarn

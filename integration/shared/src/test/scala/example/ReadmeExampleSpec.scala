@@ -19,7 +19,7 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package laserdisc.fs2
+package example
 
 import munit.CatsEffectSuite
 import cats.effect.IO
@@ -35,10 +35,7 @@ final class ReadmeExampleSpec extends CatsEffectSuite {
 
   test("The readme example gives the expected output and logs when a LogWriter is in scope") {
 
-    import laserdisc.*
     import laserdisc.redis_8_10.*
-    import laserdisc.auto.*
-    import laserdisc.fs2.*
 
     def redisTest(implicit log: LogWriter[IO]): IO[Unit] =
       RedisClient[IO].to("localhost", 6379).use { client =>

@@ -25,7 +25,7 @@ package fs2
 import _root_.fs2.Stream
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 import laserdisc.protocol.{Feed, NullReply}
 import laserdisc.protocol.Feed.Message
 import munit.CatsEffectSuite

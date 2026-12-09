@@ -28,7 +28,7 @@ import _root_.fs2.io.net.ServerSocket
 import cats.effect.{Deferred, IO, Resource}
 import cats.syntax.all.*
 import com.comcast.ip4s
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 import java.nio.charset.StandardCharsets.UTF_8
 import scala.concurrent.duration.*

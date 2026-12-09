@@ -349,4 +349,42 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
       servedBy(ports(2))
     }
   }
+
+  test("a subscriber resubscribing goes on with a shard channel on the replica that took over from its primary, once the primary failed") {
+    assume(shards, "no shard channels")
+    ready
+    replicating(replica, ports(2))
+    servedBy(ports(2))
+    send(del("c"))
+    // c's slot goes to the third, whose replica takes it over
+    moveSlotOfC(toThird = true)
+    val subscribing = RedisSubscriber[IO].resubscribing.to("127.0.0.1", p, laserdisc.redis_7_0.ssubscribe[String](channel))
+    // published until a subscriber gets it, as the replica takes the subscription once it has taken over
+    lazy val publishing: IO[Unit] =
+      IO(send(laserdisc.redis_7_0.spublish("c", "z"))).flatMap {
+        case Right(n) if n.value > 0 => IO.unit
+        case _                       => IO.sleep(200.millis) >> publishing
+      }
+    val read = subscribing.use { messages =>
+      messages.take(2).compile.toList.start.flatMap { reading =>
+        // the third stops without answering, and its replica takes over at once, as in the client's test
+        IO.sleep(300.millis) >> IO(at(ports(2))(shutdown(protocol.ServerP.ShutdownFlag.nosave))) >>
+          IO(at(replica)(cluster.failover(cluster.clustertypes.ClusterFailoverMode.takeover))) >> publishing >> reading.joinWithNever
+      }
+    }
+    try
+      read.timeout(30.seconds).attempt.unsafeRunSync()(using runtime) match {
+        case Right(List(Left(protocol.Feed.Unreadable(SubscriptionInterrupted(_), protocol.NullReply)), message)) =>
+          assertEquals(message, Right(protocol.Feed.ShardMessage(Key("c"), "z")))
+        case other => fail(s"expected the interruption then z, got $other")
+      }
+    finally {
+      // the third, started again, follows the replica that took over, and takes over from it again, giving c's slot back to the second
+      replicating(ports(2), replica)
+      assertEquals(at(ports(2))(cluster.failover(cluster.clustertypes.ClusterFailoverMode.takeover)), Right(OK))
+      replicating(replica, ports(2))
+      servedBy(ports(2))
+      moveSlotOfC(toThird = false)
+    }
+  }
 }

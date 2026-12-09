@@ -127,6 +127,17 @@ final case class EveryNodeCommandRefused(command: String)
       false
     )
 
+/** A subscriber opened with `resubscribing` lost its subscription's connection, with `cause`, and subscribes again, giving this in its
+  * stream in place of the messages published until it has: they're lost
+  */
+final case class SubscriptionInterrupted(cause: Throwable)
+    extends RuntimeException(
+      s"The subscription's connection was lost, so messages published until it's back are lost: ${Reason.of(cause)}",
+      cause,
+      true,
+      false
+    )
+
 /** The subscription to the shard channel `channel` ended, as the cluster moved the channel's slot to another node: messages published since
   * may be lost. Opening the subscription again follows the cluster to that node, and a subscriber opened with `resubscribing` does it on
   * its own, giving this in its stream in place of what may have been lost

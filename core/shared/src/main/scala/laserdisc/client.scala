@@ -21,7 +21,7 @@
 
 package laserdisc
 
-import scala.annotation.implicitNotFound
+import scala.annotation.{implicitNotFound, nowarn}
 import scala.concurrent.duration.*
 
 trait ClientBase[F[_], Env] {
@@ -61,6 +61,24 @@ trait ClientBase[F[_], Env] {
       ev0: Supported[Speaks, protocolA1.type *: EmptyTuple],
       ev1: Handler.Aux[F, Env, Protocol[A1] *: EmptyTuple, Maybe[A1] *: EmptyTuple]
   ): F[Maybe[A1]] = send(protocolA1, defaultTimeout)
+
+  /** Sends the commands of `protocols` together, giving what's made of their replies, within `timeout`. The send fails with
+    * `RequestTimedOut` when the replies haven't all come within `timeout`
+    */
+  final def send[N, A](protocols: Protocols[N, A], timeout: FiniteDuration)(
+      implicit F: Functor[F],
+      @nowarn ev0: Protocols.Sendable[Speaks, N],
+      ev1: Handler.Aux[F, Env, Protocols[N, A] *: EmptyTuple, A *: EmptyTuple]
+  ): F[A] =
+    // what the commands need is checked by Sendable, so there's no proof to pass on
+    F.map(send(protocols *: EmptyTuple, timeout)(using Supported.trusted, ev1))(_.head)
+
+  /** Sends the commands of `protocols` together, within [[defaultTimeout]] */
+  final def send[N, A](protocols: Protocols[N, A])(
+      implicit F: Functor[F],
+      ev0: Protocols.Sendable[Speaks, N],
+      ev1: Handler.Aux[F, Env, Protocols[N, A] *: EmptyTuple, A *: EmptyTuple]
+  ): F[A] = send(protocols, defaultTimeout)
 
   /** Runs the loop, sending each of its commands once the previous reply is in, as a stream of the values they give. Each command has
     * `timeout`, as a `send` does

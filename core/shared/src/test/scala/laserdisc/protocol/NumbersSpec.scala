@@ -22,8 +22,6 @@
 package laserdisc
 package protocol
 
-import scodec.bits.BitVector
-
 final class NumbersSpec extends BaseSpec {
   test("a number reads as servers write it") {
     assertEquals(Read[Bulk, Long].read(Bulk("-42")), -42L)
@@ -41,9 +39,14 @@ final class NumbersSpec extends BaseSpec {
       .foreach(text => assert(Read[Bulk, Double].read(Bulk(text)).isLeft, text))
   }
 
-  test("a RESP number or length with a + fails to decode") {
-    assert(RESP.respCodec.decodeValue(BitVector(":+5\r\n".getBytes)).isFailure)
-    assert(RESP.respCodec.decodeValue(BitVector("$+1\r\na\r\n".getBytes)).isFailure)
-    assertEquals(RESP.respCodec.decodeValue(BitVector(":-5\r\n".getBytes)).toOption, Some(Num(-5L)))
+  test("a RESP number or length with a + fails to read") {
+    def read(reply: String): Either[Throwable, List[RESP]] = {
+      val bytes   = reply.getBytes
+      val replies = List.newBuilder[RESP]
+      scala.util.Try(new RESPReader().read(bytes, 0, bytes.length)(replies += _)).toEither.map(_ => replies.result())
+    }
+    assert(read(":+5\r\n").isLeft)
+    assert(read("$+1\r\na\r\n").isLeft)
+    assertEquals(read(":-5\r\n"), List(Num(-5L)))
   }
 }

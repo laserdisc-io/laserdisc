@@ -15,21 +15,21 @@ val V = new {
   val `discipline-munit`     = "2.0.0"
   val circe                  = "0.14.17"
   val fs2                    = "3.16.0"
-  val jedis                  = "3.10.0"
+  val glide                  = "2.6.0"
+  val jedis                  = "8.1.0"
+  val lettuce                = "7.9.0.RELEASE"
   val `log-effect`           = "0.20.0"
   val logback                = "1.6.8"
   val munit                  = "1.3.6"
   val `munit-cats-effect`    = "2.2.1"
   val `munit-scalacheck`     = "1.3.1"
+  val netty                  = "4.2.21.Final"
   val `parallel-collections` = "1.3.0"
   val redis4Cats             = "2.0.6"
+  val rediculous             = "0.6.0"
   val refined                = "0.11.4"
   val scalacheck             = "1.20.0"
-  val `scala-redis`          = "3.42"
   val `scodec-bits`          = "1.2.5"
-  val `scodec-core_scala2`   = "1.11.11"
-  val `scodec-core_scala3`   = "2.3.3"
-  val scredis                = "2.4.3"
   val shapeless              = "2.3.13"
   val iron                   = "3.4.1"
   val slf4j                  = "2.0.20"
@@ -310,10 +310,9 @@ lazy val core = laserdiscCrossModule("core", CrossType.Full)
     ),
     libraryDependencies ++= {
       if (tlIsScala3.value)
-        Seq("org.scodec" %%% "scodec-core" % V.`scodec-core_scala3`, "io.github.iltotore" %%% "iron" % V.iron)
+        Seq("io.github.iltotore" %%% "iron" % V.iron)
       else
         Seq(
-          "org.scodec"   %%% "scodec-core"        % V.`scodec-core_scala2`,
           "com.chuusai"  %%% "shapeless"          % V.shapeless,
           "eu.timepit"   %%% "refined"            % V.refined,
           "org.scala-lang" % "scala-reflect"      % scalaVersion.value,
@@ -351,10 +350,11 @@ lazy val fs2 = laserdiscCrossModule("fs2", CrossType.Full)
     libraryDependencies ++= Seq(
       "co.fs2"        %%% "fs2-core"          % V.fs2,
       "co.fs2"        %%% "fs2-io"            % V.fs2,
-      "co.fs2"        %%% "fs2-scodec"        % V.fs2,
       "io.laserdisc"  %%% "log-effect-fs2"    % V.`log-effect`,
       "org.typelevel" %%% "cats-core"         % V.cats,
       "org.typelevel" %%% "cats-effect"       % V.`cats-effect`,
+      "org.typelevel" %%% "cats-laws"         % V.cats                % Test,
+      "org.typelevel" %%% "discipline-munit"  % V.`discipline-munit`  % Test,
       "org.scalameta" %%% "munit"             % V.munit               % Test,
       "org.typelevel" %%% "munit-cats-effect" % V.`munit-cats-effect` % Test
     )
@@ -429,18 +429,44 @@ lazy val `fs2-bench` = project
   .enablePlugins(JmhPlugin, NoPublishPlugin)
   .settings(commonSettings)
   .settings(
+    // rediculous isn't published for 2.12, where its driver only says so
+    Compile / unmanagedSourceDirectories ++= {
+      if (scalaBinaryVersion.value == "2.12") Nil else Seq(sourceDirectory.value / "main" / "scala-2.13+")
+    },
+    libraryDependencies ++= {
+      if (scalaBinaryVersion.value == "2.12") Nil else Seq("io.chrisdavenport" %% "rediculous" % V.rediculous)
+    },
+    // Lettuce, and redis4cats through it, bring an older Netty, with known vulnerabilities: each of its modules is a direct dependency at a
+    // later one, which scanners that don't run sbt see too
     libraryDependencies ++= Seq(
-      "ch.qos.logback"       % "logback-classic" % V.logback,
-      ("com.github.scredis" %% "scredis"         % V.scredis)
-        .cross(CrossVersion.for3Use2_13)
-        .excludeAll("org.scala-lang.modules" % "scala-collection-compat_2.13"),
+      "io.netty" % "netty-buffer"                       % V.netty,
+      "io.netty" % "netty-codec-base"                   % V.netty,
+      "io.netty" % "netty-codec-dns"                    % V.netty,
+      "io.netty" % "netty-common"                       % V.netty,
+      "io.netty" % "netty-handler"                      % V.netty,
+      "io.netty" % "netty-resolver"                     % V.netty,
+      "io.netty" % "netty-resolver-dns"                 % V.netty,
+      "io.netty" % "netty-transport"                    % V.netty,
+      "io.netty" % "netty-transport-native-unix-common" % V.netty
+    ),
+    libraryDependencies ++= Seq(
+      "ch.qos.logback"          % "logback-classic"         % V.logback,
       "dev.profunktor"         %% "redis4cats-effects"      % V.redis4Cats,
-      ("net.debasishg"         %% "redisclient"             % V.`scala-redis`).cross(CrossVersion.for3Use2_13),
+      "dev.profunktor"         %% "redis4cats-streams"      % V.redis4Cats,
+      "io.lettuce"              % "lettuce-core"            % V.lettuce,
+      ("io.valkey"              % "valkey-glide"            % V.glide).classifier(glideClassifier),
       "org.slf4j"               % "slf4j-api"               % V.slf4j,
       "redis.clients"           % "jedis"                   % V.jedis,
       "org.scala-lang.modules" %% "scala-collection-compat" % V.`collection-compat`
     )
   )
+
+// GLIDE's jar holds its native library, one jar for each platform
+lazy val glideClassifier = {
+  val os   = sys.props("os.name").toLowerCase
+  val arch = if (Set("aarch64", "arm64")(sys.props("os.arch"))) "aarch_64" else "x86_64"
+  if (os.contains("mac")) s"osx-$arch" else if (os.contains("windows")) s"windows-$arch" else s"linux-$arch"
+}
 
 lazy val docs = project
   .in(file("site"))

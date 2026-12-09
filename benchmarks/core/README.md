@@ -7,10 +7,9 @@ commands, and reading replies from bytes.
 | --- | --- |
 | `ProtocolBenchStr` | Encoding a command with a few arguments, and decoding its simple string reply |
 | `ProtocolBenchArr` | Decoding array replies, with and without nils, nested, and as pairs |
-| `RESPBench` | Encoding and decoding each kind of reply |
-| `RESPFrameBench` | Finding where each reply ends in the bytes that arrive, including large ones |
+| `RESPBench` | Writing and reading a status, an error, a number and a long string |
+| `RESPReaderBench` | Reading replies from the bytes that arrive, at once or in chunks, with arrays nested up to five deep |
 | `RESPParamWriteBench` | Turning a command's arguments into strings |
-| `UTF8EncodingBench` | Encoding and decoding UTF-8 text, compared with the JDK's own |
 
 To run one, from the repository's root:
 
@@ -22,5 +21,4 @@ sbt "core-bench/Jmh/run -i 20 -wi 10 -f 2 -t 1 .*RESPBench.*"
 forks and `-t` the number of threads. The last argument picks the benchmarks by
 name: leave it out to run them all.
 
-The client's benchmarks, under `benchmarks/fs2`, run the same way with
-`fs2-bench/Jmh/run`, and need Redis on `localhost:6379`.
+The client's benchmarks are under [`benchmarks/fs2`](../fs2/README.md).

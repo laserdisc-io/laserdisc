@@ -25,7 +25,7 @@ package fs2
 import _root_.fs2.io.net.Network
 import _root_.fs2.{Chunk, Stream}
 import _root_.fs2.io.net.ServerSocket
-import cats.effect.{IO, Resource}
+import cats.effect.{Deferred, IO, Resource}
 import cats.syntax.all.*
 import com.comcast.ip4s
 import laserdisc.auto.*
@@ -85,6 +85,13 @@ object FakeRedisServer {
           .background
           .as(port)
       }
+    }
+
+  // a server on a port of its own that answers as it's told once told, for servers whose replies name each other's ports: binding a port
+  // found free earlier could find it taken by then
+  val toldLater: Resource[IO, (Port, ((Int, Stream[IO, RESP]) => Stream[IO, String]) => IO[Unit])] =
+    Resource.eval(Deferred[IO, (Int, Stream[IO, RESP]) => Stream[IO, String]]).flatMap { told =>
+      FakeRedisServer((n, requests) => Stream.eval(told.get).flatMap(_(n, requests))).map(_ -> (told.complete(_).void))
     }
 
   val unusedPort: Resource[IO, Port] =

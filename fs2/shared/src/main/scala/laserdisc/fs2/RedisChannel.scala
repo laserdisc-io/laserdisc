@@ -22,42 +22,35 @@
 package laserdisc
 package fs2
 
-import _root_.fs2.{Chunk, Pipe, Pull, Stream}
-import _root_.fs2.interop.scodec.{StreamDecoder, StreamEncoder}
+import _root_.fs2.{Chunk, Pipe, Stream}
 import _root_.fs2.io.net.{Network, Socket}
-import cats.{ApplicativeThrow, MonadThrow}
+import cats.MonadThrow
 import cats.effect.{Resource, Temporal}
+import cats.effect.syntax.all.*
 import cats.syntax.all.*
 import com.comcast.ip4s.{Host, SocketAddress}
 import laserdisc.protocol.*
 import log.effect.fs2.LogSelector
-import scodec.Codec
-import scodec.bits.BitVector
 
 import scala.concurrent.duration.*
 
 object RedisChannel {
-  private final val streamDecoder = StreamDecoder.many(Codec[RESP])
-  private final val streamEncoder = StreamEncoder.many(Codec[RESP])
-
+  // the commands are sent and the replies read by two loops, until the server closes the connection or either fails, which stops the
+  // other. sending is given how to write the commands that go together, and writes them in turn, and the replies complete in each read
+  // are answered as they're read
   private[fs2] final def apply[F[_]: Network: LogSelector: Temporal](
       address: SocketAddress[Host],
       receiveBufferSizeBytes: Int,
       connectTimeout: FiniteDuration,
       onConnected: F[Unit],
       secure: Socket[F] => Resource[F, Socket[F]] = (socket: Socket[F]) => Resource.pure[F, Socket[F]](socket)
-  ): Pipe[F, RESP, RESP] =
-    stream =>
-      Stream.resource(connectedSocket(address, receiveBufferSizeBytes, connectTimeout, secure)).evalTap(_ => onConnected).flatMap {
-        socket =>
-          val send    = stream.through(impl.send(socket.write))
-          val receive = socket.reads.through(impl.receiveResp)
+  )(sending: (Chunk[RESP] => F[Unit]) => F[Unit], answer: Chunk[RESP] => F[Unit]): F[Unit] =
+    connectedSocket(address, receiveBufferSizeBytes, connectTimeout, secure).use { socket =>
+      val writing = sending(impl.write(socket.write))
+      val reading = impl.readReplies(socket)(answer)
 
-          send.drain
-            .covaryOutput[RESP]
-            .mergeHaltBoth(receive)
-            .onFinalizeWeak(socket.endOfOutput)
-      }
+      (onConnected >> Temporal[F].race(writing, reading).void).guarantee(socket.endOfOutput)
+    }
 
   /** How long connecting waits, unless told otherwise: an address that drops what's sent to it is otherwise waited on for as long as the
     * system allows, which can be minutes
@@ -110,42 +103,65 @@ object RedisChannel {
       case Verbatim(_, text)               => s"a verbatim string of ${text.length} characters"
     }
 
+    // what comes together, as a batch's commands, is written at once
+    def write[F[_]: MonadThrow](socketWrite: Chunk[Byte] => F[Unit])(resps: Chunk[RESP])(implicit logSelector: LogSelector[F]): F[Unit] = {
+      val written = RESPWriter(resps.iterator)
+      resps.traverse_(resp => logSelector.log.trace(s"sending ${described(resp)}")) >>
+        socketWrite(Chunk.array(written.array, 0, written.length))
+    }
+
     def send[F[_]: MonadThrow](socketWrite: Chunk[Byte] => F[Unit])(
         implicit logSelector: LogSelector[F]
     ): Pipe[F, RESP, Unit] =
-      _.evalTap(resp => logSelector.log.trace(s"sending ${described(resp)}"))
-        .through(streamEncoder.encode[F])
-        .chunks
-        .evalMap(chunks => socketWrite(Chunk.array(chunks.foldLeft(BitVector.empty)(_ ++ _).toByteArray)))
+      _.chunks.evalMap(write(socketWrite))
 
-    // the bytes read, cut into one frame for each reply
-    def framing[F[_]: ApplicativeThrow]: Pipe[F, Byte, CompleteFrame] = {
-      def loopScan(bytesIn: Stream[F, Byte], previous: RESPFrame): Pull[F, CompleteFrame, Unit] =
-        bytesIn.pull.uncons.flatMap {
-          case Some((chunk, rest)) => scanned(previous.append(chunk.toBitVector), rest)
-          case _                   => Pull.done
-        }
+    // what the server sends, up to ReadSize bytes at a time, as a big reply would otherwise take a step of the stream for each 8 KiB
+    def reads[F[_]](socket: Socket[F]): Stream[F, Byte] = Stream.repeatEval(socket.read(ReadSize)).unNoneTerminate.unchunks
 
-      // what follows the complete frames is scanned at once, so that a frame that isn't valid fails without waiting for more bytes
-      def scanned(frame: Either[Exception, RESPFrame], rest: Stream[F, Byte]): Pull[F, CompleteFrame, Unit] =
-        frame match {
-          case Left(ex)                       => Pull.raiseError(ex)
-          case Right(frame: CompleteFrame)    => Pull.output1(frame) >> loopScan(rest, EmptyFrame)
-          case Right(frame: MoreThanOneFrame) =>
-            Pull.output(Chunk.from(frame.complete)) >> {
-              if (frame.remainder.isEmpty) loopScan(rest, EmptyFrame)
-              else scanned(EmptyFrame.append(frame.remainder), rest)
-            }
-          case Right(frame) => loopScan(rest, frame)
-        }
+    private[fs2] final val ReadSize = 64 * 1024
 
-      bytesIn => loopScan(bytesIn, EmptyFrame).stream
-    }
+    // reads the socket until the server closes it, giving the replies complete in each read together, as they're read, without a stream's
+    // steps between a read and its replies. Those before what isn't a reply are given before it fails
+    def readReplies[F[_]: MonadThrow](socket: Socket[F])(each: Chunk[RESP] => F[Unit])(implicit logSelector: LogSelector[F]): F[Unit] =
+      MonadThrow[F].unit.map(_ => new RESPReader).flatMap { reader =>
+        def loop: F[Unit] =
+          socket.read(ReadSize).flatMap {
+            case None        => MonadThrow[F].unit
+            case Some(bytes) =>
+              val slice   = bytes.toArraySlice
+              val replies = Vector.newBuilder[RESP]
+              val failed  =
+                try {
+                  reader.read(slice.values, slice.offset, slice.length)(replies += _)
+                  None
+                } catch { case unreadable: UnknownBufferState => Some(unreadable) }
+              val read     = Chunk.from(replies.result())
+              val answered =
+                if (read.isEmpty) MonadThrow[F].unit
+                else read.traverse_(resp => logSelector.log.trace(s"receiving ${described(resp)}")) >> each(read)
+              answered >> failed.fold(loop)(MonadThrow[F].raiseError[Unit](_))
+          }
+        loop
+      }
 
+    // the replies in the bytes read, each read as soon as it's all come, and those complete in the same bytes going on together, as a
+    // chunk. Those before what isn't a reply go on before the stream fails
     def receiveResp[F[_]: MonadThrow](implicit logSelector: LogSelector[F]): Pipe[F, Byte, RESP] =
-      pipeIn =>
-        streamDecoder
-          .decode(pipeIn.through(framing[F]).map(_.bits))
-          .evalTap(resp => logSelector.log.trace(s"receiving ${described(resp)}"))
+      bytes =>
+        Stream
+          .suspend {
+            val reader = new RESPReader
+            bytes.chunks.flatMap { chunk =>
+              val slice   = chunk.toArraySlice
+              val replies = Vector.newBuilder[RESP]
+              val failed  =
+                try {
+                  reader.read(slice.values, slice.offset, slice.length)(replies += _)
+                  None
+                } catch { case unreadable: UnknownBufferState => Some(unreadable) }
+              Stream.chunk(Chunk.from(replies.result())) ++ failed.fold(Stream.empty.covaryAll[F, RESP])(Stream.raiseError[F](_))
+            }
+          }
+          .evalTapChunk(resp => logSelector.log.trace(s"receiving ${described(resp)}"))
   }
 }

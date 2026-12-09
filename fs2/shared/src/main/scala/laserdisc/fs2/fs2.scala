@@ -22,44 +22,108 @@
 package laserdisc
 
 import _root_.fs2.Stream
-import cats.effect.kernel.{Concurrent, Deferred, Temporal}
+import cats.effect.kernel.{Concurrent, Temporal}
 import cats.effect.syntax.all.*
 import cats.syntax.all.*
 
+import scala.annotation.tailrec
+import scala.collection.mutable
 import scala.concurrent.TimeoutException
 import scala.concurrent.duration.FiniteDuration
 
 package fs2 {
   // a send's requests are queued in one go, so they reach the server together, and then their replies are awaited
   sealed abstract class RedisHandler[F[_], In <: Tuple](implicit F: Temporal[F]) extends Handler[F, Env[F], In] {
-    def prepare(in: In): F[Prepared[F, LOut]]
+
+    // how many commands a send has
+    private[fs2] def size(in: In): Int
+
+    // the send's requests, each answered into answers
+    private[fs2] def requests(in: In, answers: Answers[F]): Vector[Request[F]]
+
+    // what the send gives, from the replies
+    private[fs2] def results(in: In, replies: Int => Maybe[Any]): LOut
 
     override final def apply(env: Env[F], in: In): F[LOut] = {
-      val (offer, timeout) = env
-      prepare(in).flatMap {
-        case (requests, replies) if requests.isEmpty => replies
-        case (requests, replies)                     =>
+      val commands = size(in)
+      if (commands == 0) F.pure(results(in, _ => null))
+      else {
+        val (offer, timeout) = env
+        (Answers[F](commands), Claim[F], F.monotonic).flatMapN { (answers, claim, now) =>
+          val requests = this.requests(in, answers)
           // blocking commands get their wait on the server on top of the timeout
-          val duration = RedisClient.impl.upToNever(timeout, protocol.Blocking.waitOf(requests.map(_._1.protocol)))
-          Claim[F].flatMap { claim =>
-            val giveUp = claim.giveUp.void
+          val duration = RedisClient.impl.upToNever(timeout, protocol.Blocking.waitOf(requests.map(_.protocol)))
+          val due      = RedisClient.impl.dueBy(now, duration)
+          // what gives up and times out the send is built only when it's needed, as most sends are answered in time
+          def giveUp   = claim.giveUp.void
+          def timedOut = answers.unanswered.map(unanswered => RequestTimedOut(requests(unanswered.getOrElse(0)).protocol))
 
-            // waiting for room in the queue counts towards the timeout: a send that times out before it's queued is never sent
-            RedisClient.impl
-              .within(offer(Batch(requests.map(_._1), claim, duration)) >> replies, duration, F.raiseError[LOut](new TimeoutException))
-              .onCancel(giveUp)
-              .recoverWith { case _: TimeoutException =>
-                giveUp >> requests.findM(_._2.map(!_)).flatMap { unanswered =>
-                  F.raiseError(RequestTimedOut(unanswered.getOrElse(requests.head)._1.protocol))
-                }
+          offer match {
+            // the connections keep the timeout: once it's up, the send is given up, so a batch still queued is never sent, and the
+            // requests still waiting are answered, so the caller stops waiting, and hears of it from the first of them
+            case _: TimedOffer[F @unchecked] =>
+              // what expires the send is built only once the time is up, as most sends are answered in time
+              val expire = F.unit.flatMap(_ => giveUp >> answers.expire(n => Left(RequestTimedOut(requests(n).protocol))))
+              (offer(Batch(requests, claim, duration, due, expire)) >> answers.all).onCancel(giveUp).flatMap { replies =>
+                RedisHandler.timedOut(replies, commands).fold(F.pure(results(in, replies)))(F.raiseError[LOut])
               }
+            // waiting for room in the queue counts towards the timeout: a send that times out before it's queued is never sent
+            case _ =>
+              RedisClient.impl
+                .within(
+                  offer(Batch(requests, claim, duration, due)) >> F.map(answers.all)(results(in, _)),
+                  duration,
+                  F.raiseError[LOut](new TimeoutException)
+                )
+                .onCancel(giveUp)
+                .recoverWith { case _: TimeoutException => giveUp >> timedOut.flatMap(F.raiseError[LOut]) }
           }
+        }
       }
     }
   }
 
   object RedisHandler {
     type Aux[F[_], In <: Tuple, LOut0 <: Tuple] = RedisHandler[F, In] { type LOut = LOut0 }
+
+    // the first of the replies that says the send timed out, if any
+    @tailrec private[fs2] def timedOut(replies: Int => Maybe[Any], size: Int, n: Int = 0): Option[RequestTimedOut[?]] =
+      if (n == size) None
+      else
+        replies(n) match {
+          case Left(timedOut: RequestTimedOut[?]) => Some(timedOut)
+          case _                                  => timedOut(replies, size, n + 1)
+        }
+  }
+
+  // a send of a tuple of commands, its requests and results built an element at a time
+  sealed abstract class TupleRedisHandler[F[_], In <: Tuple](implicit F: Temporal[F]) extends RedisHandler[F, In] {
+
+    // how many commands the tuple has
+    private[fs2] def count: Int
+
+    // the send's requests from the n-th on, each answered into answers
+    private[fs2] def requestsOf(in: In, answers: Answers[F], n: Int, into: mutable.Builder[Request[F], Vector[Request[F]]]): Unit
+
+    // what the send gives, from the n-th reply on
+    private[fs2] def resultsFrom(replies: Int => Maybe[Any], n: Int): LOut
+
+    override private[fs2] final def size(in: In): Int                                         = count
+    override private[fs2] final def requests(in: In, answers: Answers[F]): Vector[Request[F]] = {
+      val into = Vector.newBuilder[Request[F]]
+      requestsOf(in, answers, 0, into)
+      into.result()
+    }
+    override private[fs2] final def results(in: In, replies: Int => Maybe[Any]): LOut = resultsFrom(replies, 0)
+  }
+
+  object TupleRedisHandler {
+    type Aux[F[_], In <: Tuple, LOut0 <: Tuple] = TupleRedisHandler[F, In] { type LOut = LOut0 }
+  }
+
+  // what a client offers its sends' batches to: the connections they go to keep their time
+  private[fs2] final class TimedOffer[F[_]](offer: Batch[F] => F[Unit]) extends (Batch[F] => F[Unit]) {
+    override def apply(batch: Batch[F]): F[Unit] = offer(batch)
   }
 
   /** A client's primaries and a client of one node, as `NodesClientOps` gives them, for a client whose protocol isn't known from its type
@@ -141,29 +205,75 @@ package object fs2 extends LowerPriorityClientOps {
       }
   }
 
-  // the requests of a send, each with a check for whether its reply arrived, and the action that waits for all the replies
-  private[fs2] final type Prepared[F[_], Out] = (Vector[(Request[F], F[Boolean])], F[Out])
-
-  implicit final def emptyRedisHandler[F[_]](implicit F: Temporal[F]): RedisHandler.Aux[F, EmptyTuple, EmptyTuple] =
-    new RedisHandler[F, EmptyTuple] {
+  implicit final def emptyRedisHandler[F[_]](implicit F: Temporal[F]): TupleRedisHandler.Aux[F, EmptyTuple, EmptyTuple] =
+    new TupleRedisHandler[F, EmptyTuple] {
       override final type LOut = EmptyTuple
-      override final def prepare(in: EmptyTuple): F[Prepared[F, EmptyTuple]] = F.pure(Vector.empty -> F.pure(EmptyTuple))
+      override private[fs2] final val count: Int = 0
+      override private[fs2] final def requestsOf(
+          in: EmptyTuple,
+          answers: Answers[F],
+          n: Int,
+          into: mutable.Builder[Request[F], Vector[Request[F]]]
+      ): Unit =
+        ()
+      override private[fs2] final def resultsFrom(replies: Int => Maybe[Any], n: Int): EmptyTuple = EmptyTuple
     }
 
-  implicit final def consRedisHandler[F[_], A, T <: Tuple, LT <: Tuple](
+  // any command, typed as a Protocol or as what built it, such as a Protocol.Single, as in a tuple written with *:
+  implicit final def consRedisHandler[F[_], P, A, T <: Tuple, LT <: Tuple](
       implicit F: Temporal[F],
-      T: RedisHandler.Aux[F, T, LT]
-  ): RedisHandler.Aux[F, Protocol[A] *: T, Maybe[A] *: LT] =
-    new RedisHandler[F, Protocol[A] *: T] {
+      isProtocol: P <:< Protocol[A],
+      T: TupleRedisHandler.Aux[F, T, LT]
+  ): TupleRedisHandler.Aux[F, P *: T, Maybe[A] *: LT] =
+    new TupleRedisHandler[F, P *: T] {
       override final type LOut = Maybe[A] *: LT
-      override final def prepare(in: Protocol[A] *: T): F[Prepared[F, LOut]] =
+      override private[fs2] final val count: Int = T.count + 1
+      override private[fs2] final def requestsOf(
+          in: P *: T,
+          answers: Answers[F],
+          n: Int,
+          into: mutable.Builder[Request[F], Vector[Request[F]]]
+      ): Unit =
         in match {
           case protocol *: rest =>
-            F.map2(Deferred[F, Maybe[A]], T.prepare(rest)) { case (promise, (requests, replies)) =>
-              val request = Request(protocol, (reply: Maybe[A]) => promise.complete(reply).void)
-              ((request -> promise.tryGet.map(_.isDefined)) +: requests) -> F.map2(promise.get, replies)(_ *: _)
-            }
+            into += Request(isProtocol(protocol), (reply: Maybe[A]) => answers.answer(n, reply))
+            T.requestsOf(rest, answers, n + 1, into)
         }
+      override private[fs2] final def resultsFrom(replies: Int => Maybe[Any], n: Int): LOut =
+        replies(n).asInstanceOf[Maybe[A]] *: T.resultsFrom(replies, n + 1)
+    }
+
+  // a send of Protocols, its commands known only once it's sent
+  implicit final def protocolsRedisHandler[F[_], N, A](
+      implicit F: Temporal[F]
+  ): RedisHandler.Aux[F, Protocols[N, A] *: EmptyTuple, A *: EmptyTuple] =
+    new RedisHandler[F, Protocols[N, A] *: EmptyTuple] {
+      override final type LOut = A *: EmptyTuple
+      override private[fs2] final def size(in: Protocols[N, A] *: EmptyTuple): Int = in.head.protocols.length
+      override private[fs2] final def requests(in: Protocols[N, A] *: EmptyTuple, answers: Answers[F]): Vector[Request[F]] = {
+        val protocols = in.head.protocols
+        val into      = Vector.newBuilder[Request[F]]
+        into.sizeHint(protocols.length)
+        var n = 0
+        while (n < protocols.length) {
+          val answered = n
+          into += Request(protocols(n), (reply: Maybe[Any]) => answers.answer(answered, reply))
+          n += 1
+        }
+        into.result()
+      }
+      override private[fs2] final def results(in: Protocols[N, A] *: EmptyTuple, replies: Int => Maybe[Any]): LOut =
+        in.head.results(replies) *: EmptyTuple
+    }
+
+  /** Protocols combine as an `Applicative`, so that cats builds them, as in `keys.traverse(key => Protocols(get[String](key)))` */
+  implicit final def applicativeForProtocols[N]: cats.Applicative[Protocols[N, _]] =
+    new cats.Applicative[Protocols[N, _]] {
+      override final def pure[A](a: A): Protocols[N, A]                                                           = Protocols.pure(a)
+      override final def ap[A, B](ff: Protocols[N, A => B])(fa: Protocols[N, A]): Protocols[N, B]                 = ff.map2(fa)(_(_))
+      override final def map[A, B](fa: Protocols[N, A])(f: A => B): Protocols[N, B]                               = fa.map(f)
+      override final def map2[A, B, C](fa: Protocols[N, A], fb: Protocols[N, B])(f: (A, B) => C): Protocols[N, C] = fa.map2(fb)(f)
+      override final def product[A, B](fa: Protocols[N, A], fb: Protocols[N, B]): Protocols[N, (A, B)]            = fa.zip(fb)
     }
 
   implicit final def functorForCats[F[_]](implicit F: cats.Functor[F]): Functor[F] =

@@ -80,6 +80,21 @@ final class RESPVersionSpec extends BaseSpec {
     val later = multi(set("a", 1), only3)
     implicitly[first.Needs =:= RESPVersion.RESP3]
     implicitly[later.Needs =:= RESPVersion.RESP3]
+    val needs3: Protocol.Multi[Option[Maybe[OK]]] { type Needs = RESPVersion.RESP3 } = multi(only3)
+    val either: Protocol.Multi[Option[Maybe[OK]]] { type Needs = RESPVersion }       = multi(set("a", 1))
+    assertEquals((needs3.protocols ++ either.protocols).map(_.command), List("CLIENT", "SET"))
+    // the type a transaction is given can't say it needs less than its commands do
+    assert(compileErrors("val wrong: Protocol.Multi[Option[Maybe[OK]]] { type Needs = RESPVersion } = multi(only3)").nonEmpty)
+    assert(
+      compileErrors(
+        "val wrong: Protocol.Multi[Option[(Maybe[OK], Maybe[OK])]] { type Needs = RESPVersion } = multi(set(\"a\", 1), only3)"
+      ).nonEmpty
+    )
+    assert(
+      compileErrors(
+        "val wrong: Protocol.Multi[Option[Maybe[OK] *: EmptyTuple]] { type Needs = RESPVersion } = Protocol.multi(only3 *: EmptyTuple)"
+      ).nonEmpty
+    )
     assertEquals(first.protocols.map(_.command), List("CLIENT", "SET"))
     assertEquals(later.map(_ => 1).protocols.map(_.command), List("SET", "CLIENT"))
   }

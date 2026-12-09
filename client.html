@@ -91,6 +91,7 @@
   <ul class="nav-list">
     <li class="level1 nav-leaf"><a href="#connecting">Connecting</a></li>
     <li class="level1 nav-leaf"><a href="#sending-commands">Sending commands</a></li>
+    <li class="level1 nav-leaf"><a href="#sending-a-list-of-commands">Sending a list of commands</a></li>
     <li class="level1 nav-leaf"><a href="#timeouts">Timeouts</a></li>
     <li class="level1 nav-leaf"><a href="#errors">Errors</a></li>
     <li class="level1 nav-leaf"><a href="#resp2-and-resp3">RESP2 and RESP3</a></li>
@@ -102,6 +103,7 @@
     <li class="level1 nav-leaf"><a href="#loops">Loops</a></li>
     <li class="level1 nav-node"><a href="#blocking-commands">Blocking commands</a></li>
     <li class="level2 nav-leaf"><a href="#waiting-for-as-long-as-it-takes">Waiting for as long as it takes</a></li>
+    <li class="level1 nav-leaf"><a href="#speed">Speed</a></li>
     <li class="level1 nav-leaf"><a href="#logging">Logging</a></li>
   </ul>
 
@@ -143,6 +145,34 @@
   </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">23</span><span>), </span><span class="identifier">get</span><span>[</span><span class="type-name">PosInt</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>))</span></code></pre>
         <p>Each result is a <code>Maybe[A]</code>, which is an <code>Either[Throwable, A]</code>: a <code>Left</code> if
         that command failed. See <a href="#errors">Errors</a>.</p>
+        <p>For more than 22 commands, join them with <code>*:</code> and end with <code>EmptyTuple</code>:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+
+</span><span class="keyword">def</span><span> </span><span class="declaration-name">setAndGet</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">OK</span><span>] *: </span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">PosInt</span><span>]] *: </span><span class="type-name">EmptyTuple</span><span>] =
+  </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">23</span><span>) *: </span><span class="identifier">get</span><span>[</span><span class="type-name">PosInt</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>) *: </span><span class="type-name">EmptyTuple</span><span>)</span></code></pre>
+        
+        <h2 id="sending-a-list-of-commands" class="section"><a class="anchor-link left" href="#sending-a-list-of-commands"><i class="icofont-laika link">&#xef71;</i></a>Sending a list of commands</h2>
+        <p>When you know the commands only once your program runs, such as one for each
+        key of a list, build them with <code>Protocols</code> and send them together:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+
+</span><span class="keyword">def</span><span> </span><span class="declaration-name">getAll</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>], </span><span class="identifier">keys</span><span>: </span><span class="type-name">List</span><span>[</span><span class="type-name">Key</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">List</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]]]] =
+  </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="type-name">Protocols</span><span>.</span><span class="identifier">traverse</span><span>(</span><span class="identifier">keys</span><span>)(</span><span class="identifier">key</span><span> =&gt; </span><span class="type-name">Protocols</span><span>(</span><span class="identifier">get</span><span>[</span><span class="type-name">String</span><span>](</span><span class="identifier">key</span><span>))))</span></code></pre>
+        <p><code>Protocols(command)</code> is one command, with its result as <code>send</code> gives it.
+        <code>map</code>, <code>map2</code> and <code>zip</code> combine them, and <code>Protocols.traverse</code> and
+        <code>Protocols.sequence</code> make one of a list. With cats, <code>traverse</code> and the like
+        work too, as in <code>keys.traverse(key =&gt; Protocols(get[String](key)))</code>.</p>
+        <p>The commands go to the server in the order you combined them. The timeout is
+        for all of them, as for any <code>send</code>.</p>
         
         <h2 id="timeouts" class="section"><a class="anchor-link left" href="#timeouts"><i class="icofont-laika link">&#xef71;</i></a>Timeouts</h2>
         <p>A <code>send</code> times out after 20 seconds. To choose another timeout, pass it after
@@ -249,6 +279,8 @@
         code that sends one, take a <code>RedisClient3[IO]</code>, not a <code>RedisClient[IO]</code>.
         Otherwise you get an error such as:</p>
         <pre><code>client.tracking(servertypes.trackingOptions.here) needs RESP3: open the client with RedisClient.resp3, and take a RedisClient3 where you send it</code></pre>
+        <p>The same goes for <code>Protocols</code> with such a command among them. Their type says
+        so: <code>Protocols[RESPVersion.RESP3, A]</code>, rather than <code>Protocols[RESPVersion, A]</code>.</p>
         <p>Servers older than Redis 6 refuse RESP3, and commands then fail with
         <code>ConnectionSetupRefused</code>.</p>
         
@@ -491,9 +523,20 @@
         only fails when the system gives up on the connection: after about two hours on
         Linux and macOS.</p>
         
+        <h2 id="speed" class="section"><a class="anchor-link left" href="#speed"><i class="icofont-laika link">&#xef71;</i></a>Speed</h2>
+        <p>Cats Effect records where each step of your program comes from, so that an
+        error&#39;s stack trace shows where it started. This takes time on every step. In
+        our benchmarks, with it off, a command took about 3% less time, and a client
+        sent up to 16% more commands when many were sent at once.</p>
+        <p>To turn it off on the JVM, start your program with
+        <code>-Dcats.effect.tracing.mode=none</code>. On Scala.js and Scala Native, set the
+        environment variable <code>CATS_EFFECT_TRACING_MODE</code> to <code>none</code>. Errors then show
+        less of where they started. See
+        <a href="https://typelevel.org/cats-effect/docs/tracing">Cats Effect&#39;s tracing</a>.</p>
+        
         <h2 id="logging" class="section"><a class="anchor-link left" href="#logging"><i class="icofont-laika link">&#xef71;</i></a>Logging</h2>
         <p>The client logs through <a href="https://github.com/laserdisc-io/log-effect">log-effect</a>.
-        To see its logs, put a <code>LogWriter</code> in implicit scope, such as
+        To see its logs, define an implicit <code>LogWriter</code>, such as
         <code>SyncLogWriter.consoleLogUpToLevel(LogLevels.Info)</code>. Without one, it logs
         nothing.</p>
         <p>At info, it logs its connections and their failures. At trace, it also logs

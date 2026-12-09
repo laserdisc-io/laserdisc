@@ -26,10 +26,11 @@ import _root_.fs2.Stream
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import laserdisc.auto.*
-import laserdisc.protocol.Feed
+import laserdisc.protocol.{Feed, NullReply}
 import laserdisc.protocol.Feed.Message
 import munit.CatsEffectSuite
 
+import java.util.concurrent.TimeoutException
 import scala.concurrent.duration.*
 
 final class RedisSubscriberBehaviourSpec extends CatsEffectSuite {
@@ -295,6 +296,99 @@ final class RedisSubscriberBehaviourSpec extends CatsEffectSuite {
         .to("127.0.0.1", port, feed)
         .use(messages => IO.sleep(1.second) >> messages.take(2000).compile.toList.map(_.size))
         .assertEquals(2000)
+    }
+  }
+
+  private val notACluster = "-ERR This instance has cluster support disabled\r\n"
+
+  // a server whose n-th connection is closed at once with None, or else answers CLUSTER SLOTS as a server that isn't a cluster's node does
+  // and subscribing with what's given, and is then closed, or stays open with nothing more to say when it stays
+  private def resubscribable(connection: Int => Option[(String, Boolean)]): Resource[IO, Port] =
+    FakeRedisServer { (n, in) =>
+      connection(n).fold(Stream.empty.covaryAll[IO, String]) { case (subscribed, stays) =>
+        val answered = in.take(2).map {
+          case Arr(Bulk("CLUSTER") :: _) => notACluster
+          case _                         => subscribed
+        }
+        if (stays) answered ++ Stream.never[IO] else answered
+      }
+    }
+
+  // what's read, a message as its value and an interruption as what caused it, which must be in place of a message that came as nothing
+  private def described(read: Either[Feed.Unreadable, Message[String]]): String =
+    read.fold(
+      {
+        case Feed.Unreadable(SubscriptionInterrupted(cause), NullReply) => s"interrupted: ${cause.getClass.getSimpleName}"
+        case other                                                      => s"unexpected: $other"
+      },
+      _.value
+    )
+
+  test("a subscriber resubscribing subscribes again when the connection drops, saying so, until the server takes it") {
+    // the server closes the first connection after a message, and the second at once, as one that's restarting
+    resubscribable {
+      case 1 => Some(confirmed + message("a", "before") -> false)
+      case 2 => None
+      case _ => Some(confirmed + message("b", "after") -> true)
+    }.use { port =>
+      RedisSubscriber[IO].resubscribing
+        .to("127.0.0.1", port, feed)
+        .use(_.take(3).compile.toList)
+        .map(read => assertEquals(read.map(described), List("before", "interrupted: ServerTerminatedConnection", "after")))
+    }
+  }
+
+  test("a subscriber resubscribing subscribes again when the server stops answering, even though the connection is still open") {
+    resubscribable {
+      case 1 => Some(confirmed -> true)
+      case _ => Some(confirmed + message("a", "after") -> true)
+    }.use { port =>
+      keptAliveEvery(200.millis).resubscribing
+        .to("127.0.0.1", port, feed)
+        .use(_.take(2).compile.toList)
+        .map(read => assertEquals(read.map(described), List("interrupted: ServerNotResponding", "after")))
+    }
+  }
+
+  test("a subscriber resubscribing gives up once the time it was given has passed, failing the stream with the last error") {
+    resubscribable(n => if (n == 1) Some(confirmed -> false) else None).use { port =>
+      RedisSubscriber[IO]
+        .resubscribing(1.second)
+        .to("127.0.0.1", port, feed)
+        .use(_.compile.toList.attempt.timeout(10.seconds))
+        .map { outcome =>
+          // the last attempt's error: the server closing the connection, or a reset, as it may write to it after
+          assert(outcome.left.exists(e => !e.isInstanceOf[TimeoutException] && e != ClientTerminated), outcome.toString)
+        }
+    }
+  }
+
+  test("a subscriber resubscribing that's closed while it waits to try again fails the stream with ClientTerminated") {
+    resubscribable(n => if (n == 1) Some(confirmed -> false) else None).use { port =>
+      RedisSubscriber[IO].resubscribing.to("127.0.0.1", port, feed).allocated.flatMap { case (messages, close) =>
+        messages.compile.toList.attempt.start.flatMap { running =>
+          IO.sleep(500.millis) >> close >> running.joinWithNever
+            .timeout(10.seconds)
+            .map(outcome => assertEquals(outcome, Left(ClientTerminated)))
+        }
+      }
+    }
+  }
+
+  test("a subscription opened with identified isn't kept going when resubscribing, as a new connection would have another id") {
+    // the server gives the id, confirms and closes the connection
+    val closing = FakeRedisServer { (_, in) =>
+      in.take(2).map {
+        case Arr(Bulk("CLIENT") :: _) => ":42\r\n"
+        case _                        => confirmed
+      }
+    }
+    closing.use { port =>
+      RedisSubscriber[IO].resubscribing.identified("127.0.0.1", port, feed).use { case (_, messages) =>
+        messages.compile.toList.attempt.timeout(10.seconds).map { outcome =>
+          assert(outcome.left.exists(_.isInstanceOf[ServerTerminatedConnection]), outcome.toString)
+        }
+      }
     }
   }
 

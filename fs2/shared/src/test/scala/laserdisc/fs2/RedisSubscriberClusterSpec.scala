@@ -27,7 +27,7 @@ import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
 import laserdisc.auto.*
 import laserdisc.fs2.FakeRedisServer.*
-import laserdisc.protocol.Feed
+import laserdisc.protocol.{Feed, NullReply}
 import laserdisc.protocol.Feed.ShardMessage
 import munit.CatsEffectSuite
 
@@ -47,15 +47,26 @@ final class RedisSubscriberClusterSpec extends CatsEffectSuite {
   private val endedRESP       = Arr(Bulk("sunsubscribe"), Bulk("c"), Num(0L))
   private def moved(to: Port) = s"-MOVED 7365 127.0.0.1:${to.value}\r\n"
 
-  // a node, told how to answer by `told`, answering SSUBSCRIBE on its n-th connection as `answer` says, and leaving the PINGs keeping it
-  // alive unanswered, counting the connections open to it in open
-  private def node(told: ((Int, Stream[IO, RESP]) => Stream[IO, String]) => IO[Unit], open: Option[Ref[IO, Int]] = None)(
-      answer: Int => String
-  ): IO[Unit] =
+  // the nodes of a cluster, as CLUSTER SLOTS lists them, each serving a slot of its own
+  private def slots(nodes: Port*): String =
+    nodes.zipWithIndex
+      .map { case (port, i) =>
+        s"*3\r\n:$i\r\n:$i\r\n*3\r\n${bulk("127.0.0.1")}:${port.value}\r\n${bulk(('a' + i).toChar.toString * 40)}"
+      }
+      .mkString(s"*${nodes.size}\r\n", "", "")
+
+  // a node, told how to answer by `told`, answering SSUBSCRIBE on its n-th connection as `answer` says, CLUSTER SLOTS with `listed`, and
+  // leaving the PINGs keeping it alive unanswered, counting the connections open to it in open
+  private def node(
+      told: ((Int, Stream[IO, RESP]) => Stream[IO, String]) => IO[Unit],
+      open: Option[Ref[IO, Int]] = None,
+      listed: String = "-ERR This instance has cluster support disabled\r\n"
+  )(answer: Int => String): IO[Unit] =
     told { (n, commands) =>
       Stream.exec(open.traverse_(_.update(_ + 1))) ++ commands
         .map {
           case Arr(Bulk("SSUBSCRIBE") :: _) => answer(n)
+          case Arr(Bulk("CLUSTER") :: _)    => listed
           case _                            => ""
         }
         .onFinalize(open.traverse_(_.update(_ - 1)))
@@ -76,6 +87,44 @@ final class RedisSubscriberClusterSpec extends CatsEffectSuite {
         node(answer)(_ => confirmed + ended) >> RedisSubscriber[IO].to("127.0.0.1", port, feed).use(_.compile.toList.attempt)
       }
       .map(read => assertEquals(read, Left(ShardChannelMoved("c"))))
+  }
+
+  // the subscription is opened through the first node, which says the second serves c's slot. The second confirms and then fails, and
+  // the first says the third serves it now
+  test("a subscriber resubscribing goes on where the shard channel's slot is served once the node it was on fails, saying so") {
+    (toldLater, toldLater, toldLater).tupled
+      .use { case ((first, answerFirst), (second, answerSecond), (third, answerThird)) =>
+        val listed = slots(first, second, third)
+        val nodes  =
+          node(answerFirst, listed = listed)(n => if (n == 1) moved(second) else moved(third)) >>
+            // after its first connection, the second takes them and closes them at once, as a node that has failed is unreachable
+            answerSecond((n, commands) =>
+              if (n == 1) commands.take(2).map(c => if (keyOf(c) == "SLOTS") listed else confirmed) else Stream.empty
+            ) >>
+            node(answerThird, listed = listed)(_ => confirmed + published)
+        nodes >> RedisSubscriber[IO].resubscribing.to("127.0.0.1", first, feed).use(_.take(2).compile.toList)
+      }
+      .map { read =>
+        val interrupted = read.headOption.collect { case Left(Feed.Unreadable(SubscriptionInterrupted(cause), NullReply)) => cause }
+        assert(interrupted.exists(_.isInstanceOf[ServerTerminatedConnection]), read.toString)
+        assertEquals(read.drop(1), List(Right(ShardMessage(Key("c"), "x"))))
+      }
+  }
+
+  // the first node, which the subscription was opened through, fails, and the slot moves from the second to the third
+  test("a subscriber resubscribing follows a shard channel's slot that moved even when the node it was opened through has failed") {
+    (toldLater, toldLater, toldLater).tupled
+      .use { case ((first, answerFirst), (second, answerSecond), (third, answerThird)) =>
+        val listed = slots(first, second, third)
+        val nodes  =
+          answerFirst((n, commands) =>
+            if (n == 1) commands.take(2).map(c => if (keyOf(c) == "SLOTS") listed else moved(second)) else Stream.empty
+          ) >>
+            node(answerSecond, listed = listed)(n => if (n == 1) confirmed + ended else moved(third)) >>
+            node(answerThird, listed = listed)(_ => confirmed + published)
+        nodes >> RedisSubscriber[IO].resubscribing.to("127.0.0.1", first, feed).use(_.take(2).compile.toList)
+      }
+      .map(read => assertEquals(read, List(Left(Feed.Unreadable(ShardChannelMoved("c"), endedRESP)), Right(ShardMessage(Key("c"), "x")))))
   }
 
   test(

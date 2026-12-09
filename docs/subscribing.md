@@ -44,9 +44,8 @@ Shard channels, for `ssubscribe`, live on one node of a cluster, and those of
 one subscription must be in one slot. Connect to any node: the subscriber goes
 on to the one that holds them. When the cluster moves their slot, the stream
 fails with `ShardChannelMoved`, as messages may have been lost. To go on where
-the slot went instead, open the subscription with
-`RedisSubscriber[IO].resubscribing`: the stream gives `ShardChannelMoved` as an
-`Unreadable` and goes on.
+the slot went instead, see [keeping a subscription
+going](#keeping-a-subscription-going).
 
 `monitor` shows every command from every client. It slows the server down, so
 use it for debugging.
@@ -62,7 +61,8 @@ use it for debugging.
   again.
 - **The stream fails if the connection drops**, or, except for `monitor`, if
   the server stops answering for 30 seconds. Messages published meanwhile are
-  lost. Open a new subscription to carry on.
+  lost. Open a new subscription to carry on, or [keep it
+  going](#keeping-a-subscription-going).
 - **Anyone can publish anything.** To get any message as raw bytes, ask for
   `Bulk`. A message on a channel whose name isn't a valid `Key`, like the empty
   one, always comes as `Unreadable`.
@@ -100,6 +100,50 @@ val channels = OneOrMoreKeys.unsafeFrom(List(Key("orders")))
 val subscription =
   Tls.system[IO].flatMap(tls => RedisSubscriber[IO].withTls(tls).to("redis.example.com", 6380, subscribe[String](channels)))
 ```
+
+## Keeping a subscription going
+
+Open the subscription with `resubscribing` to keep it going when its
+connection drops, when the server stops answering, or when a cluster moves a
+shard channel's slot. The subscriber subscribes again, on the server it was on,
+on the one you opened it with, or on another node of the cluster, and the stream
+goes on:
+
+```scala mdoc:compile-only
+import cats.effect.IO
+
+import laserdisc.*
+import laserdisc.redis_8_10.*
+import laserdisc.auto.*
+import laserdisc.fs2.*
+import laserdisc.protocol.Feed.Unreadable
+
+val channels = OneOrMoreKeys.unsafeFrom(List(Key("orders")))
+
+val listening: IO[Unit] =
+  RedisSubscriber[IO].resubscribing.to("localhost", 6379, subscribe[String](channels)).use { messages =>
+    messages.evalMap {
+      case Right(message) => IO.println(s"${message.channel}: ${message.value}")
+      // messages published while the subscriber was away are lost
+      case Left(Unreadable(SubscriptionInterrupted(_) | ShardChannelMoved(_), _)) => IO.println("some messages were lost")
+      case Left(unreadable) => IO.println(s"couldn't read ${unreadable.message}: ${unreadable.error.getMessage}")
+    }.compile.drain
+  }
+```
+
+- **The stream says where messages may have been lost**, with a `Left` of
+  `Unreadable`: `SubscriptionInterrupted` when the connection was lost, and
+  `ShardChannelMoved` when a shard channel's slot moved.
+- **It tries until a server takes the subscription**, waiting 100
+  milliseconds at first, then twice as long each time, up to 5 seconds. After
+  60 seconds, it gives up and the stream fails with the last error. To give it
+  more or less time, pass it: `resubscribing(2.minutes)`.
+- **In a cluster, a failed primary's replica takes over** once the cluster
+  notices, by default after 15 seconds. The subscription goes on there.
+- **Opening still fails if the server can't be reached** the first time.
+- **The subscription for [tracking with RESP2](#tracking-with-resp2) isn't
+  kept going.** A new connection would have another id, and the notices would
+  still go to the old one.
 
 ## Knowing when keys change
 

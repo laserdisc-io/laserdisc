@@ -149,10 +149,12 @@ object RedisSubscriber {
             current <- Resource.make(Ref.of[F, Option[(F[Unit], Stream[F, Either[Unreadable, A]])]](Some(Async[F].unit -> Stream.empty)))(
               _.getAndSet(None).flatMap(_.traverse_(_._1))
             )
+            // closing the subscription stops it opening again, waiting or with a connection on its way, before closing the one it's on
+            closed <- Resource.make(Deferred[F, Unit])(_.complete(()).void)
             // the node the subscription is on, and the other nodes of its cluster
             known <- Resource.eval(Ref.of[F, (Option[RedisAddress], List[RedisAddress])](None -> Nil))
-          } yield current -> known
-          subscription.flatMap { case (current, known) =>
+          } yield (current, closed, known)
+          subscription.flatMap { case (current, closed, known) =>
             def goingOn: GoingOn[A] =
               new GoingOn[A](
                 (channel, reply) => Stream.emit(Left(Unreadable(ShardChannelMoved(channel), reply))) ++ reopened(None),
@@ -171,8 +173,11 @@ object RedisSubscriber {
                 }
               }
             // the node it was on first, last if that one stopped answering, and the one it was opened with and the cluster's others after,
-            // round after round, waiting between them, until one takes it, failing with the last error once giveUpAfter has passed
+            // round after round, waiting between them, until one takes it, failing with the last error once giveUpAfter has passed, or with
+            // ClientTerminated once the subscription is closed
             def reopening(lost: Option[Throwable]): F[Opened] =
+              Async[F].race(closed.get, trying(lost)).flatMap(_.fold(_ => Async[F].raiseError[Opened](ClientTerminated), Async[F].pure))
+            def trying(lost: Option[Throwable]): F[Opened] =
               Async[F].monotonic.flatMap { started =>
                 def each(at: RedisAddress, rest: List[RedisAddress]): F[Either[Throwable, Opened]] =
                   Async[F].monotonic.flatMap { now =>
@@ -190,23 +195,21 @@ object RedisSubscriber {
                       }
                   }
                 def round(times: Int): F[Opened] =
-                  (current.get, known.get).flatMapN { case (subscription, (on, nodes)) =>
+                  known.get.flatMap { case (on, nodes) =>
                     val others = (address :: nodes).filterNot(on.contains).distinct
                     val tried  = lost match {
                       case Some(_: ServerNotResponding) => others ++ on
                       case _                            => on.toList ++ others
                     }
-                    if (subscription.isEmpty) Async[F].raiseError[Opened](ClientTerminated)
-                    else
-                      each(tried.head, tried.tail).flatMap {
-                        case Right(opened) => Async[F].pure(opened)
-                        case Left(failure) =>
-                          val wait = Reconnect.default.after(times)
-                          Async[F].monotonic.flatMap { now =>
-                            if (now - started + wait >= giveUpAfter) Async[F].raiseError[Opened](failure)
-                            else Async[F].sleep(wait) >> round(times + 1)
-                          }
-                      }
+                    each(tried.head, tried.tail).flatMap {
+                      case Right(opened) => Async[F].pure(opened)
+                      case Left(failure) =>
+                        val wait = Reconnect.default.after(times)
+                        Async[F].monotonic.flatMap { now =>
+                          if (now - started + wait >= giveUpAfter) Async[F].raiseError[Opened](failure)
+                          else Async[F].sleep(wait) >> round(times + 1)
+                        }
+                    }
                   }
                 round(0)
               }

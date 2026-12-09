@@ -375,6 +375,32 @@ final class RedisSubscriberBehaviourSpec extends CatsEffectSuite {
     }
   }
 
+  test(
+    "a subscriber resubscribing that's closed while a server it tries again doesn't answer fails the stream with ClientTerminated at once"
+  ) {
+    // the second connection is accepted, and nothing is said on it
+    resubscribable {
+      case 1 => Some(confirmed -> false)
+      case _ => Some("" -> true)
+    }.use { port =>
+      RedisSubscriber[IO].resubscribing.to("127.0.0.1", port, feed).allocated.flatMap { case (messages, close) =>
+        messages.compile.toList.attempt.start.flatMap { running =>
+          IO.sleep(500.millis) >> close >> running.joinWithNever
+            .timeout(5.seconds)
+            .map(outcome => assertEquals(outcome, Left(ClientTerminated)))
+        }
+      }
+    }
+  }
+
+  test("running the stream of a subscriber resubscribing after it's closed fails with ClientTerminated") {
+    resubscribable(_ => Some(confirmed -> true)).use { port =>
+      RedisSubscriber[IO].resubscribing.to("127.0.0.1", port, feed).use(IO.pure).flatMap { messages =>
+        messages.compile.toList.attempt.timeout(5.seconds).map(outcome => assertEquals(outcome, Left(ClientTerminated)))
+      }
+    }
+  }
+
   test("a subscription opened with identified isn't kept going when resubscribing, as a new connection would have another id") {
     // the server gives the id, confirms and closes the connection
     val closing = FakeRedisServer { (_, in) =>

@@ -90,6 +90,7 @@
 
   <ul class="nav-list">
     <li class="level1 nav-leaf"><a href="#what-to-expect">What to expect</a></li>
+    <li class="level1 nav-leaf"><a href="#keeping-a-subscription-going">Keeping a subscription going</a></li>
     <li class="level1 nav-node"><a href="#knowing-when-keys-change">Knowing when keys change</a></li>
     <li class="level2 nav-leaf"><a href="#tracking-with-resp2">Tracking with RESP2</a></li>
   </ul>
@@ -162,9 +163,8 @@
         one subscription must be in one slot. Connect to any node: the subscriber goes
         on to the one that holds them. When the cluster moves their slot, the stream
         fails with <code>ShardChannelMoved</code>, as messages may have been lost. To go on where
-        the slot went instead, open the subscription with
-        <code>RedisSubscriber[IO].resubscribing</code>: the stream gives <code>ShardChannelMoved</code> as an
-        <code>Unreadable</code> and goes on.</p>
+        the slot went instead, see <a href="#keeping-a-subscription-going">keeping a subscription
+        going</a>.</p>
         <p><code>monitor</code> shows every command from every client. It slows the server down, so
         use it for debugging.</p>
         
@@ -179,7 +179,8 @@
           again.</li>
           <li><strong>The stream fails if the connection drops</strong>, or, except for <code>monitor</code>, if
           the server stops answering for 30 seconds. Messages published meanwhile are
-          lost. Open a new subscription to carry on.</li>
+          lost. Open a new subscription to carry on, or <a href="#keeping-a-subscription-going">keep it
+          going</a>.</li>
           <li><strong>Anyone can publish anything.</strong> To get any message as raw bytes, ask for
           <code>Bulk</code>. A message on a channel whose name isn&#39;t a valid <code>Key</code>, like the empty
           one, always comes as <code>Unreadable</code>.</li>
@@ -209,6 +210,47 @@
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">subscription</span><span> =
   </span><span class="type-name">Tls</span><span>.</span><span class="identifier">system</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">tls</span><span> =&gt; </span><span class="type-name">RedisSubscriber</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">withTls</span><span>(</span><span class="identifier">tls</span><span>).</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;redis.example.com&quot;</span><span>, </span><span class="number-literal">6380</span><span>, </span><span class="identifier">subscribe</span><span>[</span><span class="type-name">String</span><span>](</span><span class="identifier">channels</span><span>)))</span></code></pre>
+        
+        <h2 id="keeping-a-subscription-going" class="section"><a class="anchor-link left" href="#keeping-a-subscription-going"><i class="icofont-laika link">&#xef71;</i></a>Keeping a subscription going</h2>
+        <p>Open the subscription with <code>resubscribing</code> to keep it going when its
+        connection drops, when the server stops answering, or when a cluster moves a
+        shard channel&#39;s slot. The subscriber subscribes again, on the server it was on,
+        on the one you opened it with, or on another node of the cluster, and the stream
+        goes on:</p>
+        <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">protocol</span><span>.</span><span class="type-name">Feed</span><span>.</span><span class="type-name">Unreadable</span><span>
+
+</span><span class="keyword">val</span><span> </span><span class="identifier">channels</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;orders&quot;</span><span>)))
+
+</span><span class="keyword">val</span><span> </span><span class="identifier">listening</span><span>: </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>] =
+  </span><span class="type-name">RedisSubscriber</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">resubscribing</span><span>.</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">subscribe</span><span>[</span><span class="type-name">String</span><span>](</span><span class="identifier">channels</span><span>)).</span><span class="identifier">use</span><span> { </span><span class="identifier">messages</span><span> =&gt;
+    </span><span class="identifier">messages</span><span>.</span><span class="identifier">evalMap</span><span> {
+      </span><span class="keyword">case</span><span> </span><span class="type-name">Right</span><span>(</span><span class="identifier">message</span><span>) =&gt; </span><span class="type-name">IO</span><span>.</span><span class="identifier">println</span><span>(</span><span class="string-literal">s&quot;</span><span class="substitution">${message.channel}</span><span class="string-literal">: </span><span class="substitution">${message.value}</span><span class="string-literal">&quot;</span><span>)
+      </span><span class="comment">// messages published while the subscriber was away are lost
+</span><span>      </span><span class="keyword">case</span><span> </span><span class="type-name">Left</span><span>(</span><span class="type-name">Unreadable</span><span>(</span><span class="type-name">SubscriptionInterrupted</span><span>(</span><span class="identifier">_</span><span>) | </span><span class="type-name">ShardChannelMoved</span><span>(</span><span class="identifier">_</span><span>), </span><span class="identifier">_</span><span>)) =&gt; </span><span class="type-name">IO</span><span>.</span><span class="identifier">println</span><span>(</span><span class="string-literal">&quot;some messages were lost&quot;</span><span>)
+      </span><span class="keyword">case</span><span> </span><span class="type-name">Left</span><span>(</span><span class="identifier">unreadable</span><span>) =&gt; </span><span class="type-name">IO</span><span>.</span><span class="identifier">println</span><span>(</span><span class="string-literal">s&quot;couldn&#39;t read </span><span class="substitution">${unreadable.message}</span><span class="string-literal">: </span><span class="substitution">${unreadable.error.getMessage}</span><span class="string-literal">&quot;</span><span>)
+    }.</span><span class="identifier">compile</span><span>.</span><span class="identifier">drain</span><span>
+  }</span></code></pre>
+        <ul>
+          <li><strong>The stream says where messages may have been lost</strong>, with a <code>Left</code> of
+          <code>Unreadable</code>: <code>SubscriptionInterrupted</code> when the connection was lost, and
+          <code>ShardChannelMoved</code> when a shard channel&#39;s slot moved.</li>
+          <li><strong>It tries until a server takes the subscription</strong>, waiting 100
+          milliseconds at first, then twice as long each time, up to 5 seconds. After
+          60 seconds, it gives up and the stream fails with the last error. To give it
+          more or less time, pass it: <code>resubscribing(2.minutes)</code>.</li>
+          <li><strong>In a cluster, a failed primary&#39;s replica takes over</strong> once the cluster
+          notices, by default after 15 seconds. The subscription goes on there.</li>
+          <li><strong>Opening still fails if the server can&#39;t be reached</strong> the first time.</li>
+          <li><strong>The subscription for <a href="#tracking-with-resp2">tracking with RESP2</a> isn&#39;t
+          kept going.</strong> A new connection would have another id, and the notices would
+          still go to the old one.</li>
+        </ul>
         
         <h2 id="knowing-when-keys-change" class="section"><a class="anchor-link left" href="#knowing-when-keys-change"><i class="icofont-laika link">&#xef71;</i></a>Knowing when keys change</h2>
         <p>Client tracking tells you when a key you&#39;ve read changes, so you can keep a

@@ -270,6 +270,38 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     }
   }
 
+  // how many GETs the replica has run, as INFO commandstats says, none before the first
+  private def getsOnReplica: Long =
+    at(replica)(info(servertypes.info.commandstats)).fold(
+      e => fail(e.getMessage),
+      _.sections
+        .get(protocol.ServerP.InfoSection.commandstats)
+        .flatMap(_.get[String]("cmdstat_get").toOption)
+        .flatMap(_.split(',').collectFirst { case calls if calls.startsWith("calls=") => calls.drop(6).toLong })
+        .getOrElse(0L)
+    )
+
+  test("with ReadFrom.Replica, a client reads a key from the replica of the primary that serves its slot") {
+    ready
+    replicating(replica, ports(2))
+    assertEquals(send(set("foo", "replicated")), Right(OK))
+    val before = getsOnReplica
+    // the replica may not have the key yet, so it's read until it does
+    val reads = LiveServers.connector
+      .to("127.0.0.1", p, cluster = ClusterMode.Detect(readFrom = ReadFrom.Replica))
+      .use { reading =>
+        def read(count: Int): IO[Int] =
+          reading.send(get[String]("foo")).flatMap {
+            case Right(Some("replicated")) => IO.pure(count)
+            case _ if count < 50           => IO.sleep(100.millis) >> read(count + 1)
+            case other                     => IO(fail(s"never read the key from the replica: $other"))
+          }
+        read(1)
+      }
+      .unsafeRunSync()(using runtime)
+    assertEquals(getsOnReplica - before, reads.toLong)
+  }
+
   test("a client of one node sends to it as it is, so a primary that doesn't serve a key's slot says where it's served") {
     ready
     val moved = client.node(RedisAddress("127.0.0.1", ports.head)).send(get[String]("foo")).unsafeRunSync()(using runtime)

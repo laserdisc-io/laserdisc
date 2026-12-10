@@ -59,17 +59,19 @@ private[laserdisc] object Routing {
   /** What finds a command's keys in the words it's sent as, its name first */
   final type Finder = IndexedSeq[Bulk] => Keys
 
-  /** What the client knows of a command from COMMAND INFO, given the words it's sent as, its name first: where its keys are, and, when it's
+  /** What the client knows of a command from COMMAND INFO, given the words it's sent as, its name first: where its keys are, when it's
     * meant for every node of a cluster, its name, as SCRIPT LOAD, as the server says with a request policy, which only Redis 7 and Valkey
-    * say
+    * say, and whether it only reads, as a replica can run it
     */
-  final case class Command(keys: Finder, everyNode: IndexedSeq[Bulk] => Option[String])
+  final case class Command(keys: Finder, everyNode: IndexedSeq[Bulk] => Option[String], readOnly: IndexedSeq[Bulk] => Boolean)
 
   // meant for every node, as the servers say, but meaningful on one, or set on each connection by the client
   private val OnOneNode = Set("ping", "info", "client|setname", "client|setinfo")
 
   // the request policies of commands meant for every primary, or every node
   private val EveryNode = Set("request_policy:all_shards", "request_policy:all_nodes")
+
+  private def readOnly(info: CommandInfo6_2): Boolean = info.flags.exists(_.equalsIgnoreCase("readonly"))
 
   private def everyNode(info: CommandInfo7_0, words: IndexedSeq[Bulk]): Option[String] = {
     val command = subcommand(info, words)
@@ -87,10 +89,15 @@ private[laserdisc] object Routing {
     // a command without subcommands is meant for every node or not whatever it's sent with
     def withSpecifications(info: CommandInfo7_0) = {
       val always = everyNode(info, IndexedSeq.empty)
-      Command(keys(info, _), if (info.subcommands.isEmpty) _ => always else everyNode(info, _))
+      val reads  = readOnly(info)
+      if (info.subcommands.isEmpty) Command(keys(info, _), _ => always, _ => reads)
+      else Command(keys(info, _), everyNode(info, _), words => readOnly(subcommand(info, words)))
     }
-    def byPositions(trusted: Boolean)(info: CommandInfo6_2) = Command(keys(info, _, trusted), _ => None)
-    val attempts                                            = speaking match {
+    def byPositions(trusted: Boolean)(info: CommandInfo6_2) = {
+      val reads = readOnly(info)
+      Command(keys(info, _, trusted), _ => None, _ => reads)
+    }
+    val attempts = speaking match {
       case _: RESPVersion.RESP2 =>
         List(
           as(ServerInspection.commandInfos7_0)(withSpecifications),

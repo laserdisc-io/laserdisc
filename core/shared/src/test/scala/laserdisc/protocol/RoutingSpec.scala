@@ -241,4 +241,32 @@ final class RoutingSpec extends BaseSpec {
       List(Some(None))
     )
   }
+
+  test("a command only reads when the server flags it readonly, and one with subcommands when its subcommand is flagged so") {
+    def reads(reply: RESP, ws: IndexedSeq[Bulk]): List[Option[Boolean]] =
+      Routing.commands(reply, RESPVersion.RESP2).fold(e => fail(e.getMessage), _.toList.map(_.map(_.readOnly(ws))))
+    val getKeyDb = Arr(Bulk("get"), Num(2L), strs("readonly", "fast"), Num(1L), Num(1L), Num(1L), strs("@read"))
+    val getDfly  = Arr(Str("GET"), Num(2L), strs("readonly", "fast"), Num(1L), Num(1L), Num(1L), strs("@READ"))
+    def object7(name: String, flags: String*) =
+      Arr(Bulk(name), Num(3L), strs(flags*), Num(0L), Num(0L), Num(0L), strs("@keyspace"), Arr(Nil), Arr(Nil), Arr(Nil))
+    val objects = Arr(
+      Bulk("object"),
+      Num(-2L),
+      strs(),
+      Num(0L),
+      Num(0L),
+      Num(0L),
+      strs("@slow"),
+      Arr(Nil),
+      Arr(Nil),
+      Arr(List(object7("object|encoding", "readonly"), object7("object|help", "loading", "stale")))
+    )
+    assertEquals(reads(Arr(getRedis7, NullBulk), words("GET", "a")), List(Some(true), None))
+    assertEquals(reads(Arr(getKeyDb), words("GET", "a")), List(Some(true)))
+    assertEquals(reads(Arr(getDfly), words("GET", "a")), List(Some(true)))
+    assertEquals(reads(Arr(msetKeyDb), words("MSET", "a", "1")), List(Some(false)))
+    assertEquals(reads(Arr(msetDragonfly), words("MSET", "a", "1")), List(Some(false)))
+    assertEquals(reads(Arr(objects), words("OBJECT", "ENCODING", "a")), List(Some(true)))
+    assertEquals(reads(Arr(objects), words("OBJECT", "HELP")), List(Some(false)))
+  }
 }

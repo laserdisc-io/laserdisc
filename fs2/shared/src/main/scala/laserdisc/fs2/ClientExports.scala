@@ -29,6 +29,7 @@ trait ClientExports extends ClientInstances {
   // where clients and subscribers are opened, and what they're opened with
   final type Credentials           = laserdisc.fs2.Credentials
   final type ClusterMode           = laserdisc.fs2.ClusterMode
+  final type ReadFrom              = laserdisc.fs2.ReadFrom
   final type Reconnect             = laserdisc.fs2.Reconnect
   final type RedisAddress          = laserdisc.fs2.RedisAddress
   final type Tls[F[_]]             = laserdisc.fs2.Tls[F]
@@ -37,6 +38,7 @@ trait ClientExports extends ClientInstances {
   final val RedisSubscriber: laserdisc.fs2.RedisSubscriber.type = laserdisc.fs2.RedisSubscriber
   final val Credentials: laserdisc.fs2.Credentials.type         = laserdisc.fs2.Credentials
   final val ClusterMode: laserdisc.fs2.ClusterMode.type         = laserdisc.fs2.ClusterMode
+  final val ReadFrom: laserdisc.fs2.ReadFrom.type               = laserdisc.fs2.ReadFrom
   final val Reconnect: laserdisc.fs2.Reconnect.type             = laserdisc.fs2.Reconnect
   final val RedisAddress: laserdisc.fs2.RedisAddress.type       = laserdisc.fs2.RedisAddress
   final val Tls: laserdisc.fs2.Tls.type                         = laserdisc.fs2.Tls

@@ -629,6 +629,84 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  // as cluster, with the second primary's slots listed with replicas at the ports given, which answer each command with "replica" and
+  // the port they're on
+  private def replicated(
+      replicas: Resource[IO, List[(Port, Received)]]
+  ): Resource[IO, (Port, Received, Received, List[(Port, Received)])] = {
+    def slotsOf(a: Port, b: Port, at: List[Port]): String =
+      s"*2\r\n*3\r\n:0\r\n:8191\r\n${node("127.0.0.1", a, 'a')}*${3 + at.size}\r\n:8192\r\n:16383\r\n${node("127.0.0.1", b, 'b')}" +
+        at.zipWithIndex.map { case (port, i) => node("127.0.0.1", port, ('c' + i).toChar) }.mkString
+    val settled: String => List[String] => IO[String] = name => {
+      case List("READONLY") | "WATCH" :: _ | List("UNWATCH") => IO.pure("+OK\r\n")
+      case _                                                 => IO.pure(bulk(name))
+    }
+    replicas.flatMap { known =>
+      val at = known.map(_._1)
+      cluster((_, _, _) => settled("first"), (_, _, _) => settled("second"), (a, b) => IO.pure(slotsOf(a, b, at)))
+        .map { case (port, gotA, gotB) => (port, gotA, gotB, known) }
+    }
+  }
+
+  // a replica that answers as replicated says, at a port of its own
+  private val replica: Resource[IO, (Port, Received)] =
+    (toldLater, Resource.eval(IO.ref(Vector.empty[List[String]]))).tupled.evalMap { case ((port, answer), got) =>
+      answer(primary(IO.pure("*0\r\n"), got) {
+        case List("READONLY") => IO.pure("+OK\r\n")
+        case _                => IO.pure(bulk(s"replica ${port.value}"))
+      }).as(port -> got)
+    }
+
+  private def readingFromReplicas(port: Port): Resource[IO, RedisClient[IO]] =
+    RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Detect(readFrom = ReadFrom.Replica))
+
+  test("with ReadFrom.Replica, a command that only reads goes to a replica of its slot's primary, each in turn, after READONLY") {
+    (replica, replica).tupled.flatMap { case (one, two) => replicated(Resource.pure(List(one, two))).tupleRight(one -> two) }.use {
+      case ((port, gotA, gotB, _), ((p1, got1), (p2, got2))) =>
+        readingFromReplicas(port).use { client =>
+          val reads = client.send(get[String]("foo"), get[String]("foo"), get[String]("foo"), get[String]("foo"))
+          (reads, client.send(raw("SET", "foo", "x"), get[String]("b"))).tupled.flatMap { case (read, (written, other)) =>
+            def answered(port: Port): Maybe[Option[String]] = Right(Some(s"replica ${port.value}"))
+            val (r1, r2)                                    = (answered(p1), answered(p2))
+            assertEquals(Set(read._1, read._2), Set(r1, r2))
+            assertEquals((read._3, read._4), (read._1, read._2))
+            assertEquals(written, Right(Bulk("second")))
+            assertEquals(other, Right(Some("first")))
+            (commands(got1), commands(got2), commands(gotA), commands(gotB)).mapN { (sent1, sent2, sentA, sentB) =>
+              assertEquals(sent1, Vector("READONLY", "GET foo", "GET foo"))
+              assertEquals(sent2, Vector("READONLY", "GET foo", "GET foo"))
+              assertEquals(sentA.filterNot(_ == "READONLY"), Vector("GET b"))
+              assertEquals(sentB.filterNot(_ == "READONLY"), Vector("SET foo x"))
+            }
+          }
+        }
+    }
+  }
+
+  test("with ReadFrom.Replica, keys read while watched are read from the primary, which the transaction runs on") {
+    replicated(replica.map(List(_))).use { case (port, _, gotB, replicas) =>
+      readingFromReplicas(port).use { client =>
+        for {
+          watching <- client.send(watch("foo")) >> client.send(get[String]("foo"))
+          _        <- client.send(unwatch)
+          after    <- client.send(get[String]("foo"))
+          sentB    <- commands(gotB)
+        } yield {
+          assertEquals(watching, Right(Some("second")))
+          assertEquals(after, Right(Some(s"replica ${replicas.head._1.value}")))
+          assertEquals(sentB.filterNot(_ == "READONLY"), Vector("WATCH foo", "GET foo", "UNWATCH"))
+        }
+      }
+    }
+  }
+
+  test("with ReadFrom.Replica, a command that only reads goes to the primary when the replica can't be reached") {
+    val unreachable = unusedPort.evalMap(port => IO.ref(Vector.empty[List[String]]).map(got => List(port -> got)))
+    replicated(unreachable).use { case (port, _, _, _) =>
+      readingFromReplicas(port).use(_.send(get[String]("foo")).map(reply => assertEquals(reply, Right(Some("second")))))
+    }
+  }
+
   test("a dedicated client's command that waits for as long as it takes goes where ASK says after ASKING, and again after TRYAGAIN") {
     IO.ref(0).flatMap { tries =>
       val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {

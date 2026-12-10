@@ -298,8 +298,24 @@ node. [Tracking](subscribing.md#knowing-when-keys-change) notices come from
 every node. A dedicated client routes its commands too, `blocking.forever`
 ones included.
 
-Commands go to primaries, not replicas. KeyDB and Dragonfly don't say which
-commands are meant for every node, so nothing is refused there. On Dragonfly,
+Commands go to primaries. To read from replicas instead, pass
+`cluster = ClusterMode.Detect(readFrom = ReadFrom.Replica)`: a command that
+only reads goes to a replica of the primary that serves its keys, each replica
+in turn, or to the primary when there's none or it can't be reached. A replica
+can be behind its primary, so a read may not see a write you just made. Keys
+read while watched for a transaction are read from the primary.
+
+```scala mdoc:compile-only
+import cats.effect.{IO, Resource}
+
+import laserdisc.redis_8_10.*
+
+val readingFromReplicas: Resource[IO, RedisClient[IO]] =
+  RedisClient[IO].to("localhost", 6379, cluster = ClusterMode.Detect(readFrom = ReadFrom.Replica))
+```
+
+KeyDB and Dragonfly don't say which commands are meant for every node, so
+nothing is refused there. On Dragonfly,
 only a command's first key chooses its node.
 
 ## Reconnecting

@@ -200,6 +200,48 @@ trait SortedSetExtP { this: SortedSetBaseP =>
   final def zaddch[A: Show](key: Key, flag: Flag, member1: A, score1: ValidDouble, member2: A, score2: ValidDouble, member3: A, score3: ValidDouble, member4: A, score4: ValidDouble, member5: A, score5: ValidDouble, member6: A, score6: ValidDouble, member7: A, score7: ValidDouble, member8: A, score8: ValidDouble, member9: A, score9: ValidDouble, member10: A, score10: ValidDouble, member11: A, score11: ValidDouble, member12: A, score12: ValidDouble, member13: A, score13: ValidDouble, member14: A, score14: ValidDouble, member15: A, score15: ValidDouble, member16: A, score16: ValidDouble, member17: A, score17: ValidDouble, member18: A, score18: ValidDouble, member19: A, score19: ValidDouble, member20: A, score20: ValidDouble): Single[NonNegInt] =
     zaddch(key, flag, OneOrMore.unsafeFrom((member1 -> score1) :: (member2 -> score2) :: (member3 -> score3) :: (member4 -> score4) :: (member5 -> score5) :: (member6 -> score6) :: (member7 -> score7) :: (member8 -> score8) :: (member9 -> score9) :: (member10 -> score10) :: (member11 -> score11) :: (member12 -> score12) :: (member13 -> score13) :: (member14 -> score14) :: (member15 -> score15) :: (member16 -> score16) :: (member17 -> score17) :: (member18 -> score18) :: (member19 -> score19) :: (member20 -> score20) :: Nil))
 
+  //ZDIFFSTORE
+  final def zdiffstore(key1: Key, key2: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, key12: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, key12: Key, key13: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: key13 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, key12: Key, key13: Key, key14: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: key13 :: key14 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, key12: Key, key13: Key, key14: Key, key15: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: key13 :: key14 :: key15 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, key12: Key, key13: Key, key14: Key, key15: Key, key16: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: key13 :: key14 :: key15 :: key16 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, key12: Key, key13: Key, key14: Key, key15: Key, key16: Key, key17: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: key13 :: key14 :: key15 :: key16 :: key17 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, key12: Key, key13: Key, key14: Key, key15: Key, key16: Key, key17: Key, key18: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: key13 :: key14 :: key15 :: key16 :: key17 :: key18 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, key12: Key, key13: Key, key14: Key, key15: Key, key16: Key, key17: Key, key18: Key, key19: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: key13 :: key14 :: key15 :: key16 :: key17 :: key18 :: key19 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, key12: Key, key13: Key, key14: Key, key15: Key, key16: Key, key17: Key, key18: Key, key19: Key, key20: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: key13 :: key14 :: key15 :: key16 :: key17 :: key18 :: key19 :: key20 :: Nil), destinationKey)
+  final def zdiffstore(key1: Key, key2: Key, key3: Key, key4: Key, key5: Key, key6: Key, key7: Key, key8: Key, key9: Key, key10: Key, key11: Key, key12: Key, key13: Key, key14: Key, key15: Key, key16: Key, key17: Key, key18: Key, key19: Key, key20: Key, key21: Key, destinationKey: Key): Single[NonNegInt] =
+    zdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: key13 :: key14 :: key15 :: key16 :: key17 :: key18 :: key19 :: key20 :: key21 :: Nil), destinationKey)
+
   //ZINTERSTORE with no weights
   final def zinterstore(key1: Key, key2: Key, destinationKey: Key): Single[NonNegInt] =
     zinterstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: Nil), destinationKey)

@@ -49,6 +49,91 @@ final class VarargsSpec extends BaseSpec {
     assertEquals(watch("a", "b").encode, watch(oneOrMoreKeys).encode)
   }
 
+  test("the commands taking pairs, written as literals") {
+    import laserdisc.redis_8_10.*
+    import hashtypes.*
+    import streamtypes.*
+
+    val fields              = OneOrMore.unsafeFrom(List(Key("f") -> 1, Key("g") -> 2))
+    val (condition, expiry) = (HashFieldsCondition.fnx, stringtypes.expiry.keepTtl)
+    val (id, at, trim)      = (id1, StreamIdAt(StreamIdPart.max), StreamTrim.maxLen(NonNegLong(1L)))
+    val (policy, idmp)      = (StreamRefPolicy.keepRef, StreamIdmp.of(Key("p"), Key("i")))
+    val no                  = StreamNoMkStream
+
+    assertEquals(hsetex("h", "f" -> 1, "g" -> 2).encode, hsetex("h", fields).encode)
+    assertEquals(hsetex("h", condition, "f" -> 1, "g" -> 2).encode, hsetex("h", condition, fields).encode)
+    assertEquals(hsetex("h", expiry, "f" -> 1, "g" -> 2).encode, hsetex("h", expiry, fields).encode)
+    assertEquals(hsetex("h", condition, expiry, "f" -> 1, "g" -> 2).encode, hsetex("h", condition, expiry, fields).encode)
+    assertEquals(msetex("f" -> 1, "g" -> 2).encode, msetex(fields).encode)
+    assertEquals(xadd("s", "f" -> 1, "g" -> 2).encode, xadd("s", fields).encode)
+    assertEquals(xadd("s", ("f", 1), ("g", 2)).encode, xadd("s", fields).encode)
+    assertEquals(xadd("s", id, "f" -> 1, "g" -> 2).encode, xadd("s", id, fields).encode)
+    assertEquals(xadd("s", trim, "f" -> 1, "g" -> 2).encode, xadd("s", trim, fields).encode)
+    assertEquals(xadd("s", id, trim, "f" -> 1, "g" -> 2).encode, xadd("s", id, trim, fields).encode)
+    assertEquals(xadd("s", no, "f" -> 1, "g" -> 2).encode, xadd("s", no, fields).encode)
+    assertEquals(xadd("s", no, id, "f" -> 1, "g" -> 2).encode, xadd("s", no, id, fields).encode)
+    assertEquals(xadd("s", no, trim, "f" -> 1, "g" -> 2).encode, xadd("s", no, trim, fields).encode)
+    assertEquals(xadd("s", no, id, trim, "f" -> 1, "g" -> 2).encode, xadd("s", no, id, trim, fields).encode)
+    assertEquals(xadd("s", at, "f" -> 1, "g" -> 2).encode, xadd("s", at, fields).encode)
+    assertEquals(xadd("s", at, trim, "f" -> 1, "g" -> 2).encode, xadd("s", at, trim, fields).encode)
+    assertEquals(xadd("s", no, at, "f" -> 1, "g" -> 2).encode, xadd("s", no, at, fields).encode)
+    assertEquals(xadd("s", no, at, trim, "f" -> 1, "g" -> 2).encode, xadd("s", no, at, trim, fields).encode)
+    assertEquals(xadd("s", trim, policy, "f" -> 1, "g" -> 2).encode, xadd("s", trim, policy, fields).encode)
+    assertEquals(xadd("s", id, trim, policy, "f" -> 1, "g" -> 2).encode, xadd("s", id, trim, policy, fields).encode)
+    assertEquals(xadd("s", no, trim, policy, "f" -> 1, "g" -> 2).encode, xadd("s", no, trim, policy, fields).encode)
+    assertEquals(xadd("s", no, id, trim, policy, "f" -> 1, "g" -> 2).encode, xadd("s", no, id, trim, policy, fields).encode)
+    assertEquals(xadd("s", at, trim, policy, "f" -> 1, "g" -> 2).encode, xadd("s", at, trim, policy, fields).encode)
+    assertEquals(xadd("s", no, at, trim, policy, "f" -> 1, "g" -> 2).encode, xadd("s", no, at, trim, policy, fields).encode)
+    assertEquals(xadd("s", idmp, "f" -> 1, "g" -> 2).encode, xadd("s", idmp, fields).encode)
+    assertEquals(xadd("s", idmp, trim, "f" -> 1, "g" -> 2).encode, xadd("s", idmp, trim, fields).encode)
+    assertEquals(xadd("s", idmp, trim, policy, "f" -> 1, "g" -> 2).encode, xadd("s", idmp, trim, policy, fields).encode)
+    assertEquals(xadd("s", no, idmp, "f" -> 1, "g" -> 2).encode, xadd("s", no, idmp, fields).encode)
+    assertEquals(xadd("s", no, idmp, trim, "f" -> 1, "g" -> 2).encode, xadd("s", no, idmp, trim, fields).encode)
+    assertEquals(xadd("s", no, idmp, trim, policy, "f" -> 1, "g" -> 2).encode, xadd("s", no, idmp, trim, policy, fields).encode)
+  }
+
+  test("the commands taking pairs of checked values, written as literals") {
+    import laserdisc.redis_8_10.*
+
+    val bf      = stringtypes.bitfield
+    val gets    = OneOrMore.unsafeFrom(List(bf.u(8) -> bf.bit(0L), bf.i(4) -> bf.field(1L)))
+    val indexed = OneOrMore.unsafeFrom(List(index1 -> 1, index2 -> 2))
+    val ranges  = OneOrMore.unsafeFrom(List(index1 -> index2, NonNegLong(5L) -> NonNegLong(9L)))
+    val slots   = OneOrMore.unsafeFrom(List(Slot(0) -> Slot(8000), Slot(8001) -> Slot(16383)))
+
+    assertEquals(bitfieldro("k", bf.u(8) -> bf.bit(0L), bf.i(4) -> bf.field(1L)).encode, bitfieldro("k", gets).encode)
+    assertEquals(armset("k", 1L -> 1, 2L -> 2).encode, armset("k", indexed).encode)
+    assertEquals(ardelrange("k", 1L -> 2L, (5L, 9L)).encode, ardelrange("k", ranges).encode)
+    assertEquals(cluster.addslotsrange(0 -> 8000, 8001 -> 16383).encode, cluster.addslotsrange(slots).encode)
+    assertEquals(cluster.delslotsrange(0 -> 8000, 8001 -> 16383).encode, cluster.delslotsrange(slots).encode)
+    assertEquals(cluster.trimslots(0 -> 8000, 8001 -> 16383).encode, cluster.trimslots(slots).encode)
+  }
+
+  test("the commands taking pairs on Valkey") {
+    import laserdisc.valkey_9_1.*
+    import hashtypes.*
+
+    val fields                   = OneOrMore.unsafeFrom(List(Key("f") -> 1, Key("g") -> 2))
+    val (key, condition, expiry) = (HashKeyCondition.nx, HashFieldsCondition.fnx, stringtypes.expiry.keepTtl)
+
+    assertEquals(hsetex("h", key, "f" -> 1, "g" -> 2).encode, hsetex("h", key, fields).encode)
+    assertEquals(hsetex("h", key, condition, "f" -> 1, "g" -> 2).encode, hsetex("h", key, condition, fields).encode)
+    assertEquals(hsetex("h", key, expiry, "f" -> 1, "g" -> 2).encode, hsetex("h", key, expiry, fields).encode)
+    assertEquals(hsetex("h", key, condition, expiry, "f" -> 1, "g" -> 2).encode, hsetex("h", key, condition, expiry, fields).encode)
+  }
+
+  test("an invalid literal in a pair, or a pair that isn't written out, doesn't compile") {
+    import laserdisc.redis_8_10.*
+
+    val pair = ("f", 1)
+    assertEquals(xadd("s", Key("f") -> 1).encode, xadd("s", OneOrMore.unsafeFrom(List(Key.unsafeFrom(pair._1) -> pair._2))).encode)
+    assert(compileErrors("""xadd("s", "" -> 1)""").nonEmpty)
+    assert(compileErrors("""ardelrange("k", -1L -> 5L)""").nonEmpty)
+    assert(compileErrors("""cluster.addslotsrange(0 -> 16384)""").nonEmpty)
+    assert(compileErrors("""xadd("s", pair)""").nonEmpty)
+    assert(compileErrors("""xadd("s", pair._1 -> 1)""").nonEmpty)
+  }
+
   test("the commands on sorted sets") {
     import laserdisc.redis_8_10.*
 

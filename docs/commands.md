@@ -72,6 +72,15 @@ this doesn't compile:
 set("", 23) // doesn't compile: a key can't be empty
 ```
 
+The literals in a pair written out, as `"name" -> "ada"`, are checked too:
+
+```scala mdoc:compile-only
+import laserdisc.redis_8_10.*
+
+// XADD events * name ada city rome
+val added = xadd("events", "name" -> "ada", "city" -> "rome")
+```
+
 For values only known when your program runs, use `from`, which gives an
 `Either` with an error message on the left:
 

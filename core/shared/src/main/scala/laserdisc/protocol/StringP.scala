@@ -358,6 +358,12 @@ trait StringBaseP extends Features {
   final def bitfieldro(key: Key, gets: OneOrMore[(BitField.Encoding, BitField.Offset)]): Single[Seq[Long]] =
     Protocol("BITFIELD_RO", key *: gets.value.flatMap { case (e, o) => List("GET", e.param, o.param) } *: EmptyTuple)
       .as[Arr.Of[Num], Seq[Long]]
+  final def bitfieldro(
+      key: Key,
+      get: (BitField.Encoding, BitField.Offset),
+      gets: (BitField.Encoding, BitField.Offset)*
+  ): Single[Seq[Long]] =
+    bitfieldro(key, OneOrMore.unsafeFrom(get :: gets.toList))
 
   final def bitop(bitwise: Bitwise, keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
     Protocol("BITOP", bitwise *: destinationKey *: keys.value *: EmptyTuple).as[Num, NonNegInt]
@@ -623,6 +629,8 @@ trait StringMSetExP extends Features {
   /** Sets every key, or none of them when NX or XX doesn't hold for all of them, and replies whether it did */
   final def msetex[A: Show](values: OneOrMore[(Key, A)]): Single[Boolean] =
     Protocol("MSETEX", values.value.length *: values.value *: EmptyTuple).as[Num, Boolean]
+  final def msetex[A: Show](value: (Key, A), values: (Key, A)*): Single[Boolean] =
+    msetex(OneOrMore.unsafeFrom(value :: values.toList))
   final def msetex[A: Show](values: OneOrMore[(Key, A)], flag: Flag): Single[Boolean] =
     Protocol("MSETEX", values.value.length *: values.value *: flag *: EmptyTuple).as[Num, Boolean]
   final def msetex[A: Show](values: OneOrMore[(Key, A)], expiry: SetExpiry): Single[Boolean] =

@@ -117,6 +117,28 @@ final class SortedSetExtPSpec extends BaseSpec with SortedSetP with ExtPArgument
     assertEquals(zaddch(k, flag, m1, s1, m2, s2, m3, s3, m4, s4, m5, s5, m6, s6, m7, s7, m8, s8, m9, s9, m10, s10, m11, s11, m12, s12, m13, s13, m14, s14, m15, s15, m16, s16, m17, s17, m18, s18, m19, s19).encode, frame("ZADD", "k", "XX", "CH", "1.5", "m1", "2.5", "m2", "3.5", "m3", "4.5", "m4", "5.5", "m5", "6.5", "m6", "7.5", "m7", "8.5", "m8", "9.5", "m9", "10.5", "m10", "11.5", "m11", "12.5", "m12", "13.5", "m13", "14.5", "m14", "15.5", "m15", "16.5", "m16", "17.5", "m17", "18.5", "m18", "19.5", "m19"))
     assertEquals(zaddch(k, flag, m1, s1, m2, s2, m3, s3, m4, s4, m5, s5, m6, s6, m7, s7, m8, s8, m9, s9, m10, s10, m11, s11, m12, s12, m13, s13, m14, s14, m15, s15, m16, s16, m17, s17, m18, s18, m19, s19, m20, s20).encode, frame("ZADD", "k", "XX", "CH", "1.5", "m1", "2.5", "m2", "3.5", "m3", "4.5", "m4", "5.5", "m5", "6.5", "m6", "7.5", "m7", "8.5", "m8", "9.5", "m9", "10.5", "m10", "11.5", "m11", "12.5", "m12", "13.5", "m13", "14.5", "m14", "15.5", "m15", "16.5", "m16", "17.5", "m17", "18.5", "m18", "19.5", "m19", "20.5", "m20"))
   }
+  test("The SortedSet extended protocol using zdiffstore sends in order from 2 to 21 keys") {
+    assertEquals(zdiffstore(k1, k2, d).encode, frame("ZDIFFSTORE", "d", "2", "k1", "k2"))
+    assertEquals(zdiffstore(k1, k2, k3, d).encode, frame("ZDIFFSTORE", "d", "3", "k1", "k2", "k3"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, d).encode, frame("ZDIFFSTORE", "d", "4", "k1", "k2", "k3", "k4"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, d).encode, frame("ZDIFFSTORE", "d", "5", "k1", "k2", "k3", "k4", "k5"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, d).encode, frame("ZDIFFSTORE", "d", "6", "k1", "k2", "k3", "k4", "k5", "k6"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, d).encode, frame("ZDIFFSTORE", "d", "7", "k1", "k2", "k3", "k4", "k5", "k6", "k7"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, d).encode, frame("ZDIFFSTORE", "d", "8", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, d).encode, frame("ZDIFFSTORE", "d", "9", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, d).encode, frame("ZDIFFSTORE", "d", "10", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, d).encode, frame("ZDIFFSTORE", "d", "11", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, d).encode, frame("ZDIFFSTORE", "d", "12", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, d).encode, frame("ZDIFFSTORE", "d", "13", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, d).encode, frame("ZDIFFSTORE", "d", "14", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, d).encode, frame("ZDIFFSTORE", "d", "15", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, d).encode, frame("ZDIFFSTORE", "d", "16", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15", "k16"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, d).encode, frame("ZDIFFSTORE", "d", "17", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15", "k16", "k17"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, d).encode, frame("ZDIFFSTORE", "d", "18", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15", "k16", "k17", "k18"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, d).encode, frame("ZDIFFSTORE", "d", "19", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15", "k16", "k17", "k18", "k19"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k20, d).encode, frame("ZDIFFSTORE", "d", "20", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15", "k16", "k17", "k18", "k19", "k20"))
+    assertEquals(zdiffstore(k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k20, k21, d).encode, frame("ZDIFFSTORE", "d", "21", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15", "k16", "k17", "k18", "k19", "k20", "k21"))
+  }
   test("The SortedSet extended protocol using zinterstore sends in order from 2 to 21 keys") {
     assertEquals(zinterstore(k1, k2, d).encode, frame("ZINTERSTORE", "d", "2", "k1", "k2"))
     assertEquals(zinterstore(k1, k2, k3, d).encode, frame("ZINTERSTORE", "d", "3", "k1", "k2", "k3"))

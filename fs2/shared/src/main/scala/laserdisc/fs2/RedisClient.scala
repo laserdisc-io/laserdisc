@@ -64,8 +64,8 @@ object RedisClient {
     /** With credentials, each connection logs in before anything else, and with a database it selects it, so a client that reconnects is
       * logged in and in the same database. A server refusing either stops the client with [[ConnectionSetupRefused]], unless it refuses
       * only for now, as while it loads its data or has too many clients: then the client connects again. With [[Tls]], each connection is
-      * encrypted, and the server's certificate checked. With `ClusterMode.Detect`, the first command finds out whether the server runs as a
-      * cluster, and if it does, each command goes to the primary that serves its keys
+      * encrypted, and the server's certificate checked. With `ClusterMode.Detect()`, the first command finds out whether the server runs as
+      * a cluster, and if it does, each command goes to the primary that serves its keys
       */
     @inline final def to(
         host: Host,
@@ -76,7 +76,7 @@ object RedisClient {
         database: Option[DbIndex] = None,
         tls: Option[Tls[F]] = None,
         reconnect: Reconnect = Reconnect.default,
-        cluster: ClusterMode = ClusterMode.Detect
+        cluster: ClusterMode = ClusterMode.Detect()
     ): Resource[F, RedisClient[F] { type Speaks = V }] =
       toNodes(
         NonEmptySet.one(RedisAddress(host, port)),
@@ -100,7 +100,7 @@ object RedisClient {
         database: Option[DbIndex] = None,
         tls: Option[Tls[F]] = None,
         reconnect: Reconnect = Reconnect.default,
-        cluster: ClusterMode = ClusterMode.Detect
+        cluster: ClusterMode = ClusterMode.Detect()
     ): Resource[F, RedisClient[F] { type Speaks = V }] = {
       val listed = addresses.toSortedSet.toList
       routed(listed, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, cluster)(impl.mkClientOf[F, V])
@@ -119,7 +119,7 @@ object RedisClient {
         database: Option[DbIndex] = None,
         tls: Option[Tls[F]] = None,
         reconnect: Reconnect = Reconnect.default,
-        cluster: ClusterMode = ClusterMode.Detect
+        cluster: ClusterMode = ClusterMode.Detect()
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
       routed(List(RedisAddress(host, port)), receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, cluster)(
         impl.mkDedicatedOf[F, V]

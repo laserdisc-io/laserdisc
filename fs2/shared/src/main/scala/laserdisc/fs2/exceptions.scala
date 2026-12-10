@@ -145,8 +145,8 @@ final case class SubscriptionInterrupted(cause: Throwable)
 final case class ShardChannelMoved(channel: String)
     extends RuntimeException(s"The subscription to $channel ended, as the cluster moved its slot to another node", null, true, false)
 
-/** The client was opened with `ClusterMode.Cluster`, and the server refused CLUSTER SLOTS, as one that doesn't run as a cluster does, with
-  * `reason`
+/** The client was opened with `ClusterMode.Cluster()`, and the server refused CLUSTER SLOTS, as one that doesn't run as a cluster does,
+  * with `reason`
   */
 final case class NotACluster(reason: String)
     extends RuntimeException(s"The server doesn't run as a cluster: ${protocol.RESPDecErr.capped(reason)}", null, true, false)

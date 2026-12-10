@@ -278,7 +278,7 @@ object CLI extends IOApp { self =>
     ): Stream[IO, ExitCode] = {
       // as redis-cli, to the server given, even when it runs as a cluster, unless with -c, and only a client speaking RESP3 gets the
       // tracking notices of its own connection
-      val routing = if (options.cluster) ClusterMode.Detect else ClusterMode.Standalone
+      val routing = if (options.cluster) ClusterMode.Detect() else ClusterMode.Standalone
       val connecting: Resource[IO, (DedicatedClient[IO], Stream[IO, Either[Feed.Unreadable, Feed.Invalidation]])] =
         if (options.resp3)
           RedisClient

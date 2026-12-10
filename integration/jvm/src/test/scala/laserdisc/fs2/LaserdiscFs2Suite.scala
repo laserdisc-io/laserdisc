@@ -104,7 +104,7 @@ abstract class LaserdiscFs2Suite(p: Port) extends FunSuite {
   )
 
   // how the suite's client finds out whether the server runs as a cluster
-  protected def clusterMode: ClusterMode = ClusterMode.Detect
+  protected def clusterMode: ClusterMode = ClusterMode.Detect()
 
   private var cleanUp: IO[Unit]               = null
   protected final var client: RedisClient[IO] = null

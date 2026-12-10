@@ -269,7 +269,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
       }
     }
     standalone.use { port =>
-      val forced   = RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Cluster).use(_.send(get[String]("b")))
+      val forced   = RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Cluster()).use(_.send(get[String]("b")))
       val detected = RedisClient[IO].to("127.0.0.1", port).use(client => client.send(get[String]("b")) >> client.send(get[String]("b")))
       (forced, detected).tupled.map { case (refused, sent) =>
         assertEquals(refused, Left(NotACluster("ERR This instance has cluster support disabled")))
@@ -604,6 +604,27 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
           // once to find out the cluster, then at once and a second later
           assert(asked >= 2 && asked <= 3, s"asked $asked times")
         }
+      }
+    }
+  }
+
+  test("the slots are read again every refreshSlotsEvery, so a command goes where its slot is served now with no redirection") {
+    IO.ref(false).flatMap { moved =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => moved.get.map(m => if (m) onlyFirst(a) else slots(a, b))
+      cluster((_, _, _) => named("first"), (_, _, _) => named("second"), slotsNow).use { case (port, _, gotB) =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Detect(refreshSlotsEvery = Some(200.millis))).use { client =>
+          client.send(get[String]("foo")).map(reply => assertEquals(reply, Right(Some("second")))) >> moved.set(true) >>
+            eventually(client.send(get[String]("foo")).map(_ == Right(Some("first"))), "sent foo where it's served now") >>
+            commands(gotB).map(sent => assert(sent.forall(_ == "GET foo"), sent))
+        }
+      }
+    }
+  }
+
+  test("with no refreshSlotsEvery, the slots are read again only when a command needs them to be") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, _) =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Detect(refreshSlotsEvery = None)).use { client =>
+        (client.send(get[String]("foo")) >> IO.sleep(1500.millis) >> slotsAsked(gotA)).map(asked => assertEquals(asked, 1))
       }
     }
   }

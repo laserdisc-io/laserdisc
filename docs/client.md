@@ -108,7 +108,7 @@ A command that fails gives a `Left` with one of these:
 | `FeedCommandRefused` | Commands such as `SUBSCRIBE` and `MONITOR` need a [subscriber](subscribing.md). It isn't sent. |
 | `CrossSlotRefused` | The command's keys are in different slots of a cluster. It isn't sent: see [Clusters](#clusters). |
 | `EveryNodeCommandRefused` | The command is meant for every node of a cluster. It isn't sent: see [Clusters](#clusters). |
-| `NotACluster` | The client was opened with `ClusterMode.Cluster`, and the server doesn't run as a cluster. |
+| `NotACluster` | The client was opened with `ClusterMode.Cluster()`, and the server doesn't run as a cluster. |
 
 Each error's message says why.
 
@@ -260,8 +260,13 @@ When a node can't be reached, the client asks another node where each slot is
 served now. Commands that weren't sent go there. Commands that were sent and
 got no reply fail, as they may have run.
 
+The client also asks every minute, so it finds nodes that joined or left the
+cluster. Pass `cluster = ClusterMode.Detect(refreshSlotsEvery = Some(30.seconds))`
+to ask more or less often, or `None` to ask only when a node moves keys or
+can't be reached.
+
 To send every command to the server you give, as to one on its own, pass
-`cluster = ClusterMode.Standalone`. With `ClusterMode.Cluster`, commands fail
+`cluster = ClusterMode.Standalone`. With `ClusterMode.Cluster()`, commands fail
 with `NotACluster` when the server doesn't run as one.
 
 A command's keys must be in one slot. Keys with the same tag, the part between

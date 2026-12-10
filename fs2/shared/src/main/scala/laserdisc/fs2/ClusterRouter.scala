@@ -165,26 +165,34 @@ private[fs2] object ClusterRouter {
           Ref.of[F, RedisClient.impl.Kept](RedisClient.impl.Kept.none)
         ).tupled
       )
-    } yield {
-      val (nodes, known, detecting, described, refreshes, watched, typed, settings) = state
-      new Router(
-        seed,
-        open,
-        mode,
-        fallbackHost,
-        speaking,
-        supervisor,
-        releases,
-        nodes,
-        known,
-        detecting,
-        described,
-        refreshes,
-        watched,
-        typed,
-        settings
-      )
-    }
+      router = {
+        val (nodes, known, detecting, described, refreshes, watched, typed, settings) = state
+        new Router(
+          seed,
+          open,
+          mode,
+          fallbackHost,
+          speaking,
+          supervisor,
+          releases,
+          nodes,
+          known,
+          detecting,
+          described,
+          refreshes,
+          watched,
+          typed,
+          settings
+        )
+      }
+      // the slots read again every refreshSlotsEvery, stopped before the connections close
+      every = mode match {
+        case ClusterMode.Detect(refreshSlotsEvery)  => refreshSlotsEvery
+        case ClusterMode.Cluster(refreshSlotsEvery) => refreshSlotsEvery
+        case ClusterMode.Standalone                 => None
+      }
+      _ <- every.fold(Resource.unit[F])(every => (F.sleep(every) >> router.refreshed).foreverM[Unit].background.void)
+    } yield router
 
   // the reading of the slots that's to come or under way, which those who asked for it wait for, and when the last one began
   private final case class Refreshes[F[_]](pending: Option[Deferred[F, Unit]], lastBegan: Option[FiniteDuration])
@@ -351,11 +359,14 @@ private[fs2] object ClusterRouter {
           (known.set(clustered) >> told).as(Right(clustered))
         // a refusal for now, as while the server loads its data, says nothing of what it is: the next batch asks again
         case Left(refused: Err) if RedisClient.impl.refusedForNow(refused) => F.pure(Left(refused))
-        case Left(refused: Err) if mode == ClusterMode.Detect              =>
+        case Left(refused: Err) if mode.isInstanceOf[ClusterMode.Detect]   =>
           (known.set(Mode.Standalone) >> log.info(s"The server doesn't run as a cluster: ${refused.message}")).as(Right(Mode.Standalone))
         case Left(refused: Err) => F.pure(Left(NotACluster(refused.message)))
         case Left(other)        => F.pure(Left(other))
       }
+
+    // the slots read again, as every refreshSlotsEvery: one that fails is in the log, and the next is read as planned
+    def refreshed: F[Unit] = refresh.flatten.handleErrorWith(e => log.warn(s"The cluster's slots couldn't be read again: ${e.getMessage}"))
 
     // the slots read again, at least MinBetweenRefreshes after they last began to be, once for all who ask meanwhile: what's given waits for
     // the reading to end. A server on its own has no slots to read

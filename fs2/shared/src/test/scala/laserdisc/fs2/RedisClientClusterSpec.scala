@@ -60,6 +60,9 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     "SET"   -> info("set", 1, 1, "write"),
     "EVAL"  -> info("eval", 0, 0, "noscript", "movablekeys"),
     "WATCH" -> info("watch", 1, -1, "fast"),
+    "DEL"   -> info("del", 1, -1, "write"),
+    // a key, then its value
+    "MSET"  -> s"*7\r\n${bulk("mset")}:-3\r\n*1\r\n+write\r\n:1\r\n:-1\r\n:2\r\n*0\r\n",
     "BLPOP" -> info("blpop", 1, -2, "write", "blocking"),
     // as Redis 7 says it, with the request policy of a command meant for every primary
     "DBSIZE" -> s"*10\r\n${bulk("dbsize")}:1\r\n*0\r\n:0\r\n:0\r\n:0\r\n*0\r\n*1\r\n${bulk("request_policy:all_shards")}*0\r\n*0\r\n"
@@ -180,6 +183,54 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
         }
         .map(sent => assertEquals(sent, Left(CrossSlotRefused("MGET", List(3300, 12182))))) >>
         (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector.empty[String], Vector.empty[String])))
+    }
+  }
+
+  // each key's value is its name and the primary's: MGET's of each, DEL's count of them, and MSET's OK
+  private def keyed(name: String): List[String] => IO[String] = {
+    case "MGET" :: keys => IO.pure(s"*${keys.size}\r\n" + keys.map(key => bulk(s"$key $name")).mkString)
+    case "DEL" :: keys  => IO.pure(s":${keys.size}\r\n")
+    case "MSET" :: _    => IO.pure("+OK\r\n")
+    case _              => IO.pure(bulk(name))
+  }
+
+  test("a command sent acrossSlots goes in parts, one to the primary of each slot, and their replies are joined into the command's") {
+    cluster((_, _, _) => keyed("first"), (_, _, _) => keyed("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { client =>
+          client.send(
+            mget[String, String, String]("b", "foo", "{b}c").acrossSlots,
+            del("foo", "b", "{b}c").acrossSlots,
+            mset("b", 1, "foo", 2).acrossSlots,
+            mget[String, String]("b", "{b}c").acrossSlots
+          )
+        }
+        .map(replies =>
+          assertEquals(
+            replies,
+            (Right(("b first", "foo second", "{b}c first")), Right(NonNegInt(3)), Right(OK), Right(("b first", "{b}c first")))
+          )
+        ) >>
+        (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+          assertEquals(a, Vector("MGET b {b}c", "DEL b {b}c", "MSET b 1", "MGET b {b}c"))
+          assertEquals(b, Vector("MGET foo", "DEL foo", "MSET foo 2"))
+        }
+    }
+  }
+
+  test("a command sent acrossSlots fails with the slot of a part that failed, and a plain one whose keys are in different slots says to") {
+    val failing: List[String] => IO[String] = {
+      case "MGET" :: _ => IO.pure("-ERR no\r\n")
+      case other       => keyed("second")(other)
+    }
+    cluster((_, _, _) => keyed("first"), (_, _, _) => failing).use { case (port, _, _) =>
+      RedisClient[IO].to("127.0.0.1", port).use { client =>
+        client.send(mget[String, String]("b", "foo").acrossSlots, mget[String, String]("b", "foo")).map { case (inParts, plain) =>
+          assertEquals(inParts, Left(AcrossSlotsFailed("MGET", 12182, Err("ERR no"))))
+          assert(plain.left.exists(_.getMessage.endsWith("or send it in parts with acrossSlots")), plain.toString)
+        }
+      }
     }
   }
 

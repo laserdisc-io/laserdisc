@@ -716,21 +716,51 @@ private[fs2] object ClusterRouter {
         }
 
     // the requests of a batch, each to the primary serving its slot, in their order: the batch's claim is shared by its parts. Those
-    // that set every connection go in their turn, after what came before them in the batch
-    private def route(topology: Topology, batch: Batch[F]): F[Unit] = {
-      val requests = batch.requests.toList.map(request => request -> commandsOf(request))
-      lookUp(requests.flatMap(_._2), batch.due) >> (described.get, typed.get, watched.get).flatMapN { (found, pinned, watching) =>
-        val plain =
-          if (pinned.isDefined) None
-          else
-            requests.traverse { case (request, commands) =>
-              if (request.special.isDefined || !request.protocol.isInstanceOf[Protocol.Single[?]]) None
-              // keys read while watched are read from the primary, which the transaction runs on
-              else plainly(found, commands).map { case (slot, reads) => (request, slot, reads && watching.isEmpty) }
-            }
-        plain.fold(routeEach(topology, found, requests, batch))(sendPlain(topology, _, batch))
+    // that set every connection go in their turn, after what came before them in the batch, and one sent across slots goes in parts, unless
+    // it's typed after a MULTI
+    private def route(topology: Topology, batch: Batch[F]): F[Unit] =
+      typed.get.flatMap(pinned => if (pinned.isDefined) F.pure(batch.requests) else batch.requests.flatTraverse(inParts)).flatMap { sent =>
+        val requests = sent.toList.map(request => request -> commandsOf(request))
+        lookUp(requests.flatMap(_._2), batch.due) >> (described.get, typed.get, watched.get).flatMapN { (found, pinned, watching) =>
+          val plain =
+            if (pinned.isDefined) None
+            else
+              requests.traverse { case (request, commands) =>
+                if (request.special.isDefined || !request.protocol.isInstanceOf[Protocol.Single[?]]) None
+                // keys read while watched are read from the primary, which the transaction runs on
+                else plainly(found, commands).map { case (slot, reads) => (request, slot, reads && watching.isEmpty) }
+              }
+          plain.fold(routeEach(topology, found, requests, batch))(sendPlain(topology, _, batch))
+        }
       }
-    }
+
+    // a request sent across slots, as one request for each slot of its keys, when they're in more than one: its caller is answered once
+    // every part is, with what the whole command would have replied, or with the first part that failed
+    private def inParts(request: Request[F]): F[Vector[Request[F]]] =
+      request.protocol.inParts.filter(_.parts.size > 1) match {
+        case None         => F.pure(Vector(request))
+        case Some(across) =>
+          val parts                                                    = across.parts.toVector
+          def answer(replies: Map[Int, Maybe[RESP]]): Maybe[request.A] = {
+            val each                      = parts.indices.map(replies(_))
+            val failed: Option[Throwable] = each.zip(parts).collectFirst { case (Left(error), (slot, _, _)) =>
+              AcrossSlotsFailed(across.command, slot, error)
+            }
+            failed.toLeft(each.collect { case Right(reply) => reply }).flatMap(across.joined(_, speaking))
+          }
+          Ref.of[F, Map[Int, Maybe[RESP]]](Map.empty).map { replies =>
+            parts.zipWithIndex.map { case ((_, _, part), at) =>
+              Request[F, RESP](
+                part,
+                reply =>
+                  replies.modify { all =>
+                    val now = all.updated(at, reply)
+                    now -> (if (now.size == parts.size) request.callback(answer(now)) else F.unit)
+                  }.flatten
+              )
+            }
+          }
+      }
 
     // the slot of a plain command's keys, none when it has none, and whether it only reads, worked out without effects: None when the
     // router must look closer, as for keys only the server can tell, keys in different slots, or a command meant for every node

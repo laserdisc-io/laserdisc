@@ -55,6 +55,7 @@ trait ClientExports extends ClientInstances {
   final type FeedCommandRefused         = laserdisc.fs2.FeedCommandRefused
   final type ServerUnavailable          = laserdisc.fs2.ServerUnavailable
   final type CrossSlotRefused           = laserdisc.fs2.CrossSlotRefused
+  final type AcrossSlotsFailed          = laserdisc.fs2.AcrossSlotsFailed
   final type EveryNodeCommandRefused    = laserdisc.fs2.EveryNodeCommandRefused
   final type SubscriptionInterrupted    = laserdisc.fs2.SubscriptionInterrupted
   final type ShardChannelMoved          = laserdisc.fs2.ShardChannelMoved
@@ -73,6 +74,7 @@ trait ClientExports extends ClientInstances {
   final val FeedCommandRefused: laserdisc.fs2.FeedCommandRefused.type                 = laserdisc.fs2.FeedCommandRefused
   final val ServerUnavailable: laserdisc.fs2.ServerUnavailable.type                   = laserdisc.fs2.ServerUnavailable
   final val CrossSlotRefused: laserdisc.fs2.CrossSlotRefused.type                     = laserdisc.fs2.CrossSlotRefused
+  final val AcrossSlotsFailed: laserdisc.fs2.AcrossSlotsFailed.type                   = laserdisc.fs2.AcrossSlotsFailed
   final val EveryNodeCommandRefused: laserdisc.fs2.EveryNodeCommandRefused.type       = laserdisc.fs2.EveryNodeCommandRefused
   final val SubscriptionInterrupted: laserdisc.fs2.SubscriptionInterrupted.type       = laserdisc.fs2.SubscriptionInterrupted
   final val ShardChannelMoved: laserdisc.fs2.ShardChannelMoved.type                   = laserdisc.fs2.ShardChannelMoved

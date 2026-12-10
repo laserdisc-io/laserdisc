@@ -415,13 +415,15 @@ trait StringBaseP extends Features {
   /** The values of the keys, as a tuple of as many (a missing key is `None` where the tuple has an `Option`, and an error anywhere else),
     * or as a `Seq` of `Option`s
     */
-  final def mget[A: Read[Arr.Of[OrNullBulk[Bulk]], _]: Read[Arr.Of[OrNull[Bulk]], _]](keys: OneOrMoreKeys): Single[A] =
-    Protocol("MGET", keys.value).as[Arr.Of[OrNullBulk[Bulk]], A].whenRESP3[Arr.Of[OrNull[Bulk]]]
+  final def mget[A: Read[Arr.Of[OrNullBulk[Bulk]], _]: Read[Arr.Of[OrNull[Bulk]], _]](keys: OneOrMoreKeys): Single.Splittable[A] =
+    Protocol("MGET", keys.value).as[Arr.Of[OrNullBulk[Bulk]], A].whenRESP3[Arr.Of[OrNull[Bulk]]].splitting(1, Single.Join.InOrder)
 
-  final def mset[L <: NonEmptyTuple: RESPParamWrite: LUBConstraint[_, (Key, ?)]](l: L): Single[OK] =
-    Protocol("MSET", l).as[Str, OK]
-  final def mset[P <: Product: RESPParamWrite: <:!<[EmptyTuple, _]](product: P): Single[OK] = Protocol("MSET", product).as[Str, OK]
-  final def mset[A: Show](values: OneOrMore[(Key, A)]): Single[OK]                          = Protocol("MSET", values.value).as[Str, OK]
+  final def mset[L <: NonEmptyTuple: RESPParamWrite: LUBConstraint[_, (Key, ?)]](l: L): Single.Splittable[OK] =
+    Protocol("MSET", l).as[Str, OK].splitting(2, Single.Join.AllOK)
+  final def mset[P <: Product: RESPParamWrite: <:!<[EmptyTuple, _]](product: P): Single.Splittable[OK] =
+    Protocol("MSET", product).as[Str, OK].splitting(2, Single.Join.AllOK)
+  final def mset[A: Show](values: OneOrMore[(Key, A)]): Single.Splittable[OK] =
+    Protocol("MSET", values.value).as[Str, OK].splitting(2, Single.Join.AllOK)
 
   final def msetnx[L <: NonEmptyTuple: RESPParamWrite: LUBConstraint[_, (Key, ?)]](l: L): Single[Boolean] =
     Protocol("MSETNX", l).as[Num, Boolean]

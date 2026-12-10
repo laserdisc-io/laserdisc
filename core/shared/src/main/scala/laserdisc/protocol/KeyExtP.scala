@@ -27,19 +27,19 @@ import Protocol.Single
 trait KeyExtP { this: KeyBaseP =>
   //format: off
   //DEL
-  final def del(key: Key, keys: Key*): Single[NonNegInt] =
+  final def del(key: Key, keys: Key*): Single.Splittable[NonNegInt] =
     del(OneOrMoreKeys.unsafeFrom(key :: keys.toList))
 
   //EXISTS
-  final def exists(key: Key, keys: Key*): Single[Option[PosInt]] =
+  final def exists(key: Key, keys: Key*): Single.Splittable[Option[PosInt]] =
     exists(OneOrMoreKeys.unsafeFrom(key :: keys.toList))
 
   //TOUCH
-  final def touch(key: Key, keys: Key*): Single[NonNegInt] =
+  final def touch(key: Key, keys: Key*): Single.Splittable[NonNegInt] =
     touch(OneOrMoreKeys.unsafeFrom(key :: keys.toList))
 
   //UNLINK
-  final def unlink(key: Key, keys: Key*): Single[NonNegInt] =
+  final def unlink(key: Key, keys: Key*): Single.Splittable[NonNegInt] =
     unlink(OneOrMoreKeys.unsafeFrom(key :: keys.toList))
   //format: on
 }

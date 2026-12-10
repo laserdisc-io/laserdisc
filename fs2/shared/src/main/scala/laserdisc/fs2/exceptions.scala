@@ -106,12 +106,28 @@ final case class ServerUnavailable(cause: Throwable)
     extends RuntimeException(s"No server available: ${Reason.of(cause)}", cause, true, false)
 
 /** The keys of `command` are in different slots of the cluster, `slots`, so it wasn't sent: a cluster runs a command only when its keys are
-  * in one slot, as keys with the same tag are, like `{user1}:name` and `{user1}:email`
+  * in one slot, as keys with the same tag are, like `{user1}:name` and `{user1}:email`. MGET, MSET, DEL, UNLINK, EXISTS and TOUCH can also
+  * be sent `acrossSlots`, in parts, one for each slot
   */
 final case class CrossSlotRefused(command: String, slots: Seq[Int])
     extends RuntimeException(
-      s"$command wasn't sent, as its keys are in different slots of the cluster, ${slots.mkString(", ")}: give them the same {tag}",
+      s"$command wasn't sent, as its keys are in different slots of the cluster, ${slots.mkString(", ")}: give them the same {tag}" +
+        (if (CrossSlotRefused.Splittable(command)) ", or send it in parts with acrossSlots" else ""),
       null,
+      true,
+      false
+    )
+
+object CrossSlotRefused {
+  // the commands that can be sent across slots
+  private final val Splittable: Set[String] = Set("MGET", "MSET", "DEL", "UNLINK", "EXISTS", "TOUCH")
+}
+
+/** `command`, sent `acrossSlots`, failed for its keys in `slot`, as `cause` says, while its parts for the other slots may have run */
+final case class AcrossSlotsFailed(command: String, slot: Int, cause: Throwable)
+    extends RuntimeException(
+      s"$command, sent across slots, failed for its keys in slot $slot, and its parts for the other slots may have run: ${Reason.of(cause)}",
+      cause,
       true,
       false
     )

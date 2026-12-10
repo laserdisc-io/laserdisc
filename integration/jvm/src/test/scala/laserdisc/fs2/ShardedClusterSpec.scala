@@ -143,6 +143,16 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(send(mget[Int, Int]("{t}a", "{t}b")), Right(1 -> 2))
   }
 
+  test("a command sent acrossSlots runs in parts on the primaries of its keys' slots, and replies as the whole command would have") {
+    ready
+    assertEquals(send(mset("b", 1, "c", 2, "foo", 3).acrossSlots), Right(OK))
+    assertEquals(send(mget[Int, Option[Int], Int, Int]("foo", "missing", "b", "c").acrossSlots), Right((3, None, 1, 2)))
+    assertEquals(send(exists("b", "c", "foo", "missing").acrossSlots), Right(Some(PosInt(3))))
+    assertEquals(send(touch("b", "c").acrossSlots), Right(NonNegInt(2)))
+    assertEquals(send(unlink("b", "c").acrossSlots), Right(NonNegInt(2)))
+    assertEquals(send(del("foo", "b", "c").acrossSlots), Right(NonNegInt(1)))
+  }
+
   test("a transaction runs on the primary of the slot keys were watched in, and one with keys in another slot isn't sent") {
     ready
     assertEquals(send(watch("{t}a")), Right(OK))

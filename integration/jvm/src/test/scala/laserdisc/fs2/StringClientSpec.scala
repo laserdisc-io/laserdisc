@@ -189,6 +189,8 @@ abstract class StringClientSpec(p: Port, dest: String, stringsOf: laserdisc.prot
     val keys = OneOrMoreKeys.unsafeFrom(List(Key("s:m1"), Key("s:m2")))
     assertEquals(send(mget[Int *: Option[Int] *: EmptyTuple](keys)), 1 *: Option.empty[Int] *: EmptyTuple)
     assertEquals(send(mget[Seq[Option[Int]]](keys)), Seq(Some(1), None))
+    // a server that isn't a cluster gets it as it is
+    assertEquals(send(mget[Seq[Option[Int]]](keys).acrossSlots), Seq(Some(1), None))
   }
 
   test(s"a $dest client appends, counts up and down and works on parts of a string") {

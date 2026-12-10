@@ -107,6 +107,7 @@ A command that fails gives a `Left` with one of these:
 | `WatchCleanupRefused` | As `WatchLost`, and the server also refused to end the watch. None of the transaction ran. |
 | `FeedCommandRefused` | Commands such as `SUBSCRIBE` and `MONITOR` need a [subscriber](subscribing.md). It isn't sent. |
 | `CrossSlotRefused` | The command's keys are in different slots of a cluster. It isn't sent: see [Clusters](#clusters). |
+| `AcrossSlotsFailed` | A part of a command sent across slots failed, and the other parts may have run: see [Clusters](#clusters). |
 | `EveryNodeCommandRefused` | The command is meant for every node of a cluster. It isn't sent: see [Clusters](#clusters). |
 | `NotACluster` | The client was opened with `ClusterMode.Cluster()`, and the server doesn't run as a cluster. |
 
@@ -274,6 +275,26 @@ A command's keys must be in one slot. Keys with the same tag, the part between
 whose keys are in different slots fails with `CrossSlotRefused`, and isn't
 sent. So does a transaction whose keys aren't in the slot of the keys watched
 for it.
+
+`MGET`, `MSET`, `DEL`, `UNLINK`, `EXISTS` and `TOUCH` can be sent across slots
+instead. Add `.acrossSlots`, and the client sends one command for each slot,
+each to the primary that serves it. You get one reply, as from the whole
+command: `MGET`'s values in the order of the keys, the counts of the others
+added up, and `MSET`'s `OK` once every part replied `OK`:
+
+```scala mdoc:compile-only
+import cats.effect.IO
+
+import laserdisc.redis_8_10.*
+
+def both(client: RedisClient[IO]): IO[Maybe[(Option[String], Option[String])]] =
+  client.send(mget[Option[String], Option[String]]("user1:name", "user2:name").acrossSlots)
+```
+
+The parts don't run as one command. Another client can see some of them done
+and not the others. When a part fails, the command fails with
+`AcrossSlotsFailed`, which says the slot, and the other parts may have run. A
+server that isn't a cluster gets the command as it is.
 
 Some commands are meant for every node, such as `DBSIZE`, `KEYS`, `FLUSHALL`,
 `SCRIPT LOAD` and `CONFIG SET`. Redis and Valkey say which, and those fail with

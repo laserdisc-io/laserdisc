@@ -207,4 +207,10 @@ final class ScriptingPSpec extends BaseSpec with ScriptingP {
     assertEquals(eval[Num, Long]("return 1").decode(Num(1L), RESPVersion.RESP3), 1L)
     assertEquals(fcall[Num, Long](Key("f")).whenRESP3[Num].decode(Num(1L), RESPVersion.RESP3), 1L)
   }
+
+  test("The Scripting protocol says when an argument has no Show to send it as a value") {
+    assume(isScala3, "Scala 2 reports it only when the code is fully compiled, which compileErrors doesn't do")
+    val errors = compileErrors("""final class Foo; evalargs[Num, Long]("return 1", OneOrMore.unsafeFrom(List[Value](1, new Foo)))""")
+    assert(errors.contains("Implicit not found Show[Foo], to send it as a value"), errors)
+  }
 }

@@ -52,8 +52,11 @@ private[fs2] object Invalidations {
   def apply[F[_]: Concurrent]: F[Invalidations[F]] =
     (Ref.of[F, Map[Long, Reader[F]]](Map.empty), Ref.of[F, Long](0L)).mapN(new Invalidations(_, _))
 
-  final class Reader[F[_]: Concurrent] private (queue: Queue[F, Either[Unreadable, Invalidation]], behind: Ref[F, Boolean]) {
-    def offer(notice: Either[Unreadable, Invalidation]): F[Unit] = queue.tryOffer(notice).flatMap(behind.set(true).unlessA(_))
+  final class Reader[F[_]: Concurrent] private[fs2] (queue: Queue[F, Either[Unreadable, Invalidation]], behind: Ref[F, Boolean]) {
+    // a notice with no room is dropped, and Everything follows the next one read. The stream may have read all there was meanwhile, and
+    // wait for a notice: Everything is queued too, when there's room for it now, which wakes it
+    def offer(notice: Either[Unreadable, Invalidation]): F[Unit] =
+      queue.tryOffer(notice).flatMap(queued => (behind.set(true) >> queue.tryOffer(Right(Invalidation.Everything)).void).unlessA(queued))
 
     // the notices dropped for want of room came after those queued, so Everything follows the next one read
     def stream: Stream[F, Either[Unreadable, Invalidation]] =

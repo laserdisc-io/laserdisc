@@ -91,7 +91,7 @@ final class DedicatedClientSpec extends CatsEffectSuite {
         for {
           blpop   <- client.send(blocking.forever.blpop[String](keys)).start
           _       <- IO.sleep(200.millis)
-          get     <- client.send(get[String]("a"), 500.millis).start
+          get     <- client.send(get[String]("a"), 5.seconds).start
           _       <- IO.sleep(1.second)
           waiting <- seen.get
           _       <- released.complete(())
@@ -100,6 +100,28 @@ final class DedicatedClientSpec extends CatsEffectSuite {
         } yield {
           assertEquals(waiting, List("BLPOP"))
           assertEquals(got, Right(Some("v")))
+        }
+      }
+    }
+  }
+
+  test("a command whose time is up before its turn times out, and is never sent") {
+    fixture.flatMap { case (released, seen, connections) =>
+      dedicated(released, seen, connections).use { client =>
+        for {
+          blpop   <- client.send(blocking.forever.blpop[String](keys)).start
+          _       <- IO.sleep(200.millis)
+          late    <- client.send(get[String]("a"), 300.millis).attempt
+          waiting <- seen.get
+          _       <- released.complete(())
+          _       <- blpop.joinWithNever
+          next    <- client.send(get[String]("b"), 2.seconds)
+          sent    <- seen.get
+        } yield {
+          assertEquals(late.leftMap(_.getMessage), Left(RequestTimedOut(get[String]("a")).getMessage))
+          assertEquals(waiting, List("BLPOP"))
+          assertEquals(next, Right(Some("v")))
+          assertEquals(sent, List("BLPOP", "GET"))
         }
       }
     }

@@ -30,7 +30,7 @@ import cats.data.NonEmptySet
 import cats.effect.kernel.{Deferred, Poll, Ref, Temporal}
 import cats.effect.syntax.all.*
 import cats.effect.std.{Mutex, Queue, Random}
-import cats.effect.{Async, Concurrent, Fiber, Resource}
+import cats.effect.{Async, Concurrent, Fiber, Outcome, Resource}
 import cats.syntax.all.*
 import laserdisc.protocol.{Feed, RESPRead}
 import laserdisc.protocol.Feed.{Invalidation, Unreadable}
@@ -316,7 +316,8 @@ object RedisClient {
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
       mkDedicatedOf[F, V](alone(establishedConn), establishedConn.invalidations)
 
-    // a dedicated client whose commands go through nodes, one at a time
+    // a dedicated client whose commands go through nodes, one at a time. Waiting for its turn counts towards a command's timeout: one whose
+    // time is up before its turn is never sent, and times out
     def mkDedicatedOf[F[_]: Temporal, V <: RESPVersion](
         routed: ClusterRouter.Nodes[F],
         notices: Stream[F, Either[Unreadable, Invalidation]]
@@ -327,13 +328,35 @@ object RedisClient {
             override type Speaks = V
             override final def nodes: ClusterRouter.Nodes[F]                                  = routed
             override final def released: Ref[F, Boolean]                                      = releasedWith
-            private val timedOffer: Batch[F] => F[Unit]                                       = new TimedOffer(routed.offer(_))
             override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = notices
             override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
                 implicit @nowarn ev0: Supported[V, In],
                 ev1: Handler.Aux[F, Env[F], In, Out]
             ): F[Out] =
-              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(ev1(timedOffer -> timeout, in)))
+              releasedWith.get.ifM(
+                Concurrent[F].raiseError(ClientTerminated),
+                Ref.of[F, F[Unit]](Concurrent[F].unit).flatMap { held =>
+                  // the batch goes once it's the send's turn, unless it's due first, and is then expired, which times the send out
+                  val inTurn: Batch[F] => F[Unit] = batch =>
+                    Concurrent[F].uncancelable { poll =>
+                      lockUntil(batch.due, poll).flatMap {
+                        case Some(unlock) => held.set(unlock) >> poll(routed.offer(batch))
+                        case None         => batch.expire
+                      }
+                    }
+                  ev1(new TimedOffer(inTurn) -> timeout, in).guarantee(held.get.flatten)
+                }
+              )
+
+            // the lock, and what gives it back, once it's free, or none once due has passed. A lock taken as the wait stops is given back
+            private def lockUntil(due: FiniteDuration, poll: Poll[F]): F[Option[F[Unit]]] =
+              mutex.lock.allocated.start.flatMap { taking =>
+                val stop = taking.cancel >> taking.join.flatMap {
+                  case Outcome.Succeeded(taken) => taken.flatMap(_._2)
+                  case _                        => Concurrent[F].unit
+                }
+                poll(until(taking.joinWithNever.map(taken => Option(taken._2)), due, stop.as(Option.empty[F[Unit]]))).onCancel(stop)
+              }
 
             override final def send[A](forever: Forever[A]): F[Maybe[A]] =
               releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(routed.forever(forever.protocol)))

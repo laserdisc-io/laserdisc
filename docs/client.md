@@ -465,7 +465,9 @@ own.
 ### Waiting for as long as it takes
 
 Use the commands under `blocking.forever`, on a dedicated client. It sends one
-command at a time, so it's for one caller. It sends other commands too:
+command at a time, so it's for one caller. It sends other commands too. A
+command waits for the one before it to return, and that wait counts towards its
+timeout:
 
 ```scala mdoc:compile-only
 import cats.effect.IO

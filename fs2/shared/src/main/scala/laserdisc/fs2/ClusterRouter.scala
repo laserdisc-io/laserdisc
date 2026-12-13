@@ -872,28 +872,46 @@ private[fs2] object ClusterRouter {
           }
         }
         .flatMap { targeted =>
-          def sendParts(parts: Vector[(Option[RedisAddress], Vector[Request[F]])]) =
-            parts.traverse_ { case (address, part) => send(address, part, batch) }
+          type Parts = Vector[(Option[RedisAddress], Vector[Request[F]])]
+          // a CLIENT CACHING waiting for the command it applies to, and where it goes when there's none
+          type Pending = Option[(Option[RedisAddress], Request[F])]
+          val nothing: (Parts, Pending) = (Vector.empty, None)
+          def sendParts(parts: Parts)   = parts.traverse_ { case (address, part) => send(address, part, batch) }
+          def added(parts: Parts, address: Option[RedisAddress], sent: Request[F]): Parts =
+            parts.indexWhere(_._1 == address) match {
+              case -1 => parts :+ (address -> Vector(sent))
+              case at => parts.updated(at, address -> (parts(at)._2 :+ sent))
+            }
+          def flushed(parts: Parts, pending: Pending): Parts =
+            pending.fold(parts) { case (address, cached) => added(parts, address, cached) }
           targeted
-            .foldLeft(F.pure(Vector.empty[(Option[RedisAddress], Vector[Request[F]])])) { case (sending, (request, routed)) =>
-              sending.flatMap { parts =>
+            .foldLeft(F.pure(nothing)) { case (sending, (request, routed)) =>
+              sending.flatMap { case (parts, pending) =>
                 routed match {
-                  case None                                        => sendParts(parts) >> everyConnection(request, batch).as(Vector.empty)
-                  case Some(Left(refused))                         => failed(batch, request, refused).as(parts)
-                  case Some(Right(Target(address, follows, slot))) =>
-                    val sent = if (follows) redirecting(request, address, slot, 0, batch) else request
-                    F.pure(parts.indexWhere(_._1 == address) match {
-                      case -1 => parts :+ (address -> Vector(sent))
-                      case at => parts.updated(at, address -> (parts(at)._2 :+ sent))
-                    })
+                  case None =>
+                    sendParts(flushed(parts, pending)) >> everyConnection(request, batch).as(nothing)
+                  case Some(Left(refused)) => failed(batch, request, refused).as(flushed(parts, pending) -> None)
+                  // a CLIENT CACHING goes with the command after it, which it applies to, and is sent on with it
+                  case Some(Right(Target(address, _, _))) if caching(request) => F.pure(flushed(parts, pending) -> Some(address -> request))
+                  case Some(Right(Target(address, follows, slot)))            =>
+                    val cached = pending.map(_._2)
+                    val sent   = if (follows) redirecting(request, address, slot, 0, batch, cached) else request
+                    F.pure(added(cached.fold(parts)(added(parts, address, _)), address, sent) -> None)
                 }
               }
             }
-            .flatMap(sendParts) >> targeted.traverse_ {
+            .flatMap { case (parts, pending) => sendParts(flushed(parts, pending)) } >> targeted.traverse_ {
             case (_, Some(Right(Target(_, _, slot)))) => uncovered(topology, slot)
             case _                                    => F.unit
           }
         }
+
+    // CLIENT CACHING, which applies to the next command on its connection
+    private def caching(request: Request[F]): Boolean =
+      request.special.contains("CLIENT") && (request.protocol match {
+        case single: Protocol.Single[?] => single.parameters.headOption.exists(word => Ascii.upper(word.value) == "CACHING")
+        case _                          => false
+      })
 
     // to a node, counted on its connection, or to the node the client was opened with
     private def send(address: Option[RedisAddress], requests: Vector[Request[F]], batch: Batch[F]): F[Unit] =
@@ -921,21 +939,26 @@ private[fs2] object ClusterRouter {
         at: Option[RedisAddress],
         slot: Option[Int],
         redirections: Int,
-        batch: Batch[F]
-    ): Request[F] =
+        batch: Batch[F],
+        cached: Option[Request[F]] = None
+    ): Request[F] = {
+      // the CLIENT CACHING before the command, sent again with it, which its caller has heard of already. ASKING lets in only the command
+      // after it, so a command sent on after an ASK goes without it
+      def cachedAgain = cached.toVector.map(Request.answering(_)(_ => F.unit))
       Request.answering(request) {
         case Left(unavailable: ServerUnavailable) if redirections < MaxRedirections =>
           val resent = servedAfterRefresh(slot, at).flatMap {
-            case Some(to) => send(Some(to), Vector(redirecting(request, Some(to), slot, redirections + 1, batch)), batch)
-            case None     => request.callback(Left(unavailable))
+            case Some(to) =>
+              send(Some(to), cachedAgain ++ Vector(redirecting(request, Some(to), slot, redirections + 1, batch, cached)), batch)
+            case None => request.callback(Left(unavailable))
           }
           supervisor.supervise(resent.handleErrorWith(e => request.callback(Left(e)))).void
         case Left(error: Err) if redirections < MaxRedirections =>
           def again(to: Option[RedisAddress], asking: Boolean, after: FiniteDuration): F[Unit] = {
             val asked  = Request[F, RESP](Protocol("ASKING", EmptyTuple).as(using RESPRead.raw), _ => F.unit)
-            val resend = redirecting(request, to, slot, redirections + 1, batch)
+            val resend = redirecting(request, to, slot, redirections + 1, batch, cached)
             val sent   =
-              F.sleep(after).whenA(after > Duration.Zero) >> send(to, if (asking) Vector(asked, resend) else Vector(resend), batch)
+              F.sleep(after).whenA(after > Duration.Zero) >> send(to, if (asking) Vector(asked, resend) else cachedAgain :+ resend, batch)
             supervisor.supervise(sent.handleErrorWith(e => request.callback(Left(e)))).void
           }
           Redirection.of(error, at.fold(fallbackHost)(_.host)) match {
@@ -951,5 +974,6 @@ private[fs2] object ClusterRouter {
           }
         case reply => request.callback(reply)
       }
+    }
   }
 }

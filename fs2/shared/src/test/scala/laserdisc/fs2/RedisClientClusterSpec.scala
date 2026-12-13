@@ -492,6 +492,52 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  // OK to CLIENT CACHING, and its name to anything else
+  private def cachingOk(name: String): List[String] => IO[String] = {
+    case "CLIENT" :: "CACHING" :: _ => IO.pure("+OK\r\n")
+    case _                          => IO.pure(bulk(name))
+  }
+
+  test("CLIENT CACHING goes with the command after it, to that command's node") {
+    cluster((_, _, _) => cachingOk("first"), (_, _, _) => cachingOk("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { client =>
+          client.send(redis_6_2.client.caching(true), get[String]("foo"))
+        }
+        .flatMap { case (cached, got) =>
+          (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
+            assertEquals(cached, Right(OK))
+            assertEquals(got, Right(Some("second")))
+            assertEquals(onA, Vector.empty[String])
+            assertEquals(onB, Vector("CLIENT CACHING YES", "GET foo"))
+          }
+        }
+    }
+  }
+
+  test("CLIENT CACHING is sent on again with the command after it, when a MOVED sends that command elsewhere") {
+    val movingFoo: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
+      case List("GET", "foo") => IO.pure(s"-MOVED 12182 127.0.0.1:${a.value}\r\n")
+      case other              => cachingOk("second")(other)
+    }
+    cluster((_, _, _) => cachingOk("first"), movingFoo).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { client =>
+          client.send(redis_6_2.client.caching(true), get[String]("foo"))
+        }
+        .flatMap { case (cached, got) =>
+          (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
+            assertEquals(cached, Right(OK))
+            assertEquals(got, Right(Some("first")))
+            assertEquals(onA, Vector("CLIENT CACHING YES", "GET foo"))
+            assertEquals(onB, Vector("CLIENT CACHING YES", "GET foo"))
+          }
+        }
+    }
+  }
+
   test("a client's primaries are the nodes serving the slots, in the order of their slots, and a client of one node sends only to it") {
     cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
       RedisClient.resp2[IO].to("127.0.0.1", port).use { client =>

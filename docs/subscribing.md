@@ -166,7 +166,8 @@ Each notice is `Right(Invalidation.Keys(keys))`, or
   notices that come once it's started. Each stream from `invalidations` gets
   every notice.
 - **`caching` only applies to the next command**, so send them together:
-  `redisClient.send(client.caching(true), get[String]("key"))`.
+  `redisClient.send(client.caching(true), get[String]("key"))`. On a cluster,
+  both go to the node of the command's keys.
 - **Tracking covers the whole client.** Everything any part of your program
   reads on it is tracked. To track only some reads, use a client of their own.
 - **On Dragonfly**, `trackingOptions.here` takes only `optin`, `optout` and

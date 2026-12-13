@@ -246,4 +246,20 @@ final class RESPReaderSpec extends BaseSpec {
       Vector(s"a${200 * 1024}:1", "x3:3", s"b${200 * 1024}:1", "Str(OK)", s"c${200 * 1024}:1")
     )
   }
+
+  test("the size a bulk string declares takes memory only as its bytes come") {
+    val reader = new RESPReader
+    val header = bytes(s"$$${Int.MaxValue - 100}\r\nabc")
+    reader.read(header, 0, header.length)(reply => fail(s"unexpected reply $reply"))
+    assert(reader.room <= 2 * 1024 * 1024, s"the reader made room for ${reader.room} bytes")
+  }
+
+  test("a bulk string bigger than the room made ahead, arriving in chunks, is read whole") {
+    val size          = 3 * 1024 * 1024 + 7
+    val (gave, error) = read(bytes(s"$$$size\r\n${"v" * size}\r\n+OK\r\n"), 50000)
+    assertEquals(error, None)
+    assertEquals(gave.size, 2)
+    assertEquals(gave.collect { case bulk: Bulk => bulk.value.length }, Vector(size))
+    assertEquals(gave.last, Str("OK"))
+  }
 }

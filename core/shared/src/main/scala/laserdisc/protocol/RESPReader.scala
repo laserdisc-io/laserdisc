@@ -79,7 +79,7 @@ private[laserdisc] final class RESPReader {
       end = 0
     } else if ((buffer ne own) || start > 0) {
       val left   = end - start
-      val needed = math.max(left.toLong, wanted - start)
+      val needed = ahead(left.toLong)
       val target = if (own.length >= needed) own else new Array[Byte](roomFor(needed))
       System.arraycopy(buffer, start, target, 0, left)
       own = target
@@ -89,8 +89,9 @@ private[laserdisc] final class RESPReader {
     }
 
   private def append(bytes: Array[Byte], offset: Int, length: Int): Unit = {
-    val needed = math.max((end - start).toLong + length, wanted - start)
-    if (needed > MaxBuffer) throw tooBig
+    val come = (end - start).toLong + length
+    if (math.max(come, wanted - start) > MaxBuffer) throw tooBig
+    val needed = ahead(come)
     if (end + length > buffer.length) {
       val left   = end - start
       val target = if (needed <= own.length) own else new Array[Byte](roomFor(needed))
@@ -114,6 +115,13 @@ private[laserdisc] final class RESPReader {
     }
     start += delta
   }
+
+  // how many bytes the reader's own buffer holds, for tests
+  private[protocol] def room: Int = own.length
+
+  // the room for what's come, and for what a reply that hasn't all come says is still to come, up to Ahead more: the size a reply declares
+  // takes memory only as its bytes come
+  private def ahead(come: Long): Long = math.max(come, math.min(wanted - start, come + Ahead))
 
   private def roomFor(needed: Long): Int = math.min(MaxBuffer.toLong, math.max(needed, own.length.toLong * 2L)).toInt
 
@@ -364,6 +372,8 @@ private[laserdisc] object RESPReader {
   private final val ShrinkAbove = 1024 * 1024
   // the size from which a bulk string can be given the reader's buffer
   private final val GivenFrom = 64 * 1024
+  // the most room made ahead of the bytes that came, for the rest of a reply
+  private final val Ahead = 1024 * 1024
   // the most an array can hold
   private final val MaxBuffer = Int.MaxValue - 8
 

@@ -56,8 +56,8 @@ object RedisClient {
   @inline final def resp3[F[_]: Async: Network: LogSelector]: RedisClientConnector[F, RESPVersion.RESP3] =
     new RedisClientConnector(RESPVersion.RESP3)
 
-  /** The biggest reply a client or a subscriber reads, unless told otherwise: 512 MiB, Redis' own limit for a value. A bigger one closes
-    * the connection, and fails with [[ReplyTooBig]]
+  /** The biggest reply a client or a subscriber reads, unless told otherwise: 512 MiB, Redis' own limit for a value, counted as the server
+    * sends the reply, so a value that big is a little over it. A bigger one closes the connection, and fails with [[ReplyTooBig]]
     */
   final val DefaultMaxReplySize: PosInt = PosInt.unsafeFrom(512 * 1024 * 1024)
 

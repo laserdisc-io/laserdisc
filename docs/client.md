@@ -393,8 +393,9 @@ To change the 8 MiB buffer that holds replies, pass `receiveBufferSizeBytes`.
 On Scala.js, Node.js chooses it.
 
 A reply bigger than 512 MiB closes its connection, and the commands waiting on
-it fail with `ReplyTooBig`. To read bigger replies, up to about 2 GiB, pass
-`maxReplySize`:
+it fail with `ReplyTooBig`. The size is the reply's as the server sends it, so a
+value of 512 MiB, or an array whose values add up to it, is a little bigger. To
+read bigger replies, up to about 2 GiB, pass `maxReplySize`:
 
 ```scala mdoc:compile-only
 import cats.effect.{IO, Resource}

@@ -68,8 +68,9 @@ def getAll(client: RedisClient[IO], keys: List[Key]): IO[List[Maybe[Option[Strin
 `Protocols.sequence` make one of a list. With cats, `traverse` and the like
 work too, as in `keys.traverse(key => Protocols(get[String](key)))`.
 
-The commands go to the server in the order you combined them. The timeout is
-for all of them, as for any `send`.
+The commands go to the server in the order you combined them. On a cluster,
+that's the order on each node: commands for different nodes can run in any
+order. The timeout is for all of them, as for any `send`.
 
 ## Timeouts
 

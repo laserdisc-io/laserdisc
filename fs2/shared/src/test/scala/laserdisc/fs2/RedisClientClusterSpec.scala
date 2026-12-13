@@ -766,6 +766,32 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test(
+    "the connection to a node that left the cluster closes once what was sent to it is answered, a send that timed out before it went too"
+  ) {
+    IO.ref(false).flatMap { left =>
+      val slotsNow: (Port, Port) => IO[String]                        = (a, b) => left.get.map(l => if (l) onlyFirst(a) else slots(a, b))
+      val first: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+        case "CLIENT" :: _ => IO.pure("+OK\r\n")
+        case _             => IO.pure(bulk("first"))
+      }
+      // the second sets a new connection's name only after a while, so a send to it times out before the connection takes it
+      val second: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => {
+        case "CLIENT" :: "SETNAME" :: _ => IO.sleep(2.seconds).as("+OK\r\n")
+        case _                          => IO.pure(bulk("second"))
+      }
+      val named = Protocol("CLIENT", List("SETNAME", "app")).as(using RESPRead.raw)
+      failing(first, second, slotsNow).use { case (port, _, _, _, _, openOnSecond) =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Detect(refreshSlotsEvery = Some(200.millis))).use { client =>
+          client.send(named) >> client.send(get[String]("foo"), 300.millis).attempt.flatMap { late =>
+            IO(assert(late.left.exists(_.isInstanceOf[RequestTimedOut[?]]), late)) >> left.set(true) >>
+              eventually(openOnSecond.map(_ == 0), "closed the connection to the node that left")
+          }
+        }
+      }
+    }
+  }
+
   test("a command for a slot no primary serves goes to any, and the slots are read again, which say where the slot's served now") {
     IO.ref(0).flatMap { asked =>
       val slotsNow: (Port, Port) => IO[String] = (a, b) => asked.getAndUpdate(_ + 1).map(n => if (n == 0) firstsOnly(a) else slots(a, b))

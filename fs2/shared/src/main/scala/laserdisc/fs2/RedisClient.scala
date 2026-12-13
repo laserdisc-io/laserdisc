@@ -686,6 +686,14 @@ object RedisClient {
                 def unsent(batch: Batch[F], sent: Ref[F, Int]): F[Unit] =
                   sent.get.flatMap(n => unsentRequests.update(_ ++ batch.requests.drop(n)).whenA(n < batch.requests.size))
 
+                // a batch no connection took, as its caller gave up first, was never sent: its requests are answered all the same, as the
+                // cluster's router waits for those of its own, which count what's on a node's connection. One another connection took
+                // is answered there
+                def skipped(batch: Batch[F]): F[Unit] =
+                  batch.claim.untaken.flatMap(
+                    batch.requests.traverse_(request => request.callback(Left(RequestTimedOut(request.protocol)))).whenA(_)
+                  )
+
                 // a batch the caller gave up on while it was queued isn't sent. The finalizer covers the claim too, as sending can be
                 // cancelled once the batch is claimed and before it's sent. Until the connection claims it, the batch has nothing for
                 // the finalizer to fail: one it doesn't claim is sent again or was given up on
@@ -695,11 +703,11 @@ object RedisClient {
                       .flatTap(sent.set(0).whenA(_))
                       .uncancelable
                       .flatMap { claimed =>
-                        Temporal[F].monotonic
-                          .flatMap(now =>
+                        if (claimed)
+                          Temporal[F].monotonic.flatMap(now =>
                             sendAll(address, connection, dueBy(now, batch.timeout), sent, batch.requests.toList, Some(batch))(write)
                           )
-                          .whenA(claimed)
+                        else skipped(batch)
                       }
                       .guarantee(unsent(batch, sent))
                   }
@@ -725,7 +733,7 @@ object RedisClient {
                             guarded(address, connection, batch.requests.toList).flatMap(
                               sending(dueBy(now, batch.timeout), _, of = Some(batch))
                             )
-                          else Chunk.empty[RESP].pure[F]
+                          else skipped(batch).as(Chunk.empty[RESP])
                         }
                       }
                       .map(Chunk.concat(_))
@@ -1048,11 +1056,13 @@ object RedisClient {
 
                 // once the connection has ended, nothing takes from the queue, so a send queued after it fails at once, whether it came
                 // before the queue was emptied or after, with the reason the client stopped. A full queue is waited on until the batch's time
-                // is up: then the batch isn't queued, and it expires
+                // is up: then the batch isn't queued, it expires, and its requests are answered
                 val queueing: Batch[F] => F[Unit] = { batch =>
                   queue.tryOffer(batch).flatMap { queued =>
                     if (queued) Concurrent[F].unit
-                    else until(queue.offer(batch).as(true), batch.due, Concurrent[F].pure(false)).flatMap(batch.expire.unlessA(_))
+                    else
+                      until(queue.offer(batch).as(true), batch.due, Concurrent[F].pure(false))
+                        .flatMap(queued => (batch.expire >> skipped(batch)).unlessA(queued))
                   } >> stopped.get.flatMap(_.traverse_(failQueued))
                 }
 

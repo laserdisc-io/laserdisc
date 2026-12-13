@@ -115,6 +115,9 @@ private[fs2] final class Claim[F[_]] private (shared: Ref[F, Claim.State], part:
   // whether no connection has taken the part, so it wasn't sent
   def untaken(implicit F: Functor[F]): F[Boolean] = F.map(shared.get)(state => !state.taken(part))
 
+  // whether the caller gave up before a connection took the part, which is then never sent
+  def dropped(implicit F: Functor[F]): F[Boolean] = F.map(shared.get)(state => state.givenUp && !state.taken(part))
+
   // by the caller: true when the part wasn't taken, so it won't be sent
   def giveUp: F[Boolean] = shared.modify(state => state.copy(givenUp = true) -> !state.taken(part))
 

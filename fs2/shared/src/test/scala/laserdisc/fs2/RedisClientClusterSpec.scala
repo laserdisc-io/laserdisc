@@ -1178,4 +1178,108 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
       }
     }
   }
+
+  private def decoded(text: String): RESP = {
+    val bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+    val read  = Vector.newBuilder[RESP]
+    new protocol.RESPReader().read(bytes, 0, bytes.length)(read += _)
+    read.result().head
+  }
+
+  // two fake nodes on an in-memory wire, the second holding GET foo until let through, so that what's sent to it after waits unsent. Each
+  // keeps what it gets, answers CLUSTER SLOTS, COMMAND INFO, WATCH, UNWATCH, MULTI and EXEC, and anything else with its port
+  private def holdingFoo[A](
+      body: (RedisClient[IO], Ref[IO, Map[RedisAddress, Vector[String]]], Deferred[IO, Unit], Deferred[IO, Unit]) => IO[A]
+  ): IO[A] = {
+    val first            = address(Port.unsafeFrom(17001))
+    val slotsReply: RESP = Arr(
+      Arr(Num(0), Num(8191), Arr(Bulk("127.0.0.1"), Num(17001), Bulk("a" * 40))),
+      Arr(Num(8192), Num(16383), Arr(Bulk("127.0.0.1"), Num(17002), Bulk("b" * 40)))
+    )
+    (IO.ref(Map.empty[RedisAddress, Vector[String]]), Deferred[IO, Unit], Deferred[IO, Unit]).flatMapN { (received, held, continue) =>
+      val server: (RedisAddress, IO[Unit]) => _root_.fs2.Pipe[IO, RESP, RESP] = (at, onConnected) =>
+        commands =>
+          Stream.exec(onConnected) ++ commands.evalMap { command =>
+            val ws = words(command)
+            received.update(all => all.updated(at, all.getOrElse(at, Vector.empty) :+ ws.mkString(" "))) >> (ws match {
+              case "CLUSTER" :: "SLOTS" :: Nil  => IO.pure(slotsReply)
+              case "COMMAND" :: "INFO" :: names =>
+                IO.pure(decoded(s"*${names.size}\r\n" + names.map(infos.getOrElse(_, "$-1\r\n")).mkString))
+              case "GET" :: "foo" :: Nil                            => held.complete(()) >> continue.get.as(Bulk("foo"))
+              case ("WATCH" | "UNWATCH" | "MULTI" | "DISCARD") :: _ => IO.pure(Str("OK"))
+              case "EXEC" :: Nil                                    => IO.pure(Arr(Nil))
+              case _                                                => IO.pure(Bulk(at.port.value.toString))
+            })
+          }
+      val wire = RedisClient.impl.piped(server)
+      RedisClient.impl
+        .connection[IO](wire, List(first))
+        .flatMap(seed =>
+          ClusterRouter[IO](
+            seed,
+            (at, kept) => RedisClient.impl.connection[IO](wire, List(at), keptFirst = kept),
+            ClusterMode.Detect(),
+            first.host,
+            RESPVersion.RESP2
+          )
+        )
+        .flatMap(RedisClient.impl.mkClientOf[IO, RESPVersion.RESP2](_, Stream.empty))
+        .use(body(_, received, held, continue))
+    }
+  }
+
+  // what ends a watch, sent with foo's node held: it waits unsent and times out or is cancelled, and the watch stays for the transaction
+  // after it, which fails for keys in another slot, and goes nowhere
+  private def endedUnsent(end: (RedisClient[IO], FiniteDuration) => IO[Unit]) =
+    holdingFoo { (client, received, held, continue) =>
+      for {
+        watched <- client.send(watch("foo"))
+        holding <- client.send(get[String]("foo")).start
+        _       <- held.get
+        _       <- end(client, 200.millis)
+        ran     <- client.send(multi(get[String]("b")))
+        got     <- received.get
+        _       <- continue.complete(())
+        _       <- holding.joinWithNever
+      } yield {
+        assertEquals(watched, Right(OK))
+        assertEquals(ran, Left(CrossSlotRefused("MULTI", List(12182, 3300))))
+        assert(!got.values.flatten.exists(sent => sent == "UNWATCH" || sent == "MULTI"), got)
+      }
+    }
+
+  test("an UNWATCH that times out before it's sent leaves the watch for the transaction after it") {
+    endedUnsent((client, timeout) => client.send(unwatch, timeout).attempt.map(ended => assert(ended.isLeft, ended.toString)))
+  }
+
+  test("an UNWATCH cancelled before it's sent leaves the watch for the transaction after it") {
+    endedUnsent((client, wait) => client.send(unwatch).start.flatMap(ending => IO.sleep(wait) >> ending.cancel))
+  }
+
+  test("a watched transaction that times out before it's sent leaves the watch for the transaction after it") {
+    endedUnsent((client, timeout) => client.send(multi(get[String]("foo")), timeout).attempt.map(ran => assert(ran.isLeft, ran.toString)))
+  }
+
+  test("an EXEC typed as a plain command that times out before it's sent leaves what's typed after it going to MULTI's node") {
+    holdingFoo { (client, received, held, continue) =>
+      for {
+        _       <- client.send(watch("foo"))
+        _       <- client.send(raw("MULTI"))
+        holding <- client.send(get[String]("foo")).start
+        _       <- held.get
+        ended   <- client.send(raw("EXEC"), 200.millis).attempt
+        after   <- client.send(raw("GET", "b")).start
+        _       <- IO.sleep(200.millis)
+        _       <- continue.complete(())
+        _       <- holding.joinWithNever
+        _       <- after.joinWithNever
+        got     <- received.get
+      } yield {
+        assert(ended.isLeft, ended.toString)
+        val (a, b) =
+          (got.getOrElse(address(Port.unsafeFrom(17001)), Vector.empty), got.getOrElse(address(Port.unsafeFrom(17002)), Vector.empty))
+        assert(b.contains("GET b") && !a.contains("GET b"), got)
+      }
+    }
+  }
 }

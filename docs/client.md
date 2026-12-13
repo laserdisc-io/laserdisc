@@ -271,6 +271,11 @@ To send every command to the server you give, as to one on its own, pass
 `cluster = ClusterMode.Standalone`. With `ClusterMode.Cluster()`, commands fail
 with `NotACluster` when the server doesn't run as one.
 
+The client runs `CLUSTER SLOTS` to find out, and `COMMAND INFO` to find each
+command's keys, so with ACLs, let the user run both. If `CLUSTER SLOTS` is
+refused, the client takes the server as one on its own and logs a warning. If
+`COMMAND INFO` is refused, commands go to any primary, which redirects them.
+
 A command's keys must be in one slot. Keys with the same tag, the part between
 `{` and `}`, share a slot, as `{user1}:name` and `{user1}:email` do. A command
 whose keys are in different slots fails with `CrossSlotRefused`, and isn't

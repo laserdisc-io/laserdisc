@@ -401,8 +401,15 @@ private[fs2] object ClusterRouter {
           (known.set(clustered) >> told).as(Right(clustered))
         // a refusal for now, as while the server loads its data, says nothing of what it is: the next batch asks again
         case Left(refused: Err) if RedisClient.impl.refusedForNow(refused) => F.pure(Left(refused))
-        case Left(refused: Err) if mode.isInstanceOf[ClusterMode.Detect]   =>
-          (known.set(Mode.Standalone) >> log.info(s"The server doesn't run as a cluster: ${refused.message}")).as(Right(Mode.Standalone))
+        // a user who can't run CLUSTER SLOTS can't tell: the server is taken as one on its own, and the log says why
+        case Left(refused: Err) if mode.isInstanceOf[ClusterMode.Detect] =>
+          val told =
+            if (refused.message.startsWith("NOPERM "))
+              log.warn(
+                s"CLUSTER SLOTS was refused, so commands go to the server given, as if it didn't run as a cluster. If it does, let the user run CLUSTER SLOTS: ${refused.message}"
+              )
+            else log.info(s"The server doesn't run as a cluster: ${refused.message}")
+          (known.set(Mode.Standalone) >> told).as(Right(Mode.Standalone))
         case Left(refused: Err) => F.pure(Left(NotACluster(refused.message)))
         case Left(other)        => F.pure(Left(other))
       }

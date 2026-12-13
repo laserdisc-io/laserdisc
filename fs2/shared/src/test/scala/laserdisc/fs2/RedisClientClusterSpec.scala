@@ -28,6 +28,8 @@ import cats.syntax.all.*
 import commandsOf.redis_6_2.*
 import laserdisc.fs2.literals.*
 import laserdisc.protocol.RESPRead
+import log.effect.{LogLevel, LogLevels, LogWriter}
+import log.effect.internal.Show
 import laserdisc.fs2.FakeRedisServer.*
 import munit.CatsEffectSuite
 
@@ -708,6 +710,24 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
               assertEquals(mode, Right(Right(Some("17001"))), s"round $round")
               assertEquals(node, Right(Right(Some("17002"))), s"round $round")
             }
+        }
+      }
+    }
+  }
+
+  test("a user who can't run CLUSTER SLOTS sends every command to the server given, and the log says why") {
+    val refused: (Port, Port) => IO[String] =
+      (_, _) => IO.pure("-NOPERM User app has no permissions to run the 'cluster|slots' command\r\n")
+    IO.ref(Vector.empty[(LogLevel, String)]).flatMap { logged =>
+      implicit val logWriter: LogWriter[IO] = new LogWriter[IO] {
+        override def write[A: Show](level: LogLevel, a: =>A): IO[Unit] = logged.update(_ :+ (level -> implicitly[Show[A]].show(a)))
+      }
+      cluster((_, _, _) => named("first"), (_, _, _) => named("second"), refused).use { case (port, _, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use(_.send(get[String]("foo"))).flatMap { got =>
+          logged.get.map { lines =>
+            assertEquals(got, Right(Some("first")))
+            assert(lines.exists { case (level, line) => level == LogLevels.Warn && line.startsWith("CLUSTER SLOTS was refused") }, lines)
+          }
         }
       }
     }

@@ -84,30 +84,35 @@ object RedisChannel {
     }
 
   private[fs2] object impl {
-    // what the trace log says of a command or a reply: never its values, which can be passwords or the application's data
+    // what the trace log says of a command: its name, never its arguments, which can be passwords or the application's data
+    def command(resp: RESP): String = resp match {
+      case Arr(Bulk(name) :: arguments) => s"$name with ${arguments.size} argument(s)"
+      case other                        => described(other)
+    }
+
+    // what the trace log says of a reply: never its values, nor an error's message, which can repeat a command's arguments
     def described(resp: RESP): String = resp match {
-      case Arr(Bulk(command) :: arguments) => s"$command with ${arguments.size} argument(s)"
-      case Arr(elements)                   => s"an array of ${elements.size}"
-      case bulk: Bulk                      => s"a bulk string of ${bulk.bytes.size} bytes"
-      case NullBulk                        => "a null bulk string"
-      case NilArr                          => "a null array"
-      case Num(_)                          => "an integer"
-      case Str(_)                          => "a simple string"
-      case Err(message)                    => s"the error $message"
-      case Dict(entries)                   => s"a map of ${entries.size}"
-      case Uniq(elements)                  => s"a set of ${elements.size}"
-      case Push(elements)                  => s"a push of ${elements.size}"
-      case Dbl(_)                          => "a double"
-      case Bool(_)                         => "a boolean"
-      case BigNum(_)                       => "a big number"
-      case NullReply                       => "a null"
-      case Verbatim(_, text)               => s"a verbatim string of ${text.length} characters"
+      case Arr(elements)     => s"an array of ${elements.size}"
+      case bulk: Bulk        => s"a bulk string of ${bulk.bytes.size} bytes"
+      case NullBulk          => "a null bulk string"
+      case NilArr            => "a null array"
+      case Num(_)            => "an integer"
+      case Str(_)            => "a simple string"
+      case Err(message)      => s"the error ${message.takeWhile(_ != ' ')}"
+      case Dict(entries)     => s"a map of ${entries.size}"
+      case Uniq(elements)    => s"a set of ${elements.size}"
+      case Push(elements)    => s"a push of ${elements.size}"
+      case Dbl(_)            => "a double"
+      case Bool(_)           => "a boolean"
+      case BigNum(_)         => "a big number"
+      case NullReply         => "a null"
+      case Verbatim(_, text) => s"a verbatim string of ${text.length} characters"
     }
 
     // what comes together, as a batch's commands, is written at once
     def write[F[_]: MonadThrow](socketWrite: Chunk[Byte] => F[Unit])(resps: Chunk[RESP])(implicit logSelector: LogSelector[F]): F[Unit] = {
       val written = RESPWriter(resps.iterator)
-      resps.traverse_(resp => logSelector.log.trace(s"sending ${described(resp)}")) >>
+      resps.traverse_(resp => logSelector.log.trace(s"sending ${command(resp)}")) >>
         socketWrite(Chunk.array(written.array, 0, written.length))
     }
 

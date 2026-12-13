@@ -516,5 +516,5 @@ To see its logs, define an implicit `LogWriter`, such as
 nothing.
 
 At info, it logs its connections and their failures. At trace, it also logs
-each command's name and each reply's kind and size, but never their values,
-which can be passwords or your data.
+each command's name, each reply's kind and size, and each error's code, but
+never their values or an error's message, which can be passwords or your data.

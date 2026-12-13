@@ -75,7 +75,7 @@ final class RedisChannelSpec extends CatsEffectSuite {
       (sending.compile.drain >> receiving.compile.drain >> logged.get).map { lines =>
         assertEquals(
           lines,
-          Vector("sending AUTH with 1 argument(s)", "receiving a bulk string of 6 bytes", "receiving the error ERR wrong")
+          Vector("sending AUTH with 1 argument(s)", "receiving a bulk string of 6 bytes", "receiving the error ERR")
         )
       }
     }
@@ -84,6 +84,8 @@ final class RedisChannelSpec extends CatsEffectSuite {
   test("the trace log says what kind of reply each is, and its size, without its values") {
     val described = List[RESP](
       Arr(Num(1L), Num(2L)),
+      Arr(Bulk("secret"), Bulk("secret")),
+      Err("ERR unknown command 'secret', with args beginning with: 'secret'"),
       NullBulk,
       NilArr,
       Num(1L),
@@ -101,6 +103,8 @@ final class RedisChannelSpec extends CatsEffectSuite {
       described,
       List(
         "an array of 2",
+        "an array of 2",
+        "the error ERR",
         "a null bulk string",
         "a null array",
         "an integer",

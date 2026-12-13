@@ -23,7 +23,7 @@ package laserdisc
 package fs2
 
 import cats.effect.Async
-import cats.effect.kernel.{Deferred, Ref, Resource}
+import cats.effect.kernel.{Deferred, Ref, Resource, Unique}
 import cats.effect.std.Supervisor
 import cats.effect.syntax.all.*
 import cats.syntax.all.*
@@ -153,6 +153,8 @@ private[fs2] object ClusterRouter {
     def node(address: RedisAddress): Batch[F] => F[Unit]
     // a command that waits for as long as it takes, on the connection to the node it goes to
     def forever[A](protocol: Protocol[A]): F[Maybe[A]]
+    // how many nodes' connections are left to close with the client, for tests
+    private[fs2] def toClose: F[Int]
   }
 
   def apply[F[_]](
@@ -169,7 +171,7 @@ private[fs2] object ClusterRouter {
     }
     for {
       supervisor <- Supervisor[F]
-      releases   <- Resource.make(Ref.of[F, List[F[Unit]]](Nil))(_.get.flatMap(_.sequence_))
+      releases   <- Resource.make(Ref.of[F, Map[Unique.Token, F[Unit]]](Map.empty))(_.get.flatMap(_.values.toList.sequence_))
       state      <- Resource.eval(
         (
           Ref.of[F, Map[RedisAddress, Deferred[F, Either[Throwable, Opened[F]]]]](Map.empty),
@@ -225,7 +227,7 @@ private[fs2] object ClusterRouter {
       fallbackHost: Host,
       speaking: RESPVersion,
       supervisor: Supervisor[F],
-      releases: Ref[F, List[F[Unit]]],
+      releases: Ref[F, Map[Unique.Token, F[Unit]]],
       nodes: Ref[F, Map[RedisAddress, Deferred[F, Either[Throwable, Opened[F]]]]],
       known: Ref[F, Mode],
       detecting: Ref[F, Option[Deferred[F, Either[Throwable, Mode]]]],
@@ -242,6 +244,8 @@ private[fs2] object ClusterRouter {
   )(implicit F: Async[F], logSelector: LogSelector[F])
       extends Nodes[F] {
     private val log = logSelector.log
+
+    override private[fs2] def toClose: F[Int] = releases.get.map(_.size)
 
     // the primaries serving slots, in the order of the slots, or for a server on its own, the one the client is connected to
     override def primaries: F[List[RedisAddress]] =
@@ -486,9 +490,11 @@ private[fs2] object ClusterRouter {
                 val opening = F.uncancelable { _ =>
                   settings.get.flatMap(open(address, _).allocated.attempt).flatMap {
                     case Right((connection, release)) =>
-                      (F.memoize(release), Ref.of[F, Use](Use.Active(0))).flatMapN { (once, use) =>
-                        val node = new Opened(connection, once, use)
-                        releases.update(once :: _) >> opened.complete(Right(node)).as(Right(node): Either[Throwable, Opened[F]])
+                      // a connection closed before the client is no longer closed with it
+                      (F.memoize(release), Ref.of[F, Use](Use.Active(0)), F.unique).flatMapN { (once, use, token) =>
+                        val node = new Opened(connection, once.guarantee(releases.update(_ - token)), use)
+                        releases
+                          .update(_.updated(token, once)) >> opened.complete(Right(node)).as(Right(node): Either[Throwable, Opened[F]])
                       }
                     case Left(error) =>
                       nodes.update(_ - address) >> opened.complete(Left(error)).as(Left(error): Either[Throwable, Opened[F]])

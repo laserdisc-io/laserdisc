@@ -281,6 +281,7 @@ object RedisClient {
         override def primaries: F[List[RedisAddress]]                 = establishedConn.current.map(_.toList)
         override def node(address: RedisAddress): Batch[F] => F[Unit] = establishedConn.offer
         override def forever[A](protocol: Protocol[A]): F[Maybe[A]]   = establishedConn.sendForever(protocol)
+        override private[fs2] def toClose: F[Int]                     = Concurrent[F].pure(0)
       }
 
     // a client whose batches go through nodes: a connection's queue, or a cluster's router

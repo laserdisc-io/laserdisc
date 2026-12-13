@@ -598,6 +598,30 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("the connection to a node that left the cluster, once closed, is no longer kept to close with the client") {
+    IO.ref(false).flatMap { left =>
+      val slotsNow: (Port, Port) => IO[String]                         = (a, b) => left.get.map(l => if (l) onlyFirst(a) else slots(a, b))
+      val second: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
+        case List("GET", "foo") => left.set(true).as(s"-MOVED 12182 127.0.0.1:${a.value}\r\n")
+        case _                  => IO.pure(bulk("second"))
+      }
+      failing((_, _, _) => named("first"), second, slotsNow).use { case (port, _, _, _, _, openOnSecond) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          val toClose = client match {
+            case routed: RedisClient.impl.Routed[IO @unchecked] => routed.nodes.toClose
+            case other                                          => IO.raiseError(new IllegalStateException(s"not routed: $other"))
+          }
+          client.send(get[String]("bar")).map(reply => assertEquals(reply, Right(Some("first")))) >>
+            toClose.flatMap { before =>
+              client.send(get[String]("foo")).map(reply => assertEquals(reply, Right(Some("first")))) >>
+                eventually(openOnSecond.map(_ == 0), "closed the connection to the node that left") >>
+                eventually(toClose.map(_ == before), "no longer kept the connection to the node that left")
+            }
+        }
+      }
+    }
+  }
+
   test("a command for a slot no primary serves goes to any, and the slots are read again, which say where the slot's served now") {
     IO.ref(0).flatMap { asked =>
       val slotsNow: (Port, Port) => IO[String] = (a, b) => asked.getAndUpdate(_ + 1).map(n => if (n == 0) firstsOnly(a) else slots(a, b))

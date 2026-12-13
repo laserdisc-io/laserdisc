@@ -128,6 +128,10 @@ private[fs2] object ClusterRouter {
   // where a request goes, and whether it's sent on where the cluster says, and the slot of its keys, when it has some
   private final case class Target(address: Option[RedisAddress], follows: Boolean, slot: Option[Int])
 
+  // keys watched for a transaction: their slot, the node the watch went to, none for the one the client was opened with, and once that node
+  // has left the cluster, which ended the watch, what the transaction after it fails with
+  private final case class Watching(slot: Int, at: Option[RedisAddress], lost: Option[WatchLost])
+
   // a node's connection, closed once with the client, or before, once the node has left the cluster and the requests on it are answered
   private final class Opened[F[_]](val connection: Connection[F], val release: F[Unit], val use: Ref[F, Use])
 
@@ -179,7 +183,7 @@ private[fs2] object ClusterRouter {
           Ref.of[F, Option[Deferred[F, Either[Throwable, Mode]]]](None),
           Ref.of[F, Map[String, Option[Routing.Command]]](Map.empty),
           Ref.of[F, Refreshes[F]](Refreshes(None, None)),
-          Ref.of[F, Option[Int]](None),
+          Ref.of[F, Option[Watching]](None),
           Ref.of[F, Option[Option[RedisAddress]]](None),
           // a replica runs the commands that only read only on a connection that sent READONLY
           Ref.of[F, RedisClient.impl.Kept](
@@ -233,8 +237,8 @@ private[fs2] object ClusterRouter {
       detecting: Ref[F, Option[Deferred[F, Either[Throwable, Mode]]]],
       described: Ref[F, Map[String, Option[Routing.Command]]],
       refreshes: Ref[F, Refreshes[F]],
-      // the slot of the keys watched until a transaction, UNWATCH, EXEC, DISCARD or RESET ends the watch
-      watched: Ref[F, Option[Int]],
+      // the keys watched, until a transaction, UNWATCH, EXEC, DISCARD or RESET ends the watch
+      watched: Ref[F, Option[Watching]],
       // where a MULTI typed as a plain command went, until EXEC, DISCARD or RESET ends its transaction
       typed: Ref[F, Option[Option[RedisAddress]]],
       // what the client's connections were set to, as their name or tracking, which a connection opened later is set to first
@@ -443,6 +447,8 @@ private[fs2] object ClusterRouter {
         .modify(all => all.partition { case (address, _) => now.nodes.contains(address) })
         .flatMap(_.toList.traverse_ { case (address, opening) =>
           log.info(s"$address is no longer in the cluster, so its connection closes") >>
+            watched
+              .update(_.map(watching => if (watching.at.contains(address)) watching.copy(lost = Some(WatchLost(address))) else watching)) >>
             opening.get.flatMap(_.fold(_ => F.unit, leave))
         })
 
@@ -634,28 +640,54 @@ private[fs2] object ClusterRouter {
           case None if everyNode.isDefined => F.pure(Left(EveryNodeCommandRefused(everyNode.getOrElse(name))))
           case None                        =>
             request.protocol match {
+              // a watched transaction goes where the watch did, and isn't sent on elsewhere: the server refuses it if the slot moved
               case _: Protocol.Multi[?] =>
-                // a transaction refused leaves the watch as it is, as the server still has it
-                watched.modify { slot =>
-                  val all = (slot.toList ++ slots).distinct
-                  if (inOne(all, complete)) None -> Right(Target(owner(all.headOption), follows = slot.isEmpty, all.headOption))
-                  else slot                      -> Left(CrossSlotRefused("MULTI", all))
+                watched.modify {
+                  case None =>
+                    if (inOne(slots, complete)) None -> Right(Target(owner(slots.headOption), follows = true, slots.headOption))
+                    else None                        -> Left(CrossSlotRefused("MULTI", slots))
+                  case Some(watching) =>
+                    val all = (watching.slot :: slots).distinct
+                    // a transaction refused leaves the watch as it is, as the server still has it
+                    if (!inOne(all, complete)) Some(watching) -> Left(CrossSlotRefused("MULTI", all))
+                    else
+                      watching.lost match {
+                        case Some(lost) => None -> Left(lost)
+                        case None       => None -> Right(Target(watching.at, follows = false, Some(watching.slot)))
+                      }
                 }
               case _ =>
                 name match {
                   case "WATCH" =>
-                    watched.modify { slot =>
-                      val all = (slot.toList ++ slots).distinct
-                      if (inOne(all, complete)) all.headOption -> Right(Target(owner(all.headOption), follows = true, all.headOption))
-                      else slot                                -> Left(CrossSlotRefused(name, all))
+                    watched.modify {
+                      case None =>
+                        val at = owner(slots.headOption)
+                        if (!inOne(slots, complete)) None -> Left(CrossSlotRefused(name, slots))
+                        else
+                          slots.headOption.fold(Option.empty[Watching])(Watching(_, at, lost = None).some) -> Right(
+                            Target(at, follows = true, slots.headOption)
+                          )
+                      case Some(watching) =>
+                        val all = (watching.slot :: slots).distinct
+                        if (!inOne(all, complete)) Some(watching) -> Left(CrossSlotRefused(name, all))
+                        else
+                          watching.lost match {
+                            case Some(lost) => None           -> Left(lost)
+                            case None       => Some(watching) -> Right(Target(watching.at, follows = false, Some(watching.slot)))
+                          }
                     }
                   case "MULTI" =>
-                    watched.get.flatMap { slot =>
-                      val at = owner(slot)
-                      typed.set(Some(at)).as(Right(Target(at, follows = false, slot)))
+                    watched.get.flatMap {
+                      case Some(Watching(_, _, Some(lost))) => watched.set(None).as(Left(lost))
+                      case watching                         =>
+                        val at = watching.fold(owner(None))(_.at)
+                        typed.set(Some(at)).as(Right(Target(at, follows = false, watching.map(_.slot))))
                     }
                   case "UNWATCH" | "EXEC" | "DISCARD" | "RESET" =>
-                    watched.getAndSet(None).map(slot => Right(Target(owner(slot), follows = false, slot)))
+                    watched.getAndSet(None).map {
+                      case Some(watching) => Right(Target(watching.at, follows = false, Some(watching.slot)))
+                      case None           => Right(Target(owner(None), follows = false, None))
+                    }
                   case _ if inOne(slots, complete) =>
                     val reads = commands match {
                       case List(command) => replicas && command.name.flatMap(found.get).flatten.exists(_.readOnly(command.words))
@@ -907,7 +939,10 @@ private[fs2] object ClusterRouter {
             supervisor.supervise(sent.handleErrorWith(e => request.callback(Left(e)))).void
           }
           Redirection.of(error, at.fold(fallbackHost)(_.host)) match {
-            case Some(Redirection.Moved(movedSlot, to)) => moved(movedSlot, to) >> again(Some(to), asking = false, Duration.Zero)
+            // a WATCH sent on watches its keys where it's sent
+            case Some(Redirection.Moved(movedSlot, to)) =>
+              val watchedThere = watched.update(_.map(_.copy(at = Some(to)))).whenA(request.special.contains("WATCH"))
+              moved(movedSlot, to) >> watchedThere >> again(Some(to), asking = false, Duration.Zero)
             // ASKING lets in only the command after it, and a transaction's commands come after its MULTI
             case Some(Redirection.Ask(_)) if request.protocol.isInstanceOf[Protocol.Multi[?]] => request.callback(Left(error))
             case Some(Redirection.Ask(to))  => again(Some(to), asking = true, Duration.Zero)

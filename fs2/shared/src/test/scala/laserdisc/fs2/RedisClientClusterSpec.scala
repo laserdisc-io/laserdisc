@@ -444,6 +444,54 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("a watched transaction goes where the keys were watched, even once their slot has moved, and isn't sent on elsewhere") {
+    IO.ref(false).flatMap { moved =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => moved.get.map(m => if (m) slots(a, b, firstServes = 0 -> 13000) else slots(a, b))
+      (transactional("first"), transactional("second")).tupled.flatMap { case (first, second) =>
+        cluster(first, second, slotsNow).use { case (port, gotA, gotB) =>
+          RedisClient[IO]
+            .to("127.0.0.1", port, cluster = ClusterMode.Detect(refreshSlotsEvery = Some(200.millis)))
+            .use { client =>
+              client.send(watch("foo")) >> moved.set(true) >>
+                eventually(client.send(get[String]("foo")).map(_ == Right(Some("first"))), "read foo where it's served now") >>
+                client.send(multi(get[String]("foo")))
+            }
+            .flatMap { ran =>
+              (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
+                assertEquals(ran, Right(Some(Right(Some("second")))))
+                assert(!onA.contains("MULTI"), onA)
+                assertEquals(onB.headOption, Some("WATCH foo"))
+                assertEquals(onB.dropWhile(_ != "MULTI"), Vector("MULTI", "GET foo", "EXEC"))
+              }
+            }
+        }
+      }
+    }
+  }
+
+  test("a watched transaction whose keys were watched on a node that left the cluster fails with WatchLost, and isn't sent") {
+    IO.ref(false).flatMap { left =>
+      val slotsNow: (Port, Port) => IO[String] = (a, b) => left.get.map(l => if (l) onlyFirst(a) else slots(a, b))
+      (transactional("first"), transactional("second")).tupled.flatMap { case (first, second) =>
+        failing(first, second, slotsNow).use { case (port, secondPort, gotA, _, _, openOnSecond) =>
+          RedisClient[IO]
+            .to("127.0.0.1", port, cluster = ClusterMode.Detect(refreshSlotsEvery = Some(200.millis)))
+            .use { client =>
+              client.send(watch("foo")) >> left.set(true) >>
+                eventually(openOnSecond.map(_ == 0), "closed the connection to the node that left") >>
+                client.send(multi(get[String]("foo")))
+            }
+            .flatMap { ran =>
+              commands(gotA).map { onA =>
+                assertEquals(ran, Left(WatchLost(address(secondPort))))
+                assert(!onA.contains("MULTI"), onA)
+              }
+            }
+        }
+      }
+    }
+  }
+
   test("a client's primaries are the nodes serving the slots, in the order of their slots, and a client of one node sends only to it") {
     cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
       RedisClient.resp2[IO].to("127.0.0.1", port).use { client =>

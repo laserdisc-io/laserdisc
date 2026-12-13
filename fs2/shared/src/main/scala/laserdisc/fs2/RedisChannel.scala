@@ -41,13 +41,14 @@ object RedisChannel {
   private[fs2] final def apply[F[_]: Network: LogSelector: Temporal](
       address: SocketAddress[Host],
       receiveBufferSizeBytes: Int,
+      maxReplySize: Int,
       connectTimeout: FiniteDuration,
       onConnected: F[Unit],
       secure: Socket[F] => Resource[F, Socket[F]] = (socket: Socket[F]) => Resource.pure[F, Socket[F]](socket)
   )(sending: (Chunk[RESP] => F[Unit]) => F[Unit], answer: Chunk[RESP] => F[Unit]): F[Unit] =
     connectedSocket(address, receiveBufferSizeBytes, connectTimeout, secure).use { socket =>
       val writing = sending(impl.write(socket.write))
-      val reading = impl.readReplies(socket)(answer)
+      val reading = impl.readReplies(socket, maxReplySize)(answer)
 
       (onConnected >> Temporal[F].race(writing, reading).void).guarantee(socket.endOfOutput)
     }
@@ -122,8 +123,10 @@ object RedisChannel {
 
     // reads the socket until the server closes it, giving the replies complete in each read together, as they're read, without a stream's
     // steps between a read and its replies. Those before what isn't a reply are given before it fails
-    def readReplies[F[_]: MonadThrow](socket: Socket[F])(each: Chunk[RESP] => F[Unit])(implicit logSelector: LogSelector[F]): F[Unit] =
-      MonadThrow[F].unit.map(_ => new RESPReader).flatMap { reader =>
+    def readReplies[F[_]: MonadThrow](socket: Socket[F], maxReplySize: Int)(each: Chunk[RESP] => F[Unit])(
+        implicit logSelector: LogSelector[F]
+    ): F[Unit] =
+      MonadThrow[F].unit.map(_ => new RESPReader(maxReplySize)).flatMap { reader =>
         def loop: F[Unit] =
           socket.read(ReadSize).flatMap {
             case None        => MonadThrow[F].unit
@@ -134,7 +137,10 @@ object RedisChannel {
                 try {
                   reader.read(slice.values, slice.offset, slice.length)(replies += _)
                   None
-                } catch { case unreadable: UnknownBufferState => Some(unreadable) }
+                } catch {
+                  case unreadable: UnknownBufferState => Some(unreadable)
+                  case tooBig: ReplyBiggerThan        => Some(tooBig)
+                }
               val read     = Chunk.from(replies.result())
               val answered =
                 if (read.isEmpty) MonadThrow[F].unit
@@ -146,11 +152,14 @@ object RedisChannel {
 
     // the replies in the bytes read, each read as soon as it's all come, and those complete in the same bytes going on together, as a
     // chunk. Those before what isn't a reply go on before the stream fails
-    def receiveResp[F[_]: MonadThrow](implicit logSelector: LogSelector[F]): Pipe[F, Byte, RESP] =
+    def receiveResp[F[_]: MonadThrow](implicit logSelector: LogSelector[F]): Pipe[F, Byte, RESP] = receiveRespUpTo(RESPReader.MaxBuffer)
+
+    // the same, failing with a reply bigger than maxReplySize
+    def receiveRespUpTo[F[_]: MonadThrow](maxReplySize: Int)(implicit logSelector: LogSelector[F]): Pipe[F, Byte, RESP] =
       bytes =>
         Stream
           .suspend {
-            val reader = new RESPReader
+            val reader = new RESPReader(maxReplySize)
             bytes.chunks.flatMap { chunk =>
               val slice   = chunk.toArraySlice
               val replies = Vector.newBuilder[RESP]
@@ -158,7 +167,10 @@ object RedisChannel {
                 try {
                   reader.read(slice.values, slice.offset, slice.length)(replies += _)
                   None
-                } catch { case unreadable: UnknownBufferState => Some(unreadable) }
+                } catch {
+                  case unreadable: UnknownBufferState => Some(unreadable)
+                  case tooBig: ReplyBiggerThan        => Some(tooBig)
+                }
               Stream.chunk(Chunk.from(replies.result())) ++ failed.fold(Stream.empty.covaryAll[F, RESP])(Stream.raiseError[F](_))
             }
           }

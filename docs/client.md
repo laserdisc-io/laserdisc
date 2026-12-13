@@ -102,6 +102,7 @@ A command that fails gives a `Left` with one of these:
 | `ServerTerminatedConnection` | The connection closed before the reply came. |
 | `ServerNotResponding` | The server stopped replying, so the client closed the connection. |
 | `UnreadableReply` | A reply couldn't be read, so the client closed the connection. |
+| `ReplyTooBig` | A reply was bigger than `maxReplySize`, so the client closed the connection: see [Reconnecting](#reconnecting). |
 | `WatchLost` | The connection a transaction's keys were watched on is gone: see [Transactions](commands.md#transactions). |
 | `TransactionLost` | The connection of a transaction typed one command at a time, as at the [command line](cli.md), is gone. Commands until `EXEC` or `DISCARD` fail with this and aren't sent. |
 | `WatchCleanupRefused` | As `WatchLost`, and the server also refused to end the watch. None of the transaction ran. |
@@ -383,6 +384,19 @@ val client: Resource[IO, RedisClient[IO]] = RedisClient[IO].to("localhost", 6379
 
 To change the 8 MiB buffer that holds replies, pass `receiveBufferSizeBytes`.
 On Scala.js, Node.js chooses it.
+
+A reply bigger than 512 MiB closes its connection, and the commands waiting on
+it fail with `ReplyTooBig`. To read bigger replies, up to about 2 GiB, pass
+`maxReplySize`:
+
+```scala mdoc:compile-only
+import cats.effect.{IO, Resource}
+
+import laserdisc.redis_8_10.*
+
+// 1 GiB
+val client: Resource[IO, RedisClient[IO]] = RedisClient[IO].to("localhost", 6379, maxReplySize = 1073741824)
+```
 
 ## Loops
 

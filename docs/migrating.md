@@ -76,6 +76,8 @@ Most commands are unchanged. These differ:
 - When the server runs as a cluster, the client now sends each command to the
   node that serves its keys. Pass `cluster = ClusterMode.Standalone` to keep
   sending everything to the server you give. See [Clusters](client.md#clusters).
+- A reply bigger than 512 MiB fails with `ReplyTooBig`. To read bigger ones,
+  pass `maxReplySize`: see [Reconnecting](client.md#reconnecting).
 
 Errors you may match on:
 

@@ -41,11 +41,15 @@ final case class ServerTerminatedConnection(redisAddress: RedisAddress, cause: O
       false
     )
 
-/** What the server sent couldn't be read: a reply bigger than 2 GiB, a line that doesn't end, or something that isn't RESP2. The client
-  * closed the connection, and `reason` says what was wrong
+/** What the server sent couldn't be read: a line that doesn't end, or something that isn't RESP. The client closed the connection, and
+  * `reason` says what was wrong
   */
 final case class UnreadableReply(redisAddress: RedisAddress, reason: String)
     extends RuntimeException(s"A reply from $redisAddress couldn't be read, so the connection was closed: $reason", null, true, false)
+
+/** A reply was bigger than `limit` bytes, the `maxReplySize` of the client or subscriber, so the connection was closed */
+final case class ReplyTooBig(redisAddress: RedisAddress, limit: Int)
+    extends RuntimeException(s"A reply from $redisAddress was bigger than $limit bytes, so the connection was closed", null, true, false)
 
 /** The server stopped replying, so the connection was closed: for a [[RedisClient]], a reply was late by more than its send's timeout; for
   * a [[RedisSubscriber]], the server didn't confirm the subscription within 30 seconds, or said nothing for a whole round of its pings

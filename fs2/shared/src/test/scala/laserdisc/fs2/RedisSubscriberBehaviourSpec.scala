@@ -129,6 +129,20 @@ final class RedisSubscriberBehaviourSpec extends CatsEffectSuite {
     }
   }
 
+  test("a message bigger than maxReplySize fails the stream with ReplyTooBig, after the messages before it") {
+    serving(1)(confirmed + message("a", "small") + message("a", "v" * 2000)).use { case (port, _) =>
+      RedisSubscriber[IO]
+        .withMaxReplySize(PosInt.unsafeFrom(1000))
+        .to("127.0.0.1", port, feed)
+        .use(messages => messages.evalTap(m => IO(assertEquals(m, read("a", "small")))).compile.drain)
+        .attempt
+        .map {
+          case Left(ReplyTooBig(_, limit)) => assertEquals(limit, 1000)
+          case other                       => fail(s"expected ReplyTooBig, got $other")
+        }
+    }
+  }
+
   test("a message that arrives between two confirmations comes in the first run only") {
     serving(1)(confirmation("a", 1) + message("a", "early") + confirmation("b", 2) + message("b", "late")).use { case (port, _) =>
       RedisSubscriber[IO]

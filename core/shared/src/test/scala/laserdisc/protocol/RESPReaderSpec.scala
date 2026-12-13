@@ -33,14 +33,17 @@ final class RESPReaderSpec extends BaseSpec {
   private def bytes(s: String): Array[Byte] = s.getBytes(UTF_8)
 
   // the replies read from bytes arriving in chunks of a size, and the error after them, if any
-  private def read(all: Array[Byte], chunkSize: Int): (Vector[RESP], Option[String]) = {
-    val reader  = new RESPReader
+  private def read(all: Array[Byte], chunkSize: Int, limit: Int = RESPReader.MaxBuffer): (Vector[RESP], Option[String]) = {
+    val reader  = new RESPReader(limit)
     val replies = Vector.newBuilder[RESP]
     val error   =
       try {
         all.grouped(chunkSize).foreach(chunk => reader.read(chunk, 0, chunk.length)(replies += _))
         None
-      } catch { case e: UnknownBufferState => Some(e.getMessage) }
+      } catch {
+        case e: UnknownBufferState => Some(e.getMessage)
+        case e: ReplyBiggerThan    => Some(e.getMessage)
+      }
     replies.result() -> error
   }
   private def read(reply: String): (Vector[RESP], Option[String]) = read(bytes(reply), math.max(1, bytes(reply).length))
@@ -196,7 +199,7 @@ final class RESPReaderSpec extends BaseSpec {
   }
 
   test("a reply that would be more than 2 GiB is an error as soon as a size says so, rather than failing to be held once it's all come") {
-    assert(read("$2147483647\r\nabc")._2.exists(_.contains("Expected a reply of at most 2147483647 bytes")))
+    assert(read("$2147483647\r\nabc")._2.exists(_.contains("Expected a reply of at most 2147483639 bytes")))
     assert(read("*2\r\n$1\r\na\r\n$2147483640\r\n")._2.isDefined)
     assertEquals(read("$1000000\r\nabc")._2, None)
   }
@@ -252,6 +255,21 @@ final class RESPReaderSpec extends BaseSpec {
     val header = bytes(s"$$${Int.MaxValue - 100}\r\nabc")
     reader.read(header, 0, header.length)(reply => fail(s"unexpected reply $reply"))
     assert(reader.room <= 2 * 1024 * 1024, s"the reader made room for ${reader.room} bytes")
+  }
+
+  test("a reply bigger than the limit is an error as soon as it's known, after the replies before it") {
+    val before = "+OK\r\n"
+    val atMost = (r: String, chunk: Int) => read(bytes(before + r), chunk, limit = 100)
+    // a size that says so
+    assertEquals(atMost("$200\r\nabc", 1000), Vector(Str("OK")) -> Some("Expected a reply of at most 100 bytes"))
+    // an array whose elements, small each, add up to more
+    assertEquals(atMost("*50\r\n" + ":1\r\n" * 50, 7), Vector(Str("OK")) -> Some("Expected a reply of at most 100 bytes"))
+    // a line that hasn't ended
+    assertEquals(atMost("+" + "a" * 150, 1000), Vector(Str("OK")) -> Some("Expected a reply of at most 100 bytes"))
+    // up to the limit, a reply is read
+    val exactly = "$" + "93" + "\r\n" + "a" * 93 + "\r\n"
+    assertEquals(exactly.length, 100)
+    assertEquals(atMost(exactly + before, 9), Vector(Str("OK"), Bulk("a" * 93), Str("OK")) -> None)
   }
 
   test("a bulk string bigger than the room made ahead, arriving in chunks, is read whole") {

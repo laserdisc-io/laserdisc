@@ -56,6 +56,11 @@ object RedisClient {
   @inline final def resp3[F[_]: Async: Network: LogSelector]: RedisClientConnector[F, RESPVersion.RESP3] =
     new RedisClientConnector(RESPVersion.RESP3)
 
+  /** The biggest reply a client or a subscriber reads, unless told otherwise: 512 MiB, Redis' own limit for a value. A bigger one closes
+    * the connection, and fails with [[ReplyTooBig]]
+    */
+  final val DefaultMaxReplySize: PosInt = PosInt.unsafeFrom(512 * 1024 * 1024)
+
   /** What `RedisClient[F]`, `RedisClient.resp2[F]` or `RedisClient.resp3[F]` gives, to open a client speaking `V` with `to`, `toNodes` or
     * `dedicated`
     */
@@ -64,13 +69,15 @@ object RedisClient {
     /** With credentials, each connection logs in before anything else, and with a database it selects it, so a client that reconnects is
       * logged in and in the same database. A server refusing either stops the client with [[ConnectionSetupRefused]], unless it refuses
       * only for now, as while it loads its data or has too many clients: then the client connects again. With [[Tls]], each connection is
-      * encrypted, and the server's certificate checked. With `ClusterMode.Detect()`, the first command finds out whether the server runs as
-      * a cluster, and if it does, each command goes to the primary that serves its keys
+      * encrypted, and the server's certificate checked. A reply bigger than `maxReplySize` bytes, which can be up to about 2 GiB, closes
+      * its connection and fails with [[ReplyTooBig]]. With `ClusterMode.Detect()`, the first command finds out whether the server runs as a
+      * cluster, and if it does, each command goes to the primary that serves its keys
       */
     @inline final def to(
         host: Host,
         port: Port,
         receiveBufferSizeBytes: Int = 8 * 1024 * 1024,
+        maxReplySize: PosInt = DefaultMaxReplySize,
         connectTimeout: FiniteDuration = RedisChannel.DefaultConnectTimeout,
         credentials: Option[Credentials] = None,
         database: Option[DbIndex] = None,
@@ -81,6 +88,7 @@ object RedisClient {
       toNodes(
         NonEmptySet.one(RedisAddress(host, port)),
         receiveBufferSizeBytes,
+        maxReplySize,
         connectTimeout,
         credentials,
         database,
@@ -95,6 +103,7 @@ object RedisClient {
     @inline final def toNodes(
         addresses: NonEmptySet[RedisAddress],
         receiveBufferSizeBytes: Int = 8 * 1024 * 1024,
+        maxReplySize: PosInt = DefaultMaxReplySize,
         connectTimeout: FiniteDuration = RedisChannel.DefaultConnectTimeout,
         credentials: Option[Credentials] = None,
         database: Option[DbIndex] = None,
@@ -103,7 +112,9 @@ object RedisClient {
         cluster: ClusterMode = ClusterMode.Detect()
     ): Resource[F, RedisClient[F] { type Speaks = V }] = {
       val listed = addresses.toSortedSet.toList
-      routed(listed, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, cluster)(impl.mkClientOf[F, V])
+      routed(listed, receiveBufferSizeBytes, maxReplySize, connectTimeout, credentials, database, tls, reconnect, cluster)(
+        impl.mkClientOf[F, V]
+      )
     }
 
     /** A client of its own, for one caller at a time: it sends one command at a time, each once the one before it has returned, so it can
@@ -114,6 +125,7 @@ object RedisClient {
         host: Host,
         port: Port,
         receiveBufferSizeBytes: Int = 8 * 1024 * 1024,
+        maxReplySize: PosInt = DefaultMaxReplySize,
         connectTimeout: FiniteDuration = RedisChannel.DefaultConnectTimeout,
         credentials: Option[Credentials] = None,
         database: Option[DbIndex] = None,
@@ -121,15 +133,24 @@ object RedisClient {
         reconnect: Reconnect = Reconnect.default,
         cluster: ClusterMode = ClusterMode.Detect()
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
-      routed(List(RedisAddress(host, port)), receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, cluster)(
-        impl.mkDedicatedOf[F, V]
-      )
+      routed(
+        List(RedisAddress(host, port)),
+        receiveBufferSizeBytes,
+        maxReplySize,
+        connectTimeout,
+        credentials,
+        database,
+        tls,
+        reconnect,
+        cluster
+      )(impl.mkDedicatedOf[F, V])
 
     // a client of a connection to one of the addresses, or for a cluster of each node's, which the router sends each command to: the
     // tracking notices of every connection come to the client together
     private def routed[C](
         listed: List[RedisAddress],
         receiveBufferSizeBytes: Int,
+        maxReplySize: PosInt,
         connectTimeout: FiniteDuration,
         credentials: Option[Credentials],
         database: Option[DbIndex],
@@ -139,7 +160,18 @@ object RedisClient {
     )(client: (ClusterRouter.Nodes[F], Stream[F, Either[Unreadable, Invalidation]]) => Resource[F, C]): Resource[F, C] =
       Resource.eval(Invalidations[F]).flatMap { notices =>
         def to(addresses: Seq[RedisAddress], kept: impl.Kept) =
-          connection(addresses, receiveBufferSizeBytes, connectTimeout, credentials, database, tls, reconnect, Some(notices), kept)
+          connection(
+            addresses,
+            receiveBufferSizeBytes,
+            maxReplySize,
+            connectTimeout,
+            credentials,
+            database,
+            tls,
+            reconnect,
+            Some(notices),
+            kept
+          )
         to(listed, impl.Kept.none).flatMap { seed =>
           ClusterRouter(seed, (node: RedisAddress, kept: impl.Kept) => to(Seq(node), kept), cluster, listed.head.host, speaking)
             .flatMap(client(_, notices.stream))
@@ -149,6 +181,7 @@ object RedisClient {
     private def connection(
         addresses: Seq[RedisAddress],
         receiveBufferSizeBytes: Int,
+        maxReplySize: PosInt,
         connectTimeout: FiniteDuration,
         credentials: Option[Credentials],
         database: Option[DbIndex],
@@ -165,7 +198,7 @@ object RedisClient {
           address.toSocketAddress.flatMap { socketAddress =>
             val secure = (socket: _root_.fs2.io.net.Socket[F]) =>
               tls.fold(Resource.pure[F, _root_.fs2.io.net.Socket[F]](socket))(_.secure(socket, address.host.value))
-            RedisChannel(socketAddress, receiveBufferSizeBytes, connectTimeout, onConnected, secure)(sending, answer)
+            RedisChannel(socketAddress, receiveBufferSizeBytes, maxReplySize.value, connectTimeout, onConnected, secure)(sending, answer)
           }
 
       impl.connection(redisChannel, addresses, impl.setup(credentials, database, speaking), reconnect, speaking, notices, kept)
@@ -387,6 +420,7 @@ object RedisClient {
         case socket if PlatformDependent.socketError(socket)                          => ServerTerminatedConnection(address, Some(socket))
         case both: CompositeFailure if both.all.forall(PlatformDependent.socketError) => ServerTerminatedConnection(address, Some(both))
         case frame: protocol.UnknownBufferState                                       => UnreadableReply(address, frame.getMessage)
+        case big: protocol.ReplyBiggerThan                                            => ReplyTooBig(address, big.limit)
         case other                                                                    => other
       }
 

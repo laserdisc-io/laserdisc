@@ -46,6 +46,7 @@ trait ClientExports extends ClientInstances {
   // what sends, clients and subscribers fail with
   final type ServerTerminatedConnection = laserdisc.fs2.ServerTerminatedConnection
   final type UnreadableReply            = laserdisc.fs2.UnreadableReply
+  final type ReplyTooBig                = laserdisc.fs2.ReplyTooBig
   final type ServerNotResponding        = laserdisc.fs2.ServerNotResponding
   final type ConnectTimedOut            = laserdisc.fs2.ConnectTimedOut
   final type WatchLost                  = laserdisc.fs2.WatchLost
@@ -65,6 +66,7 @@ trait ClientExports extends ClientInstances {
   final type RequestTimedOut[A]         = laserdisc.fs2.RequestTimedOut[A]
   final val ServerTerminatedConnection: laserdisc.fs2.ServerTerminatedConnection.type = laserdisc.fs2.ServerTerminatedConnection
   final val UnreadableReply: laserdisc.fs2.UnreadableReply.type                       = laserdisc.fs2.UnreadableReply
+  final val ReplyTooBig: laserdisc.fs2.ReplyTooBig.type                               = laserdisc.fs2.ReplyTooBig
   final val ServerNotResponding: laserdisc.fs2.ServerNotResponding.type               = laserdisc.fs2.ServerNotResponding
   final val ConnectTimedOut: laserdisc.fs2.ConnectTimedOut.type                       = laserdisc.fs2.ConnectTimedOut
   final val WatchLost: laserdisc.fs2.WatchLost.type                                   = laserdisc.fs2.WatchLost

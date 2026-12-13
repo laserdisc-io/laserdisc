@@ -85,6 +85,22 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     }
   }
 
+  test("a reply bigger than maxReplySize fails the commands waiting for it with ReplyTooBig, and the next send connects again") {
+    // the first connection's reply is too big, and the next one's isn't
+    val replying = FakeRedisServer((n, requests) => requests.as(if (n == 1) bulk("v" * 2000) else bulk("v")))
+    replying.use { port =>
+      RedisClient[IO].to("127.0.0.1", port, maxReplySize = PosInt.unsafeFrom(1000), cluster = ClusterMode.Standalone).use { client =>
+        client.send(get[String]("a"), 5.seconds).flatMap {
+          case Left(ReplyTooBig(address, limit)) =>
+            assertEquals(address.port.value, port.value)
+            assertEquals(limit, 1000)
+            FakeRedisServer.untilReplied(client.send(get[String]("a"), 5.seconds)).assertEquals(Some("v"))
+          case other => IO(fail(s"expected ReplyTooBig, got $other"))
+        }
+      }
+    }
+  }
+
   test("sends with timeouts of decades, or none, are answered one after the other, as a timer that long can stop the client reading") {
     val answering = FakeRedisServer((_, requests) => requests.as(bulk("v")))
     answering.use { port =>

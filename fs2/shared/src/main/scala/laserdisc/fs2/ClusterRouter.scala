@@ -140,8 +140,13 @@ private[fs2] object ClusterRouter {
   // and the version of the settings it was opened with
   private final class Opened[F[_]](val connection: Connection[F], val release: F[Unit], val use: Ref[F, Use], val version: Long)
 
-  // what the client's connections are set to, which a connection opened later is set to first, and how many times that has changed
-  private final case class Settings(kept: RedisClient.impl.Kept, version: Long)
+  // what the client's connections are set to, which a connection opened later is set to first, how many times that has changed, and the
+  // connections opening: true for one opened with the settings as they are, about to be used
+  private final case class Settings[F[_]](
+      kept: RedisClient.impl.Kept,
+      version: Long,
+      opening: Map[Deferred[F, Either[Throwable, Opened[F]]], Boolean]
+  )
 
   // how many requests the router has on a node's connection, and whether it closes once they're answered
   private sealed trait Use
@@ -196,11 +201,12 @@ private[fs2] object ClusterRouter {
           Ref.of[F, Option[Option[RedisAddress]]](None),
           Ref.of[F, Map[Unique.Token, Ending[F]]](Map.empty),
           // a replica runs the commands that only read only on a connection that sent READONLY
-          Ref.of[F, Settings](
+          Ref.of[F, Settings[F]](
             Settings(
               if (readFrom == ReadFrom.Replica) RedisClient.impl.Kept.after(List("READONLY"), Some(Str("OK")))(RedisClient.impl.Kept.none)
               else RedisClient.impl.Kept.none,
-              0L
+              0L,
+              Map.empty
             )
           ),
           Ref.of[F, Int](0)
@@ -258,7 +264,7 @@ private[fs2] object ClusterRouter {
       // what ended a watch or a raw MULTI's transaction and isn't settled yet: it may still be sent
       endings: Ref[F, Map[Unique.Token, Ending[F]]],
       // what the client's connections were set to, as their name or tracking, which a connection opened later is set to first
-      settings: Ref[F, Settings],
+      settings: Ref[F, Settings[F]],
       // which of a slot's replicas the next command that only reads goes to
       turns: Ref[F, Int]
   )(implicit F: Async[F], logSelector: LogSelector[F])
@@ -528,18 +534,35 @@ private[fs2] object ClusterRouter {
               all.get(address) match {
                 case Some(opening) => all -> (opening -> F.unit)
                 case None          =>
-                  val opening = F.uncancelable { _ =>
-                    settings.get.flatMap(set => open(address, set.kept).allocated.attempt.map(_.tupleRight(set.version))).flatMap {
-                      case Right(((connection, release), version)) =>
-                        // a connection closed before the client is no longer closed with it
-                        (F.memoize(release), Ref.of[F, Use](Use.Active(0)), F.unique).flatMapN { (once, use, token) =>
-                          val node = new Opened(connection, once.guarantee(releases.update(_ - token)), use, version)
-                          releases
-                            .update(_.updated(token, once)) >> opened.complete(Right(node)).as(Right(node): Either[Throwable, Opened[F]])
-                        }
-                      case Left(error) =>
-                        nodes.update(_ - address) >> opened.complete(Left(error)).as(Left(error): Either[Throwable, Opened[F]])
+                  // the connection, opened with the settings as they are: when they change meanwhile, it's closed and opened again with
+                  // them, so that none misses a change
+                  def openedAsSet: F[Either[Throwable, ((Connection[F], F[Unit]), Long)]] =
+                    settings.modify(now => now.copy(opening = now.opening.updated(opened, false)) -> now).flatMap { set =>
+                      open(address, set.kept).allocated.attempt.flatMap {
+                        case Right(allocated) =>
+                          settings
+                            .modify { now =>
+                              if (now.version == set.version) now.copy(opening = now.opening.updated(opened, true)) -> true
+                              else now                                                                              -> false
+                            }
+                            .flatMap(asSet => if (asSet) F.pure(Right(allocated -> set.version)) else allocated._2.attempt >> openedAsSet)
+                        case Left(error) => F.pure(Left(error))
+                      }
                     }
+                  val opening = F.uncancelable { _ =>
+                    openedAsSet
+                      .flatMap {
+                        case Right(((connection, release), version)) =>
+                          // a connection closed before the client is no longer closed with it
+                          (F.memoize(release), Ref.of[F, Use](Use.Active(0)), F.unique).flatMapN { (once, use, token) =>
+                            val node = new Opened(connection, once.guarantee(releases.update(_ - token)), use, version)
+                            releases
+                              .update(_.updated(token, once)) >> opened.complete(Right(node)).as(Right(node): Either[Throwable, Opened[F]])
+                          }
+                        case Left(error) =>
+                          nodes.update(_ - address) >> opened.complete(Left(error)).as(Left(error): Either[Throwable, Opened[F]])
+                      }
+                      .guarantee(settings.update(now => now.copy(opening = now.opening - opened)))
                   }
                   all.updated(address, opened) -> (opened -> supervisor.supervise(opening).void)
               }
@@ -757,16 +780,16 @@ private[fs2] object ClusterRouter {
       }
 
     // the request to the connection the client was opened with and to each node's: its caller gets the first refusal, or the first reply.
-    // The connections opened from now on are set the same way as they open, and those opening now are waited for, until the request is
-    // due, and set too unless they opened with it. When one refuses, the connections opened later aren't set, unless it has changed since
+    // The connections opening now are opened again with the change, and those opened from now on with it. When one refuses, the connections
+    // opened later aren't set, unless it has changed since
     private def everyConnection(request: Request[F], batch: Batch[F]): F[Unit] = {
       val words  = commandsOf(request).headOption.toList.flatMap(_.words.map(_.value))
       val change = RedisClient.impl.Kept.after(words, Some(Str("OK")))
-      settings.modify(now => Settings(change(now.kept), now.version + 1) -> now).flatMap { before =>
+      settings.modify(now => now.copy(kept = change(now.kept), version = now.version + 1) -> now).flatMap { before =>
         val version = before.version + 1
-        everyConnectionOpened(request, batch, version).flatMap { replies =>
+        everyConnectionOpened(request, batch, version, before.opening).flatMap { replies =>
           val answered = replies.traverse(_.get).flatMap { each =>
-            val undone = settings.update(now => if (now.version == version) Settings(before.kept, version + 1) else now)
+            val undone = settings.update(now => if (now.version == version) now.copy(kept = before.kept, version = version + 1) else now)
             undone.unlessA(each.forall(_.isRight)) >> request.callback(each.find(_.isLeft).getOrElse(each.head))
           }
           supervisor.supervise(answered).void
@@ -775,10 +798,21 @@ private[fs2] object ClusterRouter {
     }
 
     // the request offered to the connection the client was opened with and to each node's opened before the settings' version: what
-    // answers each
-    private def everyConnectionOpened(request: Request[F], batch: Batch[F], version: Long): F[List[Deferred[F, Maybe[request.A]]]] =
+    // answers each. Of those opening as the version changed, one about to be used is waited for, and the others are opened again with it
+    private def everyConnectionOpened(
+        request: Request[F],
+        batch: Batch[F],
+        version: Long,
+        opening: Map[Deferred[F, Either[Throwable, Opened[F]]], Boolean]
+    ): F[List[Deferred[F, Maybe[request.A]]]] =
       nodes.get
-        .flatMap(_.values.toList.traverseFilter(waitFor(_, batch.due, Left(RequestTimedOut(request.protocol))).map(_.toOption)))
+        .flatMap(_.values.toList.traverseFilter { node =>
+          node.tryGet.flatMap[Option[Opened[F]]] {
+            case Some(done)                             => F.pure(done.toOption)
+            case None if opening.getOrElse(node, false) => node.get.map(_.toOption)
+            case None                                   => F.pure(None)
+          }
+        })
         .map(_.filter(_.version < version))
         .flatMap { opened =>
           // a node's connection that closed meanwhile, as its node left the cluster, isn't set

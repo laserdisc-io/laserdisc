@@ -590,6 +590,53 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("a setting for every connection reaches a node's connection still opening once the setting's time is up, before its first command") {
+    val (first, second)  = (address(Port.unsafeFrom(17001)), address(Port.unsafeFrom(17002)))
+    val slotsReply: RESP = Arr(
+      Arr(Num(0), Num(8191), Arr(Bulk("127.0.0.1"), Num(17001), Bulk("a" * 40))),
+      Arr(Num(8192), Num(16383), Arr(Bulk("127.0.0.1"), Num(17002), Bulk("b" * 40)))
+    )
+    (IO.ref(Map.empty[RedisAddress, Vector[String]]), Deferred[IO, Unit], Deferred[IO, Unit]).flatMapN { (received, opening, opened) =>
+      val server: (RedisAddress, IO[Unit]) => _root_.fs2.Pipe[IO, RESP, RESP] = (at, onConnected) =>
+        commands =>
+          Stream.exec(onConnected) ++ commands.evalMap { command =>
+            val ws = words(command)
+            received
+              .update(all => all.updated(at, all.getOrElse(at, Vector.empty) :+ ws.mkString(" ")))
+              .as(ws match {
+                case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
+                case "CLIENT" :: _               => Str("OK")
+                case _                           => Bulk(at.port.value.toString)
+              })
+          }
+      val wire = RedisClient.impl.piped(server)
+      // the second node's connection, opened with the settings as they were, waits until let through, well after the setting's time
+      val open: (RedisAddress, RedisClient.impl.Kept) => Resource[IO, RedisClient.impl.Connection[IO]] = (at, kept) =>
+        Resource.eval((opening.complete(()) >> opened.get).whenA(at == second)) >>
+          RedisClient.impl.connection[IO](wire, List(at), keptFirst = kept)
+      val tracking = Protocol("CLIENT", List("TRACKING", "ON")).as(using RESPRead.raw)
+      RedisClient.impl
+        .connection[IO](wire, List(first))
+        .flatMap(seed => ClusterRouter[IO](seed, open, ClusterMode.Detect(), first.host, RESPVersion.RESP2))
+        .flatMap(RedisClient.impl.mkClientOf[IO, RESPVersion.RESP2](_, Stream.empty))
+        .use { client =>
+          for {
+            _      <- client.send(get[String]("b"))
+            toNode <- client.node(second).send(get[String]("foo")).start
+            _      <- opening.get
+            set    <- client.send(tracking, 50.millis).attempt
+            _      <- IO.sleep(200.millis)
+            _      <- opened.complete(())
+            _      <- toNode.joinWithNever
+            got    <- received.get
+          } yield {
+            assertEquals(set, Right(Right(Str("OK"))))
+            assertEquals(got.getOrElse(second, Vector.empty), Vector("CLIENT TRACKING ON", "GET foo"))
+          }
+        }
+    }
+  }
+
   test("a MULTI typed as a plain command that's refused doesn't take what's typed after it to its node") {
     val refusing: List[String] => IO[String] = {
       case List("MULTI") => IO.pure("-ERR refused\r\n")

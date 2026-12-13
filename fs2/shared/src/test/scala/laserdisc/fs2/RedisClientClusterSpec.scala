@@ -672,6 +672,47 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("a send cancelled as it finds out what the server is, or opens a node's connection, leaves the next send to do it") {
+    val (first, second)  = (address(Port.unsafeFrom(17001)), address(Port.unsafeFrom(17002)))
+    val slotsReply: RESP = Arr(
+      Arr(Num(0), Num(8191), Arr(Bulk("127.0.0.1"), Num(17001), Bulk("a" * 40))),
+      Arr(Num(8192), Num(16383), Arr(Bulk("127.0.0.1"), Num(17002), Bulk("b" * 40)))
+    )
+    val server: (RedisAddress, IO[Unit]) => _root_.fs2.Pipe[IO, RESP, RESP] = (at, onConnected) =>
+      commands =>
+        Stream.exec(onConnected) ++ commands.map(command =>
+          words(command) match {
+            case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
+            case _                           => Bulk(at.port.value.toString)
+          }
+        )
+    val wire   = RedisClient.impl.piped(server)
+    val routed = RedisClient.impl
+      .connection[IO](wire, List(first))
+      .flatMap(seed =>
+        ClusterRouter[IO](
+          seed,
+          (at, kept) => RedisClient.impl.connection[IO](wire, List(at), keptFirst = kept),
+          ClusterMode.Detect(),
+          first.host,
+          RESPVersion.RESP2
+        )
+      )
+      .flatMap(RedisClient.impl.mkClientOf[IO, RESPVersion.RESP2](_, Stream.empty))
+    (0 until 200).toList.traverse_ { round =>
+      routed.use { client =>
+        val cancelled = (send: IO[Any]) => send.start.flatMap(sending => IO.cede.replicateA_(round % 20) >> sending.cancel)
+        cancelled(client.send(get[String]("b"))) >> client.send(get[String]("b"), 2.seconds).attempt.flatMap { mode =>
+          cancelled(client.node(second).send(get[String]("foo"))) >>
+            client.node(second).send(get[String]("foo"), 2.seconds).attempt.map { node =>
+              assertEquals(mode, Right(Right(Some("17001"))), s"round $round")
+              assertEquals(node, Right(Right(Some("17002"))), s"round $round")
+            }
+        }
+      }
+    }
+  }
+
   test("a client's primaries are the nodes serving the slots, in the order of their slots, and a client of one node sends only to it") {
     cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
       RedisClient.resp2[IO].to("127.0.0.1", port).use { client =>

@@ -379,13 +379,16 @@ private[fs2] object ClusterRouter {
       known.get.flatMap {
         case Mode.Unknown =>
           def waiting(found: Deferred[F, Either[Throwable, Mode]]) = waitFor(found, due, Left(RequestTimedOut(redis_6_2.cluster.slots)))
+          // what's found out is started in the step that says it's under way, and only the wait can be cancelled
           Deferred[F, Either[Throwable, Mode]].flatMap { found =>
-            detecting.modify {
-              case Some(running) => Some(running) -> waiting(running)
-              case None          =>
-                val finding = detect(due).attempt.map(_.flatten).flatMap(found.complete) >> detecting.set(None)
-                Some(found) -> (supervisor.supervise(finding) >> waiting(found))
-            }.flatten
+            F.uncancelable { poll =>
+              detecting.modify {
+                case Some(running) => Some(running) -> poll(waiting(running))
+                case None          =>
+                  val finding = detect(due).attempt.map(_.flatten).flatMap(found.complete) >> detecting.set(None)
+                  Some(found) -> (supervisor.supervise(finding) >> poll(waiting(found)))
+              }.flatten
+            }
           }
         case mode => F.pure(Right(mode))
       }
@@ -413,16 +416,19 @@ private[fs2] object ClusterRouter {
       known.get.flatMap {
         case Mode.Clustered(_) =>
           (Deferred[F, Unit], F.monotonic).flatMapN { (done, now) =>
-            refreshes.modify {
-              case pending @ Refreshes(Some(running), _) => pending -> F.pure(running.get)
-              case Refreshes(None, lastBegan)            =>
-                val begins  = lastBegan.fold(now)(_ + MinBetweenRefreshes).max(now)
-                val reading = F.sleep(begins - now) >> readSlots
-                Refreshes(Some(done), Some(begins)) -> {
-                  val ended = refreshes.update(_.copy(pending = None)) >> done.complete(()).void
-                  supervisor.supervise(reading.guarantee(ended)).as(done.get)
-                }
-            }.flatten
+            // the reading is started in the step that says it's under way
+            F.uncancelable(_ =>
+              refreshes.modify {
+                case pending @ Refreshes(Some(running), _) => pending -> F.pure(running.get)
+                case Refreshes(None, lastBegan)            =>
+                  val begins  = lastBegan.fold(now)(_ + MinBetweenRefreshes).max(now)
+                  val reading = F.sleep(begins - now) >> readSlots
+                  Refreshes(Some(done), Some(begins)) -> {
+                    val ended = refreshes.update(_.copy(pending = None)) >> done.complete(()).void
+                    supervisor.supervise(reading.guarantee(ended)).as(done.get)
+                  }
+              }.flatten
+            )
           }
         case _ => F.pure(F.unit)
       }
@@ -494,33 +500,35 @@ private[fs2] object ClusterRouter {
         case _                   => opening(address, due)
       }
 
+    // the opening is started in the step that says it's under way, and only the wait can be cancelled
     private def opening(address: RedisAddress, due: FiniteDuration): F[Opened[F]] =
       Deferred[F, Either[Throwable, Opened[F]]].flatMap { opened =>
-        nodes
-          .modify { all =>
-            all.get(address) match {
-              case Some(opening) => all -> (opening -> F.unit)
-              case None          =>
-                val opening = F.uncancelable { _ =>
-                  settings.get.flatMap(set => open(address, set.kept).allocated.attempt.map(_.tupleRight(set.version))).flatMap {
-                    case Right(((connection, release), version)) =>
-                      // a connection closed before the client is no longer closed with it
-                      (F.memoize(release), Ref.of[F, Use](Use.Active(0)), F.unique).flatMapN { (once, use, token) =>
-                        val node = new Opened(connection, once.guarantee(releases.update(_ - token)), use, version)
-                        releases
-                          .update(_.updated(token, once)) >> opened.complete(Right(node)).as(Right(node): Either[Throwable, Opened[F]])
-                      }
-                    case Left(error) =>
-                      nodes.update(_ - address) >> opened.complete(Left(error)).as(Left(error): Either[Throwable, Opened[F]])
+        F.uncancelable { poll =>
+          nodes
+            .modify { all =>
+              all.get(address) match {
+                case Some(opening) => all -> (opening -> F.unit)
+                case None          =>
+                  val opening = F.uncancelable { _ =>
+                    settings.get.flatMap(set => open(address, set.kept).allocated.attempt.map(_.tupleRight(set.version))).flatMap {
+                      case Right(((connection, release), version)) =>
+                        // a connection closed before the client is no longer closed with it
+                        (F.memoize(release), Ref.of[F, Use](Use.Active(0)), F.unique).flatMapN { (once, use, token) =>
+                          val node = new Opened(connection, once.guarantee(releases.update(_ - token)), use, version)
+                          releases
+                            .update(_.updated(token, once)) >> opened.complete(Right(node)).as(Right(node): Either[Throwable, Opened[F]])
+                        }
+                      case Left(error) =>
+                        nodes.update(_ - address) >> opened.complete(Left(error)).as(Left(error): Either[Throwable, Opened[F]])
+                    }
                   }
-                }
-                all.updated(address, opened) -> (opened -> supervisor.supervise(opening).void)
+                  all.updated(address, opened) -> (opened -> supervisor.supervise(opening).void)
+              }
             }
-          }
-          .flatMap { case (opening, start) =>
-            start >> waitFor(opening, due, Left(new TimeoutException(s"The connection to $address wasn't open in time")))
-          }
-          .rethrow
+            .flatMap { case (opening, start) =>
+              start >> poll(waitFor(opening, due, Left(new TimeoutException(s"The connection to $address wasn't open in time"))))
+            }
+        }.rethrow
       }
 
     // the connection to a node, with count more requests on it: one closed as its node left the cluster is opened again

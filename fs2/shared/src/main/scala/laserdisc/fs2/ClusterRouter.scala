@@ -178,8 +178,9 @@ private[fs2] object ClusterRouter {
       case ClusterMode.Standalone                           => None              -> ReadFrom.Primary
     }
     for {
-      supervisor <- Supervisor[F]
+      // the connections are closed after the supervisor stops, which waits for those still opening, so that they're closed too
       releases   <- Resource.make(Ref.of[F, Map[Unique.Token, F[Unit]]](Map.empty))(_.get.flatMap(_.values.toList.sequence_))
+      supervisor <- Supervisor[F]
       state      <- Resource.eval(
         (
           Ref.of[F, Map[RedisAddress, Deferred[F, Either[Throwable, Opened[F]]]]](Map.empty),

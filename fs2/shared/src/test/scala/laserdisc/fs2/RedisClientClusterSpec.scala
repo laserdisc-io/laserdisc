@@ -629,6 +629,49 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("a node's connection still opening as the client is released is closed with it") {
+    val (first, second)  = (address(Port.unsafeFrom(17001)), address(Port.unsafeFrom(17002)))
+    val slotsReply: RESP = Arr(
+      Arr(Num(0), Num(8191), Arr(Bulk("127.0.0.1"), Num(17001), Bulk("a" * 40))),
+      Arr(Num(8192), Num(16383), Arr(Bulk("127.0.0.1"), Num(17002), Bulk("b" * 40)))
+    )
+    (Deferred[IO, Unit], Deferred[IO, Unit], IO.ref(false)).flatMapN { (opening, opened, closed) =>
+      val server: (RedisAddress, IO[Unit]) => _root_.fs2.Pipe[IO, RESP, RESP] = (at, onConnected) =>
+        commands =>
+          Stream.exec(onConnected) ++ commands.map(command =>
+            words(command) match {
+              case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
+              case _                           => Bulk(at.port.value.toString)
+            }
+          )
+      val wire = RedisClient.impl.piped(server)
+      // the second node's connection opens only once let through, and says when it's closed
+      val open: (RedisAddress, RedisClient.impl.Kept) => Resource[IO, RedisClient.impl.Connection[IO]] = (at, kept) =>
+        if (at == second)
+          Resource.eval(opening.complete(()) >> opened.get) >> Resource.onFinalize(closed.set(true)) >>
+            RedisClient.impl.connection[IO](wire, List(at), keptFirst = kept)
+        else RedisClient.impl.connection[IO](wire, List(at), keptFirst = kept)
+      RedisClient.impl
+        .connection[IO](wire, List(first))
+        .flatMap(seed => ClusterRouter[IO](seed, open, ClusterMode.Detect(), first.host, RESPVersion.RESP2))
+        .flatMap(RedisClient.impl.mkClientOf[IO, RESPVersion.RESP2](_, Stream.empty))
+        .allocated
+        .flatMap { case (client, release) =>
+          for {
+            _         <- client.send(get[String]("b"))
+            toNode    <- client.node(second).send(get[String]("foo")).start
+            _         <- opening.get
+            releasing <- release.start
+            _         <- IO.sleep(200.millis)
+            _         <- opened.complete(())
+            _         <- releasing.joinWithNever
+            _         <- toNode.cancel
+            wasClosed <- closed.get
+          } yield assert(wasClosed, "the connection opened as the client was released wasn't closed")
+        }
+    }
+  }
+
   test("a client's primaries are the nodes serving the slots, in the order of their slots, and a client of one node sends only to it") {
     cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
       RedisClient.resp2[IO].to("127.0.0.1", port).use { client =>

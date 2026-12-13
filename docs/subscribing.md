@@ -92,8 +92,10 @@ val subscription =
   Tls.system[IO].flatMap(tls => RedisSubscriber[IO].withTls(tls).to("redis.example.com", 6380, subscribe[String](channels)))
 ```
 
-A message bigger than 512 MiB fails the stream with `ReplyTooBig`. To allow
-bigger ones, up to about 2 GiB, start from `withMaxReplySize`.
+A message bigger than 512 MiB fails the stream with `ReplyTooBig`. With
+`resubscribing`, the stream gives `SubscriptionInterrupted` instead, the
+message is lost, and the subscription goes on. To allow bigger ones, up to
+about 2 GiB, start from `withMaxReplySize`.
 
 ## Keeping a subscription going
 

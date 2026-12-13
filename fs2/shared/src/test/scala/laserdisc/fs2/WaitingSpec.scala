@@ -60,4 +60,20 @@ final class WaitingSpec extends CatsEffectSuite {
   test("taking all that's queued, cancelled as a batch comes, either takes it or leaves it queued") {
     cancelledAsItComes(_.takeQueued)(_.toList)
   }
+
+  test("offers that stop waiting for room, cancelled or timed out, are no longer kept, and one still waiting gets in once there's room") {
+    (Waiting[IO](1), batch, batch, batch).flatMapN { (waiting, first, second, last) =>
+      waiting.offer(first) >>
+        (1 to 100).toList.traverse_(_ => waiting.offer(second).timeout(1.milli).attempt) >>
+        waiting.waitingForRoom.flatMap { before =>
+          waiting.offer(second).start.flatMap(offering => waiting.waitingForRoom.iterateUntil(_ > before) >> offering.cancel)
+        } >>
+        waiting.waitingForRoom.assertEquals(0) >>
+        waiting.offer(last).start.flatMap { offering =>
+          waiting.waitingForRoom.iterateUntil(_ == 1) >> waiting.waitingForRoom.assertEquals(1) >>
+            waiting.takeOne.map(taken => assert(taken eq first)) >> offering.joinWithNever >>
+            waiting.takeOne.map(taken => assert(taken eq last)) >> waiting.waitingForRoom.assertEquals(0)
+        }
+    }
+  }
 }

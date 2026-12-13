@@ -52,15 +52,23 @@ private[fs2] final class Waiting[F[_]] private (state: Ref[F, Waiting.State[F]],
       }.flatten
     )
 
-  // queues the batch, waiting for room
+  // queues the batch, waiting for room. An offer that stops waiting, as when its send times out, is no longer told when there's room
   def offer(batch: Batch[F]): F[Unit] =
     tryOffer(batch).flatMap { queued =>
       if (queued) F.unit
       else
         Deferred[F, Unit].flatMap { room =>
-          state.modify(s => if (s.size < capacity) s -> F.unit else s.copy(room = room :: s.room) -> room.get).flatten >> offer(batch)
+          val gone = state.update(s => s.copy(room = s.room.filterNot(_ eq room)))
+          F.uncancelable { poll =>
+            state
+              .modify(s => if (s.size < capacity) s -> F.unit else s.copy(room = room :: s.room) -> F.onCancel(poll(room.get), gone))
+              .flatten
+          } >> offer(batch)
         }
     }
+
+  // how many offers wait for room, for tests
+  private[fs2] def waitingForRoom: F[Int] = state.get.map(_.room.size)
 
   // takes the queued batches to send, waiting for one. Their chunk is made after taking them, as making it while taking would make it again
   // each time an offer gets in first

@@ -91,4 +91,13 @@ class RESPReaderBench {
     val replies = readChunks(arrFiveLevelsBigChunks)
     bh.consume(replies)
   }
+
+  // a bulk string of 4 MiB, as a GET of a big value replies, in chunks of 64 KiB as they come off the network
+  private final val largeBulk       = s"$$${4 * 1024 * 1024}\r\n${"x" * (4 * 1024 * 1024)}\r\n".getBytes
+  private final val largeBulkChunks = groupInChunks(largeBulk, 65536)
+
+  @Benchmark def readChunkedLargeBulk(bh: Blackhole): Unit = {
+    val replies = readChunks(largeBulkChunks)
+    bh.consume(replies)
+  }
 }

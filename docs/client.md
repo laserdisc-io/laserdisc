@@ -324,7 +324,8 @@ client of that node alone: what you send goes there as it is. It can be a
 replica.
 
 `CLIENT SETNAME`, `CLIENT TRACKING` and `READONLY` set the connection to every
-node. [Tracking](subscribing.md#knowing-when-keys-change) notices come from
+node. If a node refuses, the send fails with its error, and the nodes that
+agreed keep the setting: send it again, or undo it. [Tracking](subscribing.md#knowing-when-keys-change) notices come from
 every node. A dedicated client routes its commands too, `blocking.forever`
 ones included.
 

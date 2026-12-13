@@ -23,10 +23,11 @@ package laserdisc
 package fs2
 
 import _root_.fs2.Stream
-import cats.effect.{IO, Ref, Resource}
+import cats.effect.{Deferred, IO, Ref, Resource}
 import cats.syntax.all.*
 import commandsOf.redis_6_2.*
 import laserdisc.fs2.literals.*
+import laserdisc.protocol.RESPRead
 import laserdisc.fs2.FakeRedisServer.*
 import munit.CatsEffectSuite
 
@@ -533,6 +534,55 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
             assertEquals(got, Right(Some("first")))
             assertEquals(onA, Vector("CLIENT CACHING YES", "GET foo"))
             assertEquals(onB, Vector("CLIENT CACHING YES", "GET foo"))
+          }
+        }
+    }
+  }
+
+  test("a setting for every connection, sent as a node's connection opens, is set on that connection too") {
+    val (first, second)  = (address(Port.unsafeFrom(17001)), address(Port.unsafeFrom(17002)))
+    val slotsReply: RESP = Arr(
+      Arr(Num(0), Num(8191), Arr(Bulk("127.0.0.1"), Num(17001), Bulk("a" * 40))),
+      Arr(Num(8192), Num(16383), Arr(Bulk("127.0.0.1"), Num(17002), Bulk("b" * 40)))
+    )
+    (IO.ref(Map.empty[RedisAddress, Vector[String]]), Deferred[IO, Unit], Deferred[IO, Unit]).flatMapN { (received, opening, opened) =>
+      // a fake node: it keeps what it gets, and answers CLUSTER SLOTS with both nodes, CLIENT with OK and anything else with its port
+      val server: (RedisAddress, IO[Unit]) => _root_.fs2.Pipe[IO, RESP, RESP] = (at, onConnected) =>
+        commands =>
+          Stream.exec(onConnected) ++ commands.evalMap { command =>
+            val ws = words(command)
+            received
+              .update(all => all.updated(at, all.getOrElse(at, Vector.empty) :+ ws.mkString(" ")))
+              .as(ws match {
+                case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
+                case "CLIENT" :: _               => Str("OK")
+                case _                           => Bulk(at.port.value.toString)
+              })
+          }
+      val wire = RedisClient.impl.piped(server)
+      // the second node's connection, opened with the settings as they were, waits until let through
+      val open: (RedisAddress, RedisClient.impl.Kept) => Resource[IO, RedisClient.impl.Connection[IO]] = (at, kept) =>
+        Resource.eval((opening.complete(()) >> opened.get).whenA(at == second)) >>
+          RedisClient.impl.connection[IO](wire, List(at), keptFirst = kept)
+      val tracking = Protocol("CLIENT", List("TRACKING", "ON")).as(using RESPRead.raw)
+      RedisClient.impl
+        .connection[IO](wire, List(first))
+        .flatMap(seed => ClusterRouter[IO](seed, open, ClusterMode.Detect(), first.host, RESPVersion.RESP2))
+        .flatMap(RedisClient.impl.mkClientOf[IO, RESPVersion.RESP2](_, Stream.empty))
+        .use { client =>
+          for {
+            _       <- client.send(get[String]("b"))
+            toNode  <- client.node(second).send(get[String]("foo")).start
+            _       <- opening.get
+            tracked <- client.send(tracking).start
+            _       <- IO.sleep(200.millis)
+            _       <- opened.complete(())
+            _       <- toNode.joinWithNever
+            set     <- tracked.joinWithNever
+            got     <- received.get
+          } yield {
+            assertEquals(set, Right(Str("OK")))
+            assertEquals(got.getOrElse(second, Vector.empty).count(_ == "CLIENT TRACKING ON"), 1, got)
           }
         }
     }

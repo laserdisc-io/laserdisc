@@ -884,9 +884,13 @@ private[fs2] object ClusterRouter {
     ): F[Unit] =
       requests
         .traverse { case (request, commands) =>
-          typed.get.flatMap { pinned =>
+          (typed.get, watched.get).flatMapN { (pinned, watching) =>
             if (pinned.isEmpty && setsEveryConnection(request, commands)) F.pure(request -> Option.empty[Either[Throwable, Target]])
-            else target(topology, found, request, commands, batch.due, replicas = true).map(request -> Option(_))
+            else
+              target(topology, found, request, commands, batch.due, replicas = true).flatMap { routed =>
+                (typed.get, watched.get)
+                  .mapN((pinnedNow, watchingNow) => started(request, pinned, pinnedNow, watching, watchingNow) -> Option(routed))
+              }
           }
         }
         .flatMap { targeted =>
@@ -923,6 +927,29 @@ private[fs2] object ClusterRouter {
             case _                                    => F.unit
           }
         }
+
+    // a raw MULTI that pins what follows to its node, or a WATCH that starts a watch, which the router counts on before the server replies:
+    // one that fails, whether the server refused it, it wasn't sent, or its connection closed as it was overdue, which ends what it started,
+    // leaves the router as it was, unless something changed it since
+    private def started(
+        request: Request[F],
+        pinned: Option[Option[RedisAddress]],
+        pinnedNow: Option[Option[RedisAddress]],
+        watching: Option[Watching],
+        watchingNow: Option[Watching]
+    ): Request[F] = {
+      val pins    = pinned.isEmpty && pinnedNow.isDefined
+      val watches = watching.isEmpty && watchingNow.isDefined
+      if (!pins && !watches) request
+      else
+        Request.answering(request) {
+          case failed @ Left(_) =>
+            val unpinned  = typed.update(now => if (now == pinnedNow) None else now).whenA(pins)
+            val unwatched = watched.update(now => if (now == watchingNow) None else now).whenA(watches)
+            unpinned >> unwatched >> request.callback(failed)
+          case reply => request.callback(reply)
+        }
+    }
 
     // CLIENT CACHING, which applies to the next command on its connection
     private def caching(request: Request[F]): Boolean =

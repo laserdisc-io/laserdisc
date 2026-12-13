@@ -588,6 +588,47 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("a MULTI typed as a plain command that's refused doesn't take what's typed after it to its node") {
+    val refusing: List[String] => IO[String] = {
+      case List("MULTI") => IO.pure("-ERR refused\r\n")
+      case _             => IO.pure(bulk("first"))
+    }
+    val refusingToo: List[String] => IO[String] = {
+      case List("MULTI") => IO.pure("-ERR refused\r\n")
+      case _             => IO.pure(bulk("second"))
+    }
+    cluster((_, _, _) => refusing, (_, _, _) => refusingToo).use { case (port, _, _) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { client =>
+          client.send(Protocol("MULTI", EmptyTuple).as(using RESPRead.raw)) >> client.send(get[String]("foo"), get[String]("b"))
+        }
+        .map { case (foo, b) =>
+          assertEquals(foo, Right(Some("second")))
+          assertEquals(b, Right(Some("first")))
+        }
+    }
+  }
+
+  test("a WATCH that's refused leaves no watch for the transaction after it") {
+    (transactional("first"), transactional("second")).tupled.flatMap { case (first, second) =>
+      val refusingWatch: (Port, Port, Received) => List[String] => IO[String] = (a, b, got) => {
+        case "WATCH" :: _ => IO.pure("-ERR refused\r\n")
+        case other        => second(a, b, got)(other)
+      }
+      cluster(first, refusingWatch).use { case (port, _, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client.send(watch("foo")).flatMap { watched =>
+            client.send(multi(get[String]("b"))).map { ran =>
+              assert(watched.isLeft, watched.toString)
+              assertEquals(ran, Right(Some(Right(Some("first")))))
+            }
+          }
+        }
+      }
+    }
+  }
+
   test("a client's primaries are the nodes serving the slots, in the order of their slots, and a client of one node sends only to it") {
     cluster((_, _, _) => named("first"), (_, _, _) => named("second")).use { case (port, gotA, gotB) =>
       RedisClient.resp2[IO].to("127.0.0.1", port).use { client =>

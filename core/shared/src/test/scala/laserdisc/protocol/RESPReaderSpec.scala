@@ -257,6 +257,21 @@ final class RESPReaderSpec extends BaseSpec {
     assert(reader.room <= 2 * 1024 * 1024, s"the reader made room for ${reader.room} bytes")
   }
 
+  test("a big bulk string arriving in chunks is moved at most twice, and takes at most 1 MiB more, or 4 times, the bytes that came") {
+    val size   = 4 * 1024 * 1024
+    val reader = new RESPReader
+    val header = bytes(s"$$${Int.MaxValue - 100}\r\n")
+    val body   = new Array[Byte](64 * 1024)
+    reader.read(header, 0, header.length)(reply => fail(s"unexpected reply $reply"))
+    val rooms = (1 to size / body.length).map { n =>
+      reader.read(body, 0, body.length)(reply => fail(s"unexpected reply $reply"))
+      val came = header.length.toLong + n.toLong * body.length
+      assert(reader.room <= math.max(came + 1024 * 1024, 4L * came), s"the reader made room for ${reader.room} bytes after $came came")
+      reader.room
+    }
+    assertEquals(rooms.distinct.size, 2, s"the reader's room went through ${rooms.distinct.mkString(", ")}")
+  }
+
   test("a reply bigger than the limit is an error as soon as it's known, after the replies before it") {
     val before = "+OK\r\n"
     val atMost = (r: String, chunk: Int) => read(bytes(before + r), chunk, limit = 100)

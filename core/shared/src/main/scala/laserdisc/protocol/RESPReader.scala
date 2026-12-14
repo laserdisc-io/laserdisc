@@ -122,9 +122,9 @@ private[laserdisc] final class RESPReader(limit: Int = RESPReader.MaxBuffer) {
   // how many bytes the reader's own buffer holds, for tests
   private[protocol] def room: Int = own.length
 
-  // the room for what's come, and for what a reply that hasn't all come says is still to come, up to Ahead more: the size a reply declares
-  // takes memory only as its bytes come
-  private def ahead(come: Long): Long = math.max(come, math.min(wanted - start, come + Ahead))
+  // the room for what's come, and for what a reply that hasn't all come says is still to come, up to Ahead more or Grows times what's come,
+  // so that a big reply is moved few times: the size a reply declares takes memory only as its bytes come
+  private def ahead(come: Long): Long = math.max(come, math.min(wanted - start, math.max(come + Ahead, come * Grows)))
 
   private def roomFor(needed: Long): Int = math.min(MaxBuffer.toLong, math.max(needed, own.length.toLong * 2L)).toInt
 
@@ -379,6 +379,8 @@ private[laserdisc] object RESPReader {
   private final val GivenFrom = 64 * 1024
   // the most room made ahead of the bytes that came, for the rest of a reply
   private final val Ahead = 1024 * 1024
+  // how many times what's come the room made for a reply can be, once that's more than Ahead
+  private final val Grows = 4L
   // the most an array can hold, and so the biggest reply that can be read
   private[laserdisc] final val MaxBuffer = Int.MaxValue - 8
 

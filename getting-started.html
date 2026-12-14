@@ -77,6 +77,7 @@
     <li class="level1 nav-leaf"><a href="circe.html">JSON with circe</a></li>
     <li class="level1 nav-leaf"><a href="cli.html">Command line</a></li>
     <li class="level1 nav-leaf"><a href="platform-notes.html">Platform notes</a></li>
+    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading from 0.7</a></li>
     <li class="level1 nav-leaf"><a href="contributing.html">Contributing</a></li>
   </ul>
 
@@ -109,8 +110,14 @@
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="identifier">libraryDependencies</span><span> += </span><span class="string-literal">&quot;io.laserdisc&quot;</span><span> %% </span><span class="string-literal">&quot;laserdisc-fs2&quot;</span><span> % </span><span class="string-literal">&quot;0.7.5&quot;</span></code></pre>
         <p>On Scala.js or Scala Native, use <code>%%%</code> instead of <code>%%</code>.</p>
         <p>For the commands alone, as to write your own client, add <code>laserdisc-core</code>
-        instead. The other modules are on the <a href="index.html">home page</a>.</p>
-        <p>The examples use <code>*</code> imports, such as <code>import laserdisc.*</code>. On Scala 2, add
+        instead. The other modules are on the <a href="index.html">home page</a>. A version&#39;s
+        import, like <code>laserdisc.redis_8_10</code>, comes with the client, so make your own
+        from its commands, its replies and the rest of what it gives:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">object</span><span> </span><span class="identifier">redis_8_10</span><span> </span><span class="keyword">extends</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="type-name">Redis8_10</span><span> </span><span class="keyword">with</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="type-name">Replies8_10</span><span> </span><span class="keyword">with</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="type-name">CoreExports</span></code></pre>
+        <p>Each version&#39;s import in the <a href="https://javadoc.io/doc/io.laserdisc/laserdisc-fs2_3/latest/index.html">API
+        documentation</a>
+        shows what it&#39;s made of.</p>
+        <p>The examples use <code>*</code> imports, such as <code>import laserdisc.redis_8_10.*</code>. On Scala 2, add
         <code>scalacOptions += &quot;-Xsource:3&quot;</code>, or write <code>_</code> instead. On Scala 2.12, also add
         <code>&quot;-Ypartial-unification&quot;</code>.</p>
         
@@ -123,10 +130,7 @@
 </span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">LogLevels</span><span>, </span><span class="type-name">LogWriter</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="identifier">fs2</span><span>.</span><span class="type-name">SyncLogWriter</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">object</span><span> </span><span class="type-name">Main</span><span> </span><span class="keyword">extends</span><span> </span><span class="type-name">IOApp</span><span>.</span><span class="type-name">Simple</span><span> {
   </span><span class="comment">// logs the client&#39;s connections to the console: leave it out to log nothing
@@ -142,16 +146,18 @@
       }
     }
 }</span></code></pre>
-        <p>The imports:</p>
+        <p><code>import laserdisc.redis_8_10.*</code> gives the commands of Redis 8.10, and
+        everything else you need with them:</p>
         <ul>
-          <li><code>laserdisc.*</code>: the types of arguments and replies, such as <code>Key</code> and <code>PosInt</code>.</li>
-          <li><code>laserdisc.redis_8_10.*</code>: the commands of Redis 8.10. Import your server&#39;s
-          version, or the oldest one you run: see
-          <a href="commands.html#the-version-of-your-server">The version of your server</a>.</li>
-          <li><code>laserdisc.auto.*</code>: literals as arguments, checked when your code compiles,
-          such as <code>&quot;a&quot;</code> as a <code>Key</code> and <code>6379</code> as a <code>Port</code>.</li>
-          <li><code>laserdisc.fs2.*</code>: the client.</li>
+          <li>the client, <code>RedisClient</code>, and the subscriber, <code>RedisSubscriber</code>;</li>
+          <li>the types of arguments and replies, such as <code>Key</code> and <code>PosInt</code>;</li>
+          <li>literals as arguments, checked when your code compiles, such as <code>&quot;a&quot;</code> as a
+          <code>Key</code> and <code>6379</code> as a <code>Port</code>.</li>
         </ul>
+        <p>Import your server&#39;s version, or the oldest one you run: see
+        <a href="commands.html#the-version-of-your-server">The version of your server</a>. On Scala
+        2, don&#39;t also import <code>laserdisc.*</code> or <code>laserdisc.fs2.*</code>:
+        names imported twice don&#39;t compile.</p>
         <p><code>LogWriter</code> comes from <a href="https://github.com/laserdisc-io/log-effect">log-effect</a>:
         see <a href="client.html#logging">Logging</a>.</p>
         
@@ -169,6 +175,7 @@
           <li><a href="cli.html">Command line</a>: sending commands from a prompt.</li>
           <li><a href="platform-notes.html">Platform notes</a>: what differs between Scala versions and
           platforms.</li>
+          <li><a href="migrating.html">Upgrading from 0.7</a>: what to change in your code.</li>
         </ul>
 
         

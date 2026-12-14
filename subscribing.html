@@ -77,6 +77,7 @@
     <li class="level1 nav-leaf"><a href="circe.html">JSON with circe</a></li>
     <li class="level1 nav-leaf"><a href="cli.html">Command line</a></li>
     <li class="level1 nav-leaf"><a href="platform-notes.html">Platform notes</a></li>
+    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading from 0.7</a></li>
     <li class="level1 nav-leaf"><a href="contributing.html">Contributing</a></li>
   </ul>
 
@@ -108,10 +109,7 @@
         including <code>publish</code>.</p>
         <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">channels</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;orders&quot;</span><span>)))
 
@@ -158,7 +156,7 @@
             </tr>
           </tbody>
         </table>
-        <p>To name these types, as in a <code>case</code>, import <code>laserdisc.protocol.Feed.*</code>.</p>
+        <p>The version&#39;s import gives these types too, to name them, as in a <code>case</code>.</p>
         <p>Shard channels, for <code>ssubscribe</code>, live on one node of a cluster, and those of
         one subscription must be in one slot. Connect to any node: the subscriber goes
         on to the one that holds them. When the cluster moves their slot, the stream
@@ -189,10 +187,7 @@
         if there&#39;s one:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">channels</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;orders&quot;</span><span>)))
 
@@ -201,15 +196,16 @@
         <p>For TLS, start from <code>withTls</code>, with a <code>Tls</code> as for the <a href="client.html">client</a>:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">channels</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;orders&quot;</span><span>)))
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">subscription</span><span> =
   </span><span class="type-name">Tls</span><span>.</span><span class="identifier">system</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">tls</span><span> =&gt; </span><span class="type-name">RedisSubscriber</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">withTls</span><span>(</span><span class="identifier">tls</span><span>).</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;redis.example.com&quot;</span><span>, </span><span class="number-literal">6380</span><span>, </span><span class="identifier">subscribe</span><span>[</span><span class="type-name">String</span><span>](</span><span class="identifier">channels</span><span>)))</span></code></pre>
+        <p>A message bigger than 512 MiB fails the stream with <code>ReplyTooBig</code>. With
+        <code>resubscribing</code>, the stream gives <code>SubscriptionInterrupted</code> instead, the
+        message is lost, and the subscription goes on. To allow bigger ones, up to
+        about 2 GiB, start from <code>withMaxReplySize</code>.</p>
         
         <h2 id="keeping-a-subscription-going" class="section"><a class="anchor-link left" href="#keeping-a-subscription-going"><i class="icofont-laika link">&#xef71;</i></a>Keeping a subscription going</h2>
         <p>Open the subscription with <code>resubscribing</code> to keep it going when its
@@ -219,11 +215,7 @@
         goes on:</p>
         <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">protocol</span><span>.</span><span class="type-name">Feed</span><span>.</span><span class="type-name">Unreadable</span><span>
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">channels</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;orders&quot;</span><span>)))
 
@@ -255,12 +247,9 @@
         <h2 id="knowing-when-keys-change" class="section"><a class="anchor-link left" href="#knowing-when-keys-change"><i class="icofont-laika link">&#xef71;</i></a>Knowing when keys change</h2>
         <p>Client tracking tells you when a key you&#39;ve read changes, so you can keep a
         local cache of it. On a <a href="client.html#resp2-and-resp3">client speaking RESP3</a>:</p>
-        <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">protocol</span><span>.</span><span class="type-name">Feed</span><span>.</span><span class="type-name">Invalidation</span><span>
 
 </span><span class="comment">// forget drops keys from your cache, and forgetAll empties it
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">track</span><span>(</span><span class="identifier">redisClient</span><span>: </span><span class="type-name">RedisClient3</span><span>[</span><span class="type-name">IO</span><span>], </span><span class="identifier">forget</span><span>: </span><span class="type-name">Seq</span><span>[</span><span class="type-name">Key</span><span>] =&gt; </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>], </span><span class="identifier">forgetAll</span><span>: </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>] =
@@ -281,7 +270,8 @@
           notices that come once it&#39;s started. Each stream from <code>invalidations</code> gets
           every notice.</li>
           <li><strong><code>caching</code> only applies to the next command</strong>, so send them together:
-          <code>redisClient.send(client.caching(true), get[String](&quot;key&quot;))</code>.</li>
+          <code>redisClient.send(client.caching(true), get[String](&quot;key&quot;))</code>. On a cluster,
+          both go to the node of the command&#39;s keys.</li>
           <li><strong>Tracking covers the whole client.</strong> Everything any part of your program
           reads on it is tracked. To track only some reads, use a client of their own.</li>
           <li><strong>On Dragonfly</strong>, <code>trackingOptions.here</code> takes only <code>optin</code>, <code>optout</code> and
@@ -292,11 +282,7 @@
         <p>A client speaking RESP2 gets the notices on a subscriber:</p>
         <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">protocol</span><span>.</span><span class="type-name">Feed</span><span>.</span><span class="type-name">Invalidation</span><span>
 
 </span><span class="comment">// forget drops keys from your cache, and forgetAll empties it
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">track</span><span>(</span><span class="identifier">redisClient</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>], </span><span class="identifier">forget</span><span>: </span><span class="type-name">Seq</span><span>[</span><span class="type-name">Key</span><span>] =&gt; </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>], </span><span class="identifier">forgetAll</span><span>: </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Unit</span><span>] =

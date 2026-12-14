@@ -77,6 +77,7 @@
     <li class="level1 nav-leaf"><a href="circe.html">JSON with circe</a></li>
     <li class="level1 nav-leaf"><a href="cli.html">Command line</a></li>
     <li class="level1 nav-leaf"><a href="platform-notes.html">Platform notes</a></li>
+    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading from 0.7</a></li>
     <li class="level1 nav-leaf"><a href="contributing.html">Contributing</a></li>
   </ul>
 
@@ -110,9 +111,7 @@
         <h1 id="commands" class="title">Commands</h1>
         <p>A command is a <code>Protocol[A]</code>, where <code>A</code> is the type of its reply. Building one
         sends nothing: you send it with a <a href="client.html">client</a>.</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">setA</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">OK</span><span>]             = </span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">23</span><span>)
 </span><span class="keyword">val</span><span> </span><span class="identifier">getA</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">PosInt</span><span>]] = </span><span class="identifier">get</span><span>[</span><span class="type-name">PosInt</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>)</span></code></pre>
@@ -228,21 +227,24 @@
         <p>Keys and other names are sent as UTF-8 text, so a <code>Key</code> can&#39;t hold half a
         character. A name that isn&#39;t valid UTF-8, written by another client, is read
         with those bytes replaced, so it can&#39;t be used to reach that key again.</p>
-        <p>With <code>laserdisc.auto.*</code> imported, you can pass literals directly. They&#39;re
-        checked when your code compiles, so this doesn&#39;t compile:</p>
+        <p>You can pass literals directly. They&#39;re checked when your code compiles, so
+        this doesn&#39;t compile:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;&quot;</span><span>, </span><span class="number-literal">23</span><span>) </span><span class="comment">// doesn&#39;t compile: a key can&#39;t be empty</span></code></pre>
+        <p>The literals in a pair written out, as <code>&quot;name&quot; -&gt; &quot;ada&quot;</code>, are checked too:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+
+</span><span class="comment">// XADD events * name ada city rome
+</span><span class="keyword">val</span><span> </span><span class="identifier">added</span><span> = </span><span class="identifier">xadd</span><span>(</span><span class="string-literal">&quot;events&quot;</span><span>, </span><span class="string-literal">&quot;name&quot;</span><span> -&gt; </span><span class="string-literal">&quot;ada&quot;</span><span>, </span><span class="string-literal">&quot;city&quot;</span><span> -&gt; </span><span class="string-literal">&quot;rome&quot;</span><span>)</span></code></pre>
         <p>For values only known when your program runs, use <code>from</code>, which gives an
         <code>Either</code> with an error message on the left:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">keyOf</span><span>(</span><span class="identifier">name</span><span>: </span><span class="type-name">String</span><span>): </span><span class="type-name">Either</span><span>[</span><span class="type-name">String</span><span>, </span><span class="type-name">Key</span><span>] = </span><span class="type-name">Key</span><span>.</span><span class="identifier">from</span><span>(</span><span class="identifier">name</span><span>)</span></code></pre>
         <p><code>unsafeFrom</code> gives the value directly, and throws an <code>IllegalArgumentException</code>
         if it isn&#39;t valid. <code>.value</code> gives the plain value back.</p>
         <p>A command&#39;s options are in its family&#39;s <code>types</code> object, such as <code>stringtypes</code>
         for strings or <code>servertypes</code> for the server:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="comment">// SET a 2 IFEQ 1: set a to 2 only if its value is 1
 </span><span class="keyword">val</span><span> </span><span class="identifier">setIfOne</span><span> = </span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">2</span><span>, </span><span class="identifier">stringtypes</span><span>.</span><span class="identifier">ifEq</span><span>(</span><span class="number-literal">1</span><span>))</span></code></pre>
@@ -281,9 +283,7 @@
           </tbody>
         </table>
         <p>For example, with a selector:</p>
-        <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="comment">// ACL SETUSER app on &gt;secret ~app:* +get +set (&quot;~logs:*&quot; &quot;+xadd&quot;): app reads and writes its keys, and may also add to its logs
 </span><span class="keyword">val</span><span> </span><span class="identifier">app</span><span> = </span><span class="identifier">acl</span><span>.</span><span class="identifier">setuser</span><span>(
@@ -313,9 +313,7 @@
         <h2 id="your-own-types" class="section"><a class="anchor-link left" href="#your-own-types"><i class="icofont-laika link">&#xef71;</i></a>Your own types</h2>
         <p>To store values of your own types, give a <code>Show</code> to write them and a <code>Read</code> to
         read them back:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">final</span><span> </span><span class="keyword">case</span><span> </span><span class="keyword">class</span><span> </span><span class="type-name">UserId</span><span>(</span><span class="identifier">value</span><span>: </span><span class="type-name">Long</span><span>)
 
@@ -329,7 +327,7 @@
         another type is read. <code>Show.instance</code> writes it as any text you like.
         <code>Read.instance</code> reads the reply yourself, and fails with a <code>RESPDecErr</code> when it
         doesn&#39;t fit:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">final</span><span> </span><span class="keyword">case</span><span> </span><span class="keyword">class</span><span> </span><span class="type-name">Score</span><span>(</span><span class="identifier">points</span><span>: </span><span class="type-name">Long</span><span>)
 
@@ -344,7 +342,7 @@
         <p>To send a command LaserDisc doesn&#39;t have, such as a module&#39;s, build it with
         <code>Protocol</code>: its name and arguments, then the kind of reply and the type to read
         it as:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="comment">// KeyDB&#39;s EXPIREMEMBER: the member old of the set tags expires in 10 seconds, with 1 if it was there to expire
 </span><span class="keyword">val</span><span> </span><span class="identifier">expireMember</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Long</span><span>] = </span><span class="type-name">Protocol</span><span>(</span><span class="string-literal">&quot;EXPIREMEMBER&quot;</span><span>, </span><span class="string-literal">&quot;tags&quot;</span><span> *: </span><span class="string-literal">&quot;old&quot;</span><span> *: </span><span class="number-literal">10</span><span> *: </span><span class="type-name">EmptyTuple</span><span>).</span><span class="identifier">as</span><span>[</span><span class="type-name">Num</span><span>, </span><span class="type-name">Long</span><span>]</span></code></pre>
@@ -352,7 +350,7 @@
         <p>A <a href="client.html#resp2-and-resp3">client speaking RESP3</a> reads the reply the same
         way, unless the command replies differently under RESP3. Then give the RESP3
         kind with <code>whenRESP3</code>:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="comment">// pairs under RESP2, and a map under RESP3
 </span><span class="keyword">val</span><span> </span><span class="identifier">config</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">Map</span><span>[</span><span class="type-name">String</span><span>, </span><span class="type-name">String</span><span>]] =
@@ -367,9 +365,7 @@
         <h2 id="hashes" class="section"><a class="anchor-link left" href="#hashes"><i class="icofont-laika link">&#xef71;</i></a>Hashes</h2>
         <p>You can store a case class in a hash, a field for each of its fields, and read
         it back:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">final</span><span> </span><span class="keyword">case</span><span> </span><span class="keyword">class</span><span> </span><span class="type-name">User</span><span>(</span><span class="identifier">name</span><span>: </span><span class="type-name">String</span><span>, </span><span class="identifier">age</span><span>: </span><span class="type-name">Int</span><span>, </span><span class="identifier">email</span><span>: </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>])
 
@@ -384,15 +380,12 @@
         pairs, like <code>hgetall[Seq[(Key, Int)]]</code>.</p>
         <p><code>hmget</code> reads the fields you name, each as its own type. Use an <code>Option</code> for a
         field that may be missing: any other missing field is an error naming it:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">profile</span><span>: </span><span class="type-name">Protocol</span><span>[(</span><span class="type-name">Int</span><span>, </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>])] = </span><span class="identifier">hmget</span><span>[</span><span class="type-name">Int</span><span>, </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]](</span><span class="string-literal">&quot;user:1&quot;</span><span>, </span><span class="string-literal">&quot;age&quot;</span><span>, </span><span class="string-literal">&quot;email&quot;</span><span>)</span></code></pre>
         <p>When the fields are in a list, pass them as <code>OneOrMoreKeys</code> and give the types
         as a tuple:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">fields</span><span>  = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;age&quot;</span><span>), </span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;email&quot;</span><span>)))
 </span><span class="keyword">val</span><span> </span><span class="identifier">profile</span><span> = </span><span class="identifier">hmget</span><span>[</span><span class="type-name">Int</span><span> *: </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>] *: </span><span class="type-name">EmptyTuple</span><span>](</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;user:1&quot;</span><span>), </span><span class="identifier">fields</span><span>)</span></code></pre>
@@ -404,8 +397,7 @@
         the kind of reply, and the type to read it as. The keys and the arguments are
         the script&#39;s <code>KEYS</code> and <code>ARGV</code>. Any value with a <code>Show</code>, such as a number or a
         string, can be an argument:</p>
-        <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+        <pre><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">keys</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>), </span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;b&quot;</span><span>)))
 </span><span class="keyword">val</span><span> </span><span class="identifier">args</span><span> = </span><span class="type-name">OneOrMore</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>[</span><span class="type-name">Value</span><span>](</span><span class="number-literal">1</span><span>, </span><span class="string-literal">&quot;two&quot;</span><span>))
@@ -465,8 +457,7 @@
         <p>Under RESP3, <code>false</code> and <code>nil</code> come as <code>NullReply</code>. On Dragonfly, a decimal
         comes as a <code>Dbl</code>, and a table&#39;s nils as <code>NullReply</code>s. Give the RESP3 kind with
         <code>whenRESP3</code>, as for <a href="#commands-of-your-own">commands of your own</a>:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">keys</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>)))
 
@@ -479,10 +470,7 @@
         You send it like any other command:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">setAndIncrement</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[(</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">OK</span><span>], </span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Long</span><span>])]]] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">multi</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">1</span><span>), </span><span class="identifier">incr</span><span>[</span><span class="type-name">Long</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>)))</span></code></pre>
@@ -507,9 +495,7 @@
         
         <h2 id="the-version-of-your-server" class="section"><a class="anchor-link left" href="#the-version-of-your-server"><i class="icofont-laika link">&#xef71;</i></a>The version of your server</h2>
         <p>Each server and version has its own import, with only what that server has:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">valkey_8_1</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">valkey_8_1</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">setIfOne</span><span> = </span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">2</span><span>, </span><span class="identifier">stringtypes</span><span>.</span><span class="identifier">ifEq</span><span>(</span><span class="number-literal">1</span><span>))</span></code></pre>
         <p>A command or option your server doesn&#39;t have doesn&#39;t compile. <code>stringtypes.ifEq</code>,

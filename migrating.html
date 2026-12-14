@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+  
+  <head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="generator" content="Typelevel Laika + Helium Theme" />
+  <title>Upgrading from 0.7</title>
+  
+  <meta name="author" content="Julien Sirocchi"/>
+  
+  <meta name="author" content="Filippo Mariotti"/>
+  
+  
+  <meta name="description" content="docs"/>
+  
+  
+  
+  
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Lato:400,700">
+  
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Fira+Mono:500">
+  
+  <link rel="stylesheet" type="text/css" href="helium/site/icofont.min.css" />
+    <link rel="stylesheet" type="text/css" href="helium/site/laika-helium.css" />
+  <script src="helium/site/laika-helium.js"></script>
+  
+  
+  <script> /* for avoiding page load transitions */ </script>
+</head>
+
+  <body>
+
+    <header id="top-bar" class="light-default dark-default">
+
+  <div class="row">
+    <a id="nav-icon">
+      <i class="icofont-laika navigationMenu" title="Navigation">&#xefa2;</i>
+    </a>
+    
+    
+  </div>
+
+  <a class="icon-link glyph-link" href="https://github.com/laserdisc-io/laserdisc"><i class="icofont-laika home" title="Home">&#xef47;</i></a>
+
+  <div class="row links">
+    
+    <a class="icon-link svg-link" href="https://github.com/laserdisc-io/laserdisc"><span class="github" title="Source Code"><svg class="svg-icon" width="100%" height="100%" viewBox="0 0 100 100" version="1.1" xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linejoin:round;stroke-miterlimit:2;">
+  <g class="svg-shape">
+    <path d="M49.995,1c-27.609,-0 -49.995,22.386 -49.995,50.002c-0,22.09 14.325,40.83 34.194,47.444c2.501,0.458 3.413,-1.086 3.413,-2.412c0,-1.185 -0.043,-4.331 -0.067,-8.503c-13.908,3.021 -16.843,-6.704 -16.843,-6.704c-2.274,-5.773 -5.552,-7.311 -5.552,-7.311c-4.54,-3.103 0.344,-3.042 0.344,-3.042c5.018,0.356 7.658,5.154 7.658,5.154c4.46,7.64 11.704,5.433 14.552,4.156c0.454,-3.232 1.744,-5.436 3.174,-6.685c-11.102,-1.262 -22.775,-5.553 -22.775,-24.713c-0,-5.457 1.949,-9.92 5.147,-13.416c-0.516,-1.265 -2.231,-6.348 0.488,-13.233c0,0 4.199,-1.344 13.751,5.126c3.988,-1.108 8.266,-1.663 12.518,-1.682c4.245,0.019 8.523,0.574 12.517,1.682c9.546,-6.47 13.736,-5.126 13.736,-5.126c2.728,6.885 1.013,11.968 0.497,13.233c3.204,3.496 5.141,7.959 5.141,13.416c0,19.209 -11.691,23.436 -22.83,24.673c1.795,1.544 3.394,4.595 3.394,9.26c0,6.682 -0.061,12.076 -0.061,13.715c0,1.338 0.899,2.894 3.438,2.406c19.853,-6.627 34.166,-25.354 34.166,-47.438c-0,-27.616 -22.389,-50.002 -50.005,-50.002"/>
+  </g>
+</svg></span></a>
+    
+  </div>  
+
+</header>
+    
+    <nav id="sidebar">
+
+  <div class="row">
+    
+    <a class="icon-link svg-link" href="https://github.com/laserdisc-io/laserdisc"><span class="github" title="Source Code"><svg class="svg-icon" width="100%" height="100%" viewBox="0 0 100 100" version="1.1" xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linejoin:round;stroke-miterlimit:2;">
+  <g class="svg-shape">
+    <path d="M49.995,1c-27.609,-0 -49.995,22.386 -49.995,50.002c-0,22.09 14.325,40.83 34.194,47.444c2.501,0.458 3.413,-1.086 3.413,-2.412c0,-1.185 -0.043,-4.331 -0.067,-8.503c-13.908,3.021 -16.843,-6.704 -16.843,-6.704c-2.274,-5.773 -5.552,-7.311 -5.552,-7.311c-4.54,-3.103 0.344,-3.042 0.344,-3.042c5.018,0.356 7.658,5.154 7.658,5.154c4.46,7.64 11.704,5.433 14.552,4.156c0.454,-3.232 1.744,-5.436 3.174,-6.685c-11.102,-1.262 -22.775,-5.553 -22.775,-24.713c-0,-5.457 1.949,-9.92 5.147,-13.416c-0.516,-1.265 -2.231,-6.348 0.488,-13.233c0,0 4.199,-1.344 13.751,5.126c3.988,-1.108 8.266,-1.663 12.518,-1.682c4.245,0.019 8.523,0.574 12.517,1.682c9.546,-6.47 13.736,-5.126 13.736,-5.126c2.728,6.885 1.013,11.968 0.497,13.233c3.204,3.496 5.141,7.959 5.141,13.416c0,19.209 -11.691,23.436 -22.83,24.673c1.795,1.544 3.394,4.595 3.394,9.26c0,6.682 -0.061,12.076 -0.061,13.715c0,1.338 0.899,2.894 3.438,2.406c19.853,-6.627 34.166,-25.354 34.166,-47.438c-0,-27.616 -22.389,-50.002 -50.005,-50.002"/>
+  </g>
+</svg></span></a>
+    
+  </div>
+
+  <ul class="nav-list">
+    <li class="level1 nav-leaf"><a href="index.html">LaserDisc</a></li>
+    <li class="level1 nav-leaf"><a href="getting-started.html">Getting started</a></li>
+    <li class="level1 nav-leaf"><a href="commands.html">Commands</a></li>
+    <li class="level1 nav-leaf"><a href="client.html">Client</a></li>
+    <li class="level1 nav-leaf"><a href="subscribing.html">Subscribing</a></li>
+    <li class="level1 nav-leaf"><a href="circe.html">JSON with circe</a></li>
+    <li class="level1 nav-leaf"><a href="cli.html">Command line</a></li>
+    <li class="level1 nav-leaf"><a href="platform-notes.html">Platform notes</a></li>
+    <li class="level1 active nav-leaf"><a href="#">Upgrading from 0.7</a></li>
+    <li class="level1 nav-leaf"><a href="contributing.html">Contributing</a></li>
+  </ul>
+
+</nav>
+
+    <div id="container">
+
+      
+<nav id="page-nav">
+  <p class="header"><a href="#">Upgrading from 0.7</a></p>
+
+  <ul class="nav-list">
+    <li class="level1 nav-leaf"><a href="#imports">Imports</a></li>
+    <li class="level1 nav-leaf"><a href="#commands">Commands</a></li>
+    <li class="level1 nav-leaf"><a href="#types">Types</a></li>
+    <li class="level1 nav-leaf"><a href="#the-client">The client</a></li>
+    <li class="level1 nav-leaf"><a href="#circe">circe</a></li>
+    <li class="level1 nav-leaf"><a href="#the-command-line">The command line</a></li>
+  </ul>
+
+  <p class="footer"></p>
+</nav>
+
+
+      <main class="content">
+
+        <h1 id="upgrading-from-0-7" class="title">Upgrading from 0.7</h1>
+        <p>LaserDisc 0.8 needs Java 17 or newer.</p>
+        
+        <h2 id="imports" class="section"><a class="anchor-link left" href="#imports"><i class="icofont-laika link">&#xef71;</i></a>Imports</h2>
+        <p>One import now gives the commands, their types, checked literals and the
+        client. Pick your server&#39;s version, or the oldest one you run:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.7
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">_</span><span>
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">all</span><span>.</span><span class="identifier">_</span><span>
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.</span><span class="identifier">_</span><span>
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.</span><span class="identifier">_</span><span>
+
+</span><span class="comment">// 0.8
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*</span></code></pre>
+        <p>There are imports for Redis 6.2 to 8.10, Valkey 7.2 to 9.1 and Dragonfly 2.0.
+        For KeyDB, use <code>redis_6_2</code>. See <a href="commands.html#the-version-of-your-server">The version of your server</a>.</p>
+        <p>On Scala 2, don&#39;t also import <code>laserdisc._</code> or <code>laserdisc.fs2._</code>, and see
+        <a href="getting-started.html">Getting started</a> for the <code>*</code> imports.</p>
+        <p><code>laserdisc.strings</code>, <code>laserdisc.keys</code> and the other groups are gone: every
+        command comes with the version&#39;s import. The types of command options moved
+        too:</p>
+        <table>
+          <thead>
+            <tr>
+              <th>0.7</th>
+              <th>0.8</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>all.blocking.blpop</code>, <code>lists.blocking.blpop</code></td>
+              <td><code>blocking.blpop</code></td>
+            </tr>
+            <tr>
+              <td><code>strings</code> options, such as <code>strings.expiry</code></td>
+              <td><code>stringtypes</code>, as in <code>stringtypes.expiry</code></td>
+            </tr>
+            <tr>
+              <td><code>sortedsets</code> options</td>
+              <td><code>sortedsettypes</code></td>
+            </tr>
+            <tr>
+              <td><code>servers</code> options</td>
+              <td><code>servertypes</code></td>
+            </tr>
+          </tbody>
+        </table>
+        <p>Using only <code>laserdisc-core</code>? The version imports come with <code>laserdisc-fs2</code>.
+        Make your own as shown in <a href="getting-started.html">Getting started</a>.</p>
+        
+        <h2 id="commands" class="section"><a class="anchor-link left" href="#commands"><i class="icofont-laika link">&#xef71;</i></a>Commands</h2>
+        <p>Most commands are unchanged. These differ:</p>
+        <ul>
+          <li>Arguments written as <code>HList</code>s are tuples: <code>Protocol(&quot;CMD&quot;, a :: b :: HNil)</code>
+          is <code>Protocol(&quot;CMD&quot;, a *: b *: EmptyTuple)</code>, and so are <code>hmget</code>&#39;s types.</li>
+          <li><code>bitcount</code> and <code>pfcount</code> reply with a <code>NonNegLong</code>, and <code>bitpos</code> with an
+          <code>Option[NonNegLong]</code>.</li>
+          <li><code>zscan</code> replies with each member and its score.</li>
+          <li><code>hvals</code> replies with a <code>Seq</code>.</li>
+          <li><code>bgsave</code> and <code>bgrewriteaof</code> reply with the server&#39;s message.</li>
+          <li><code>AUTH</code> and <code>SELECT</code> are gone: pass <code>credentials</code> and <code>database</code> when you
+          <a href="client.html#logging-in-and-choosing-a-database">connect</a>. <code>QUIT</code> is gone: close
+          the client.</li>
+          <li>A blocking command&#39;s timeout is a <code>BlockingSeconds</code>, which can&#39;t be 0. To wait
+          for as long as it takes, use <code>blocking.forever</code> on a <a href="client.html#waiting-for-as-long-as-it-takes">dedicated
+          client</a>.</li>
+          <li><code>Show</code> and <code>Read</code> can&#39;t be extended. Use <code>Show.instance</code>, <code>contramap</code>,
+          <code>Read.instance</code> or <code>map</code>: see <a href="commands.html#your-own-types">Your own types</a>.</li>
+          <li>A cats <code>Show</code> no longer gives a LaserDisc <code>Show</code>.</li>
+          <li>In <code>Protocol(...)</code>, <code>asC</code>, <code>opt</code> and <code>using</code> are gone. Use <code>as</code>, as in
+          <a href="commands.html#commands-of-your-own">Commands of your own</a>.</li>
+        </ul>
+        
+        <h2 id="types" class="section"><a class="anchor-link left" href="#types"><i class="icofont-laika link">&#xef71;</i></a>Types</h2>
+        <ul>
+          <li><code>Port</code> is now 1 to 65535, and <code>DbIndex</code> any number from 0.</li>
+          <li><code>ConnectionName</code> takes printable ASCII only.</li>
+          <li>The aliases <code>|</code>, <code>==&gt;</code> and <code>Protocol.Aux</code> are gone: use <code>Either</code>, <code>Read</code> and
+          <code>Protocol</code>.</li>
+        </ul>
+        
+        <h2 id="the-client" class="section"><a class="anchor-link left" href="#the-client"><i class="icofont-laika link">&#xef71;</i></a>The client</h2>
+        <p><code>RedisClient[IO].to(host, port)</code> works as before.</p>
+        <ul>
+          <li><code>toNodes</code> takes a <code>NonEmptySet</code> of addresses, and tries each in turn.</li>
+          <li>When the server runs as a cluster, the client now sends each command to the
+          node that serves its keys. Pass <code>cluster = ClusterMode.Standalone</code> to keep
+          sending everything to the server you give. See <a href="client.html#clusters">Clusters</a>.</li>
+          <li>A reply bigger than 512 MiB fails with <code>ReplyTooBig</code>. To read bigger ones,
+          pass <code>maxReplySize</code>: see <a href="client.html#reconnecting">Reconnecting</a>.</li>
+        </ul>
+        <p>Errors you may match on:</p>
+        <ul>
+          <li><code>ServerUnavailable</code> is now <code>ServerUnavailable(cause)</code>.</li>
+          <li><code>ServerTerminatedConnection</code> also has a <code>cause</code>.</li>
+          <li><code>ClientNotStartedProperly</code> is gone.</li>
+        </ul>
+        <p>See <a href="client.html#errors">Errors</a> for the rest.</p>
+        
+        <h2 id="circe" class="section"><a class="anchor-link left" href="#circe"><i class="icofont-laika link">&#xef71;</i></a>circe</h2>
+        <p>Types with an <code>Encoder</code> and a <code>Decoder</code> are no longer stored as JSON on their
+        own. Store a <code>Json</code>, or choose the types to store as JSON:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">userShow</span><span>: </span><span class="type-name">Show</span><span>[</span><span class="type-name">User</span><span>]       = </span><span class="identifier">showAsJson</span><span>[</span><span class="type-name">User</span><span>]
+</span><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">userRead</span><span>: </span><span class="type-name">Read</span><span>[</span><span class="type-name">Bulk</span><span>, </span><span class="type-name">User</span><span>] = </span><span class="identifier">readAsJson</span><span>[</span><span class="type-name">User</span><span>]</span></code></pre>
+        <p>See <a href="circe.html">JSON with circe</a>.</p>
+        
+        <h2 id="the-command-line" class="section"><a class="anchor-link left" href="#the-command-line"><i class="icofont-laika link">&#xef71;</i></a>The command line</h2>
+        <p>The prompt takes Redis commands, as <code>redis-cli</code> does, instead of Scala code.
+        See <a href="cli.html">Command line</a>.</p>
+
+        
+<hr class="footer-rule"/>
+<footer>
+  Site generated by <a href="https://typelevel.org/Laika/">Laika</a> with the Helium theme.
+</footer>
+
+
+      </main>
+
+    </div>
+
+  </body>
+
+</html>

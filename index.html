@@ -77,6 +77,7 @@
     <li class="level1 nav-leaf"><a href="circe.html">JSON with circe</a></li>
     <li class="level1 nav-leaf"><a href="cli.html">Command line</a></li>
     <li class="level1 nav-leaf"><a href="platform-notes.html">Platform notes</a></li>
+    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading from 0.7</a></li>
     <li class="level1 nav-leaf"><a href="contributing.html">Contributing</a></li>
   </ul>
 
@@ -154,10 +155,7 @@
 </span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">LogLevels</span><span>, </span><span class="type-name">LogWriter</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">log</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="identifier">fs2</span><span>.</span><span class="type-name">SyncLogWriter</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">object</span><span> </span><span class="type-name">Main</span><span> </span><span class="keyword">extends</span><span> </span><span class="type-name">IOApp</span><span>.</span><span class="type-name">Simple</span><span> {
   </span><span class="comment">// logs the client&#39;s connections to the console: leave it out to log nothing

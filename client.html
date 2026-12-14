@@ -77,6 +77,7 @@
     <li class="level1 nav-leaf"><a href="circe.html">JSON with circe</a></li>
     <li class="level1 nav-leaf"><a href="cli.html">Command line</a></li>
     <li class="level1 nav-leaf"><a href="platform-notes.html">Platform notes</a></li>
+    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading from 0.7</a></li>
     <li class="level1 nav-leaf"><a href="contributing.html">Contributing</a></li>
   </ul>
 
@@ -122,9 +123,7 @@
         you use it and closes when you&#39;re done:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] = </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>)</span></code></pre>
         <p>A client has one connection, or one to each node of a cluster, which your whole
@@ -136,10 +135,7 @@
         per command, in the same order:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">setAndGet</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[(</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">OK</span><span>], </span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">PosInt</span><span>]])] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">23</span><span>), </span><span class="identifier">get</span><span>[</span><span class="type-name">PosInt</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>))</span></code></pre>
@@ -148,10 +144,7 @@
         <p>For more than 22 commands, join them with <code>*:</code> and end with <code>EmptyTuple</code>:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">setAndGet</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">OK</span><span>] *: </span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">PosInt</span><span>]] *: </span><span class="type-name">EmptyTuple</span><span>] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;a&quot;</span><span>, </span><span class="number-literal">23</span><span>) *: </span><span class="identifier">get</span><span>[</span><span class="type-name">PosInt</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>) *: </span><span class="type-name">EmptyTuple</span><span>)</span></code></pre>
@@ -161,9 +154,7 @@
         key of a list, build them with <code>Protocols</code> and send them together:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">getAll</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>], </span><span class="identifier">keys</span><span>: </span><span class="type-name">List</span><span>[</span><span class="type-name">Key</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">List</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]]]] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="type-name">Protocols</span><span>.</span><span class="identifier">traverse</span><span>(</span><span class="identifier">keys</span><span>)(</span><span class="identifier">key</span><span> =&gt; </span><span class="type-name">Protocols</span><span>(</span><span class="identifier">get</span><span>[</span><span class="type-name">String</span><span>](</span><span class="identifier">key</span><span>))))</span></code></pre>
@@ -171,8 +162,9 @@
         <code>map</code>, <code>map2</code> and <code>zip</code> combine them, and <code>Protocols.traverse</code> and
         <code>Protocols.sequence</code> make one of a list. With cats, <code>traverse</code> and the like
         work too, as in <code>keys.traverse(key =&gt; Protocols(get[String](key)))</code>.</p>
-        <p>The commands go to the server in the order you combined them. The timeout is
-        for all of them, as for any <code>send</code>.</p>
+        <p>The commands go to the server in the order you combined them. On a cluster,
+        that&#39;s the order on each node: commands for different nodes can run in any
+        order. The timeout is for all of them, as for any <code>send</code>.</p>
         
         <h2 id="timeouts" class="section"><a class="anchor-link left" href="#timeouts"><i class="icofont-laika link">&#xef71;</i></a>Timeouts</h2>
         <p>A <code>send</code> times out after 20 seconds. To choose another timeout, pass it after
@@ -180,10 +172,7 @@
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 </span><span class="keyword">import</span><span> </span><span class="identifier">scala</span><span>.</span><span class="identifier">concurrent</span><span>.</span><span class="identifier">duration</span><span>.*
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">quickGet</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]]] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">get</span><span>[</span><span class="type-name">String</span><span>](</span><span class="string-literal">&quot;a&quot;</span><span>), </span><span class="number-literal">2</span><span>.</span><span class="identifier">seconds</span><span>)</span></code></pre>
@@ -229,6 +218,10 @@
               <td>A reply couldn&#39;t be read, so the client closed the connection.</td>
             </tr>
             <tr>
+              <td><code>ReplyTooBig</code></td>
+              <td>A reply was bigger than <code>maxReplySize</code>, so the client closed the connection: see <a href="#reconnecting">Reconnecting</a>.</td>
+            </tr>
+            <tr>
               <td><code>WatchLost</code></td>
               <td>The connection a transaction&#39;s keys were watched on is gone: see <a href="commands.html#transactions">Transactions</a>.</td>
             </tr>
@@ -249,12 +242,16 @@
               <td>The command&#39;s keys are in different slots of a cluster. It isn&#39;t sent: see <a href="#clusters">Clusters</a>.</td>
             </tr>
             <tr>
+              <td><code>AcrossSlotsFailed</code></td>
+              <td>A part of a command sent across slots failed, and the other parts may have run: see <a href="#clusters">Clusters</a>.</td>
+            </tr>
+            <tr>
               <td><code>EveryNodeCommandRefused</code></td>
               <td>The command is meant for every node of a cluster. It isn&#39;t sent: see <a href="#clusters">Clusters</a>.</td>
             </tr>
             <tr>
               <td><code>NotACluster</code></td>
-              <td>The client was opened with <code>ClusterMode.Cluster</code>, and the server doesn&#39;t run as a cluster.</td>
+              <td>The client was opened with <code>ClusterMode.Cluster()</code>, and the server doesn&#39;t run as a cluster.</td>
             </tr>
           </tbody>
         </table>
@@ -268,9 +265,7 @@
         <code>RedisClient[IO]</code> speaks RESP2. To speak RESP3, use <code>RedisClient.resp3</code>:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient3</span><span>[</span><span class="type-name">IO</span><span>]] = </span><span class="type-name">RedisClient</span><span>.</span><span class="identifier">resp3</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>)</span></code></pre>
         <p>Other commands work the same with either. <code>RedisClient[IO]</code> and
@@ -288,17 +283,14 @@
         <p>Pass <code>credentials</code> for a password, and <code>database</code> for a database other than 0:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
   </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">credentials</span><span> = </span><span class="type-name">Some</span><span>(</span><span class="type-name">Credentials</span><span>(</span><span class="string-literal">&quot;app&quot;</span><span>, </span><span class="string-literal">&quot;secret&quot;</span><span>)), </span><span class="identifier">database</span><span> = </span><span class="type-name">Some</span><span>(</span><span class="type-name">DbIndex</span><span>(</span><span class="number-literal">2</span><span>)))</span></code></pre>
         <p><code>Credentials(&quot;secret&quot;)</code>, with only a password, logs in as the default user.
         User names and passwords are <code>Key</code>s, strings that can&#39;t be empty. To turn a
         <code>String</code> into one, use <code>Key.from</code>, which gives a <code>Left</code> if it&#39;s empty:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">credentials</span><span>(</span><span class="identifier">user</span><span>: </span><span class="type-name">String</span><span>, </span><span class="identifier">password</span><span>: </span><span class="type-name">String</span><span>): </span><span class="type-name">Either</span><span>[</span><span class="type-name">String</span><span>, </span><span class="type-name">Credentials</span><span>] =
   </span><span class="keyword">for</span><span> {
@@ -315,9 +307,7 @@
         <p>Pass <code>tls</code>. <code>Tls.system</code> trusts what your system trusts, as for a hosted Redis:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
   </span><span class="type-name">Tls</span><span>.</span><span class="identifier">system</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">tls</span><span> =&gt; </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;redis.example.com&quot;</span><span>, </span><span class="number-literal">6380</span><span>, </span><span class="identifier">tls</span><span> = </span><span class="type-name">Some</span><span>(</span><span class="identifier">tls</span><span>)))</span></code></pre>
@@ -330,9 +320,7 @@
 </span><span class="keyword">import</span><span> </span><span class="identifier">fs2</span><span>.</span><span class="identifier">io</span><span>.</span><span class="identifier">file</span><span>.</span><span class="type-name">Path</span><span>
 </span><span class="keyword">import</span><span> </span><span class="identifier">fs2</span><span>.</span><span class="identifier">io</span><span>.</span><span class="identifier">net</span><span>.</span><span class="type-name">Network</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
   </span><span class="type-name">Resource</span><span>
@@ -353,9 +341,7 @@
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">data</span><span>.</span><span class="type-name">NonEmptySet</span><span>
 </span><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
   </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">toNodes</span><span>(</span><span class="type-name">NonEmptySet</span><span>.</span><span class="identifier">of</span><span>(</span><span class="type-name">RedisAddress</span><span>(</span><span class="string-literal">&quot;redis-1&quot;</span><span>, </span><span class="number-literal">6379</span><span>), </span><span class="type-name">RedisAddress</span><span>(</span><span class="string-literal">&quot;redis-2&quot;</span><span>, </span><span class="number-literal">6379</span><span>)))</span></code></pre>
@@ -375,23 +361,46 @@
         <p>When a node can&#39;t be reached, the client asks another node where each slot is
         served now. Commands that weren&#39;t sent go there. Commands that were sent and
         got no reply fail, as they may have run.</p>
+        <p>The client also asks every minute, so it finds nodes that joined or left the
+        cluster. Pass <code>cluster = ClusterMode.Detect(refreshSlotsEvery = Some(30.seconds))</code>
+        to ask more or less often, or <code>None</code> to ask only when a node moves keys or
+        can&#39;t be reached.</p>
         <p>To send every command to the server you give, as to one on its own, pass
-        <code>cluster = ClusterMode.Standalone</code>. With <code>ClusterMode.Cluster</code>, commands fail
+        <code>cluster = ClusterMode.Standalone</code>. With <code>ClusterMode.Cluster()</code>, commands fail
         with <code>NotACluster</code> when the server doesn&#39;t run as one.</p>
+        <p>The client runs <code>CLUSTER SLOTS</code> to find out, and <code>COMMAND INFO</code> to find each
+        command&#39;s keys, so with ACLs, let the user run both. If <code>CLUSTER SLOTS</code> is
+        refused, the client takes the server as one on its own and logs a warning. If
+        <code>COMMAND INFO</code> is refused, commands go to any primary, which redirects them.</p>
         <p>A command&#39;s keys must be in one slot. Keys with the same tag, the part between
         <code>{</code> and <code>}</code>, share a slot, as <code>{user1}:name</code> and <code>{user1}:email</code> do. A command
         whose keys are in different slots fails with <code>CrossSlotRefused</code>, and isn&#39;t
         sent. So does a transaction whose keys aren&#39;t in the slot of the keys watched
-        for it.</p>
+        for it. A watched transaction goes to the node the keys were watched on: if
+        their slot has moved since, the node refuses it, and if the node has left the
+        cluster, it fails with <code>WatchLost</code>. Either way, none of it runs.</p>
+        <p><code>MGET</code>, <code>MSET</code>, <code>DEL</code>, <code>UNLINK</code>, <code>EXISTS</code> and <code>TOUCH</code> can be sent across slots
+        instead. Add <code>.acrossSlots</code>, and the client sends one command for each slot,
+        each to the primary that serves it. You get one reply, as from the whole
+        command: <code>MGET</code>&#39;s values in the order of the keys, the counts of the others
+        added up, and <code>MSET</code>&#39;s <code>OK</code> once every part replied <code>OK</code>:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+
+</span><span class="keyword">def</span><span> </span><span class="declaration-name">both</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">Maybe</span><span>[(</span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>], </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>])]] =
+  </span><span class="identifier">client</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">mget</span><span>[</span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>], </span><span class="type-name">Option</span><span>[</span><span class="type-name">String</span><span>]](</span><span class="string-literal">&quot;user1:name&quot;</span><span>, </span><span class="string-literal">&quot;user2:name&quot;</span><span>).</span><span class="identifier">acrossSlots</span><span>)</span></code></pre>
+        <p>The parts don&#39;t run as one command. Another client can see some of them done
+        and not the others. When a part fails, the command fails with
+        <code>AcrossSlotsFailed</code>, which says the slot, and the other parts may have run. A
+        server that isn&#39;t a cluster gets the command as it is.</p>
         <p>Some commands are meant for every node, such as <code>DBSIZE</code>, <code>KEYS</code>, <code>FLUSHALL</code>,
         <code>SCRIPT LOAD</code> and <code>CONFIG SET</code>. Redis and Valkey say which, and those fail with
         <code>EveryNodeCommandRefused</code>. Send them to each primary with <code>node</code>:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 </span><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">syntax</span><span>.</span><span class="identifier">all</span><span>.*
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">keysOnEachPrimary</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">IO</span><span>[</span><span class="type-name">List</span><span>[</span><span class="type-name">Maybe</span><span>[</span><span class="type-name">NonNegLong</span><span>]]] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">primaries</span><span>.</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">_</span><span>.</span><span class="identifier">traverse</span><span>(</span><span class="identifier">primary</span><span> =&gt; </span><span class="identifier">client</span><span>.</span><span class="identifier">node</span><span>(</span><span class="identifier">primary</span><span>).</span><span class="identifier">send</span><span>(</span><span class="identifier">dbsize</span><span>)))</span></code></pre>
@@ -399,11 +408,24 @@
         client of that node alone: what you send goes there as it is. It can be a
         replica.</p>
         <p><code>CLIENT SETNAME</code>, <code>CLIENT TRACKING</code> and <code>READONLY</code> set the connection to every
-        node. <a href="subscribing.html#knowing-when-keys-change">Tracking</a> notices come from
+        node. If a node refuses, the send fails with its error, and the nodes that
+        agreed keep the setting: send it again, or undo it. <a href="subscribing.html#knowing-when-keys-change">Tracking</a> notices come from
         every node. A dedicated client routes its commands too, <code>blocking.forever</code>
         ones included.</p>
-        <p>Commands go to primaries, not replicas. KeyDB and Dragonfly don&#39;t say which
-        commands are meant for every node, so nothing is refused there. On Dragonfly,
+        <p>Commands go to primaries. To read from replicas instead, pass
+        <code>cluster = ClusterMode.Detect(readFrom = ReadFrom.Replica)</code>: a command that
+        only reads goes to a replica of the primary that serves its keys, each replica
+        in turn, or to the primary when there&#39;s none or it can&#39;t be reached. A replica
+        can be behind its primary, so a read may not see a write you just made. Keys
+        read while watched for a transaction are read from the primary.</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+
+</span><span class="keyword">val</span><span> </span><span class="identifier">readingFromReplicas</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
+  </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">cluster</span><span> = </span><span class="type-name">ClusterMode</span><span>.</span><span class="type-name">Detect</span><span>(</span><span class="identifier">readFrom</span><span> = </span><span class="type-name">ReadFrom</span><span>.</span><span class="type-name">Replica</span><span>))</span></code></pre>
+        <p>KeyDB and Dragonfly don&#39;t say which commands are meant for every node, so
+        nothing is refused there. On Dragonfly,
         only a command&#39;s first key chooses its node.</p>
         
         <h2 id="reconnecting" class="section"><a class="anchor-link left" href="#reconnecting"><i class="icofont-laika link">&#xef71;</i></a>Reconnecting</h2>
@@ -422,9 +444,7 @@
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">scala</span><span>.</span><span class="identifier">concurrent</span><span>.</span><span class="identifier">duration</span><span>.*
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">patient</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
   </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">reconnect</span><span> = </span><span class="type-name">Reconnect</span><span>(</span><span class="number-literal">500</span><span>.</span><span class="identifier">millis</span><span>, </span><span class="number-literal">30</span><span>.</span><span class="identifier">seconds</span><span>))</span></code></pre>
@@ -435,13 +455,21 @@
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
 </span><span class="keyword">import</span><span> </span><span class="identifier">scala</span><span>.</span><span class="identifier">concurrent</span><span>.</span><span class="identifier">duration</span><span>.*
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] = </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">connectTimeout</span><span> = </span><span class="number-literal">2</span><span>.</span><span class="identifier">seconds</span><span>)</span></code></pre>
         <p>To change the 8 MiB buffer that holds replies, pass <code>receiveBufferSizeBytes</code>.
         On Scala.js, Node.js chooses it.</p>
+        <p>A reply bigger than 512 MiB closes its connection, and the commands waiting on
+        it fail with <code>ReplyTooBig</code>. The size is the reply&#39;s as the server sends it, so a
+        value of 512 MiB, or an array whose values add up to it, is a little bigger. To
+        read bigger replies, up to about 2 GiB, pass <code>maxReplySize</code>:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.{</span><span class="type-name">IO</span><span>, </span><span class="type-name">Resource</span><span>}
+
+</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+
+</span><span class="comment">// 1 GiB
+</span><span class="keyword">val</span><span> </span><span class="identifier">client</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] = </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">maxReplySize</span><span> = </span><span class="number-literal">1073741824</span><span>)</span></code></pre>
         
         <h2 id="loops" class="section"><a class="anchor-link left" href="#loops"><i class="icofont-laika link">&#xef71;</i></a>Loops</h2>
         <p>Some commands are sent again and again: <code>SCAN</code> until the server is done,
@@ -453,10 +481,7 @@
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 </span><span class="keyword">import</span><span> </span><span class="identifier">fs2</span><span>.</span><span class="type-name">Stream</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">userKeys</span><span>(</span><span class="identifier">client</span><span>: </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]): </span><span class="type-name">Stream</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">Key</span><span>] =
   </span><span class="identifier">client</span><span>.</span><span class="identifier">stream</span><span>(</span><span class="identifier">scanAll</span><span>(</span><span class="string-literal">&quot;user:*&quot;</span><span>))</span></code></pre>
@@ -466,8 +491,7 @@
         <p>To make your own, give <code>Loop</code> where to start, the command to send, and what to
         do with the reply: its values, and where to go next, or <code>None</code> to stop. This
         one reads a list 100 items at a time:</p>
-        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">def</span><span> </span><span class="declaration-name">wholeList</span><span>(</span><span class="identifier">key</span><span>: </span><span class="type-name">Key</span><span>): </span><span class="type-name">Loop</span><span>[</span><span class="type-name">String</span><span>] =
   </span><span class="type-name">Loop</span><span>(</span><span class="number-literal">0L</span><span>)(</span><span class="identifier">start</span><span> =&gt; </span><span class="identifier">lrange</span><span>[</span><span class="type-name">String</span><span>](</span><span class="identifier">key</span><span>, </span><span class="type-name">Index</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">start</span><span>), </span><span class="type-name">Index</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">start</span><span> + </span><span class="number-literal">99</span><span>))) { (</span><span class="identifier">start</span><span>, </span><span class="identifier">page</span><span>) =&gt;
@@ -479,10 +503,7 @@
         wait is added to the timeout, so <code>blpop</code> with 30 seconds can take up to 50:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">jobs</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;jobs&quot;</span><span>)))
 
@@ -500,13 +521,12 @@
         
         <h3 id="waiting-for-as-long-as-it-takes" class="section"><a class="anchor-link left" href="#waiting-for-as-long-as-it-takes"><i class="icofont-laika link">&#xef71;</i></a>Waiting for as long as it takes</h3>
         <p>Use the commands under <code>blocking.forever</code>, on a dedicated client. It sends one
-        command at a time, so it&#39;s for one caller. It sends other commands too:</p>
+        command at a time, so it&#39;s for one caller. It sends other commands too. A
+        command waits for the one before it to return, and that wait counts towards its
+        timeout:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">cats</span><span>.</span><span class="identifier">effect</span><span>.</span><span class="type-name">IO</span><span>
 
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.*
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">auto</span><span>.*
-</span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">fs2</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">jobs</span><span> = </span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="type-name">List</span><span>(</span><span class="type-name">Key</span><span>(</span><span class="string-literal">&quot;jobs&quot;</span><span>)))
 
@@ -540,8 +560,8 @@
         <code>SyncLogWriter.consoleLogUpToLevel(LogLevels.Info)</code>. Without one, it logs
         nothing.</p>
         <p>At info, it logs its connections and their failures. At trace, it also logs
-        each command&#39;s name and each reply&#39;s kind and size, but never their values,
-        which can be passwords or your data.</p>
+        each command&#39;s name, each reply&#39;s kind and size, and each error&#39;s code, but
+        never their values or an error&#39;s message, which can be passwords or your data.</p>
 
         
 <hr class="footer-rule"/>

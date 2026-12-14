@@ -57,11 +57,13 @@ object RedisSubscriber {
   final class RedisSubscriberConnector[F[_]: Async: Network: LogSelector] private[fs2] (
       keepAlive: FiniteDuration,
       tls: Option[Tls[F]] = None,
-      resubscribe: Option[FiniteDuration] = None
+      resubscribe: Option[FiniteDuration] = None,
+      maxReplySize: PosInt = RedisClient.DefaultMaxReplySize
   ) {
 
     /** Opens each connection with TLS, checking the server's certificate */
-    final def withTls(tls: Tls[F]): RedisSubscriberConnector[F] = new RedisSubscriberConnector[F](keepAlive, Some(tls), resubscribe)
+    final def withTls(tls: Tls[F]): RedisSubscriberConnector[F] =
+      new RedisSubscriberConnector[F](keepAlive, Some(tls), resubscribe, maxReplySize)
 
     /** Keeps the subscription going when its connection is lost, or the server stops answering, and when a cluster moves the slot of a
       * shard channel subscribed to, which ends the subscription. It subscribes again: on the server it was on, on the one it was opened
@@ -76,8 +78,14 @@ object RedisSubscriber {
     /** As `resubscribing`, giving up after `giveUpAfter` instead of 60 seconds */
     final def resubscribing(giveUpAfter: FiniteDuration): RedisSubscriberConnector[F] = {
       require(giveUpAfter > Duration.Zero, s"giveUpAfter must be more than 0, but is $giveUpAfter")
-      new RedisSubscriberConnector[F](keepAlive, tls, Some(giveUpAfter))
+      new RedisSubscriberConnector[F](keepAlive, tls, Some(giveUpAfter), maxReplySize)
     }
+
+    /** Closes the connection on a reply bigger than `maxReplySize` bytes, which can be up to about 2 GiB, instead of 512 MiB, failing with
+      * [[ReplyTooBig]]
+      */
+    final def withMaxReplySize(maxReplySize: PosInt): RedisSubscriberConnector[F] =
+      new RedisSubscriberConnector[F](keepAlive, tls, resubscribe, maxReplySize)
 
     /** Opens a connection subscribed to `feed`: the resource is open once the server has confirmed the subscription, and closing it ends
       * the subscription
@@ -259,7 +267,7 @@ object RedisSubscriber {
         // the socket failing, as when the server resets the connection, ends it as the server closing it does
         _ <- (RedisChannel.impl
           .reads(socket)
-          .through(RedisChannel.impl.receiveResp)
+          .through(RedisChannel.impl.receiveRespUpTo(maxReplySize.value))
           .chunks
           .attempt
           .map(_.leftMap(RedisClient.impl.terminated(address))) ++ Stream.emit(Left(ServerTerminatedConnection(address))))

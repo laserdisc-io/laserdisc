@@ -41,13 +41,14 @@ object RedisChannel {
   private[fs2] final def apply[F[_]: Network: LogSelector: Temporal](
       address: SocketAddress[Host],
       receiveBufferSizeBytes: Int,
+      maxReplySize: Int,
       connectTimeout: FiniteDuration,
       onConnected: F[Unit],
       secure: Socket[F] => Resource[F, Socket[F]] = (socket: Socket[F]) => Resource.pure[F, Socket[F]](socket)
   )(sending: (Chunk[RESP] => F[Unit]) => F[Unit], answer: Chunk[RESP] => F[Unit]): F[Unit] =
     connectedSocket(address, receiveBufferSizeBytes, connectTimeout, secure).use { socket =>
       val writing = sending(impl.write(socket.write))
-      val reading = impl.readReplies(socket)(answer)
+      val reading = impl.readReplies(socket, maxReplySize)(answer)
 
       (onConnected >> Temporal[F].race(writing, reading).void).guarantee(socket.endOfOutput)
     }
@@ -83,30 +84,35 @@ object RedisChannel {
     }
 
   private[fs2] object impl {
-    // what the trace log says of a command or a reply: never its values, which can be passwords or the application's data
+    // what the trace log says of a command: its name, never its arguments, which can be passwords or the application's data
+    def command(resp: RESP): String = resp match {
+      case Arr(Bulk(name) :: arguments) => s"$name with ${arguments.size} argument(s)"
+      case other                        => described(other)
+    }
+
+    // what the trace log says of a reply: never its values, nor an error's message, which can repeat a command's arguments
     def described(resp: RESP): String = resp match {
-      case Arr(Bulk(command) :: arguments) => s"$command with ${arguments.size} argument(s)"
-      case Arr(elements)                   => s"an array of ${elements.size}"
-      case bulk: Bulk                      => s"a bulk string of ${bulk.bytes.size} bytes"
-      case NullBulk                        => "a null bulk string"
-      case NilArr                          => "a null array"
-      case Num(_)                          => "an integer"
-      case Str(_)                          => "a simple string"
-      case Err(message)                    => s"the error $message"
-      case Dict(entries)                   => s"a map of ${entries.size}"
-      case Uniq(elements)                  => s"a set of ${elements.size}"
-      case Push(elements)                  => s"a push of ${elements.size}"
-      case Dbl(_)                          => "a double"
-      case Bool(_)                         => "a boolean"
-      case BigNum(_)                       => "a big number"
-      case NullReply                       => "a null"
-      case Verbatim(_, text)               => s"a verbatim string of ${text.length} characters"
+      case Arr(elements)     => s"an array of ${elements.size}"
+      case bulk: Bulk        => s"a bulk string of ${bulk.bytes.size} bytes"
+      case NullBulk          => "a null bulk string"
+      case NilArr            => "a null array"
+      case Num(_)            => "an integer"
+      case Str(_)            => "a simple string"
+      case Err(message)      => s"the error ${message.takeWhile(_ != ' ')}"
+      case Dict(entries)     => s"a map of ${entries.size}"
+      case Uniq(elements)    => s"a set of ${elements.size}"
+      case Push(elements)    => s"a push of ${elements.size}"
+      case Dbl(_)            => "a double"
+      case Bool(_)           => "a boolean"
+      case BigNum(_)         => "a big number"
+      case NullReply         => "a null"
+      case Verbatim(_, text) => s"a verbatim string of ${text.length} characters"
     }
 
     // what comes together, as a batch's commands, is written at once
     def write[F[_]: MonadThrow](socketWrite: Chunk[Byte] => F[Unit])(resps: Chunk[RESP])(implicit logSelector: LogSelector[F]): F[Unit] = {
       val written = RESPWriter(resps.iterator)
-      resps.traverse_(resp => logSelector.log.trace(s"sending ${described(resp)}")) >>
+      resps.traverse_(resp => logSelector.log.trace(s"sending ${command(resp)}")) >>
         socketWrite(Chunk.array(written.array, 0, written.length))
     }
 
@@ -122,8 +128,10 @@ object RedisChannel {
 
     // reads the socket until the server closes it, giving the replies complete in each read together, as they're read, without a stream's
     // steps between a read and its replies. Those before what isn't a reply are given before it fails
-    def readReplies[F[_]: MonadThrow](socket: Socket[F])(each: Chunk[RESP] => F[Unit])(implicit logSelector: LogSelector[F]): F[Unit] =
-      MonadThrow[F].unit.map(_ => new RESPReader).flatMap { reader =>
+    def readReplies[F[_]: MonadThrow](socket: Socket[F], maxReplySize: Int)(each: Chunk[RESP] => F[Unit])(
+        implicit logSelector: LogSelector[F]
+    ): F[Unit] =
+      MonadThrow[F].unit.map(_ => new RESPReader(maxReplySize)).flatMap { reader =>
         def loop: F[Unit] =
           socket.read(ReadSize).flatMap {
             case None        => MonadThrow[F].unit
@@ -134,7 +142,10 @@ object RedisChannel {
                 try {
                   reader.read(slice.values, slice.offset, slice.length)(replies += _)
                   None
-                } catch { case unreadable: UnknownBufferState => Some(unreadable) }
+                } catch {
+                  case unreadable: UnknownBufferState => Some(unreadable)
+                  case tooBig: ReplyBiggerThan        => Some(tooBig)
+                }
               val read     = Chunk.from(replies.result())
               val answered =
                 if (read.isEmpty) MonadThrow[F].unit
@@ -146,11 +157,14 @@ object RedisChannel {
 
     // the replies in the bytes read, each read as soon as it's all come, and those complete in the same bytes going on together, as a
     // chunk. Those before what isn't a reply go on before the stream fails
-    def receiveResp[F[_]: MonadThrow](implicit logSelector: LogSelector[F]): Pipe[F, Byte, RESP] =
+    def receiveResp[F[_]: MonadThrow](implicit logSelector: LogSelector[F]): Pipe[F, Byte, RESP] = receiveRespUpTo(RESPReader.MaxBuffer)
+
+    // the same, failing with a reply bigger than maxReplySize
+    def receiveRespUpTo[F[_]: MonadThrow](maxReplySize: Int)(implicit logSelector: LogSelector[F]): Pipe[F, Byte, RESP] =
       bytes =>
         Stream
           .suspend {
-            val reader = new RESPReader
+            val reader = new RESPReader(maxReplySize)
             bytes.chunks.flatMap { chunk =>
               val slice   = chunk.toArraySlice
               val replies = Vector.newBuilder[RESP]
@@ -158,7 +172,10 @@ object RedisChannel {
                 try {
                   reader.read(slice.values, slice.offset, slice.length)(replies += _)
                   None
-                } catch { case unreadable: UnknownBufferState => Some(unreadable) }
+                } catch {
+                  case unreadable: UnknownBufferState => Some(unreadable)
+                  case tooBig: ReplyBiggerThan        => Some(tooBig)
+                }
               Stream.chunk(Chunk.from(replies.result())) ++ failed.fold(Stream.empty.covaryAll[F, RESP])(Stream.raiseError[F](_))
             }
           }

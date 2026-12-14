@@ -204,6 +204,8 @@ trait ArrayP extends Features {
       key.value :: ranges.value.flatMap { case (start, end) => List(Show[NonNegLong].show(start), Show[NonNegLong].show(end)) }
     )
       .as[Num, NonNegLong]
+  final def ardelrange(key: Key, range: (NonNegLong, NonNegLong), ranges: (NonNegLong, NonNegLong)*): Single[NonNegLong] =
+    ardelrange(key, OneOrMore.unsafeFrom(range :: ranges.toList))
 
   final def arget[A: Read[Bulk, _]](key: Key, index: NonNegLong): Single[Option[A]] =
     Protocol("ARGET", key *: index *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
@@ -295,6 +297,8 @@ trait ArrayP extends Features {
   /** Sets the values at their indexes, with how many weren't set before */
   final def armset[A: Show](key: Key, values: OneOrMore[(NonNegLong, A)]): Single[NonNegLong] =
     Protocol("ARMSET", key *: values.value *: EmptyTuple).as[Num, NonNegLong]
+  final def armset[A: Show](key: Key, value: (NonNegLong, A), values: (NonNegLong, A)*): Single[NonNegLong] =
+    armset(key, OneOrMore.unsafeFrom(value :: values.toList))
 
   /** The index the next `arinsert` will use */
   final def arnext(key: Key): Single[NonNegLong] = Protocol("ARNEXT", key).as[Num, NonNegLong]

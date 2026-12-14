@@ -280,7 +280,7 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
   }
 
   test("The Server protocol using command.getkeys sends the command it is given") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     val lmove =
       redis_8_10.lists.lmove[String]("a", "b", redis_8_10.lists.listtypes.ListSide.left, redis_8_10.lists.listtypes.ListSide.right)
     assertEquals(command.getkeys(lmove).encode, bulks("COMMAND", "GETKEYS", "LMOVE", "a", "b", "LEFT", "RIGHT"))

@@ -24,7 +24,7 @@ package fs2
 
 import _root_.fs2.Stream
 import cats.effect.IO
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 import laserdisc.protocol.Feed.{Message, MonitorEvent, PatternMessage, ShardMessage}
 import laserdisc.protocol.Feed
 

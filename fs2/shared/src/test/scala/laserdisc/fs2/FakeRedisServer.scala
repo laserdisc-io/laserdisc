@@ -28,7 +28,7 @@ import _root_.fs2.io.net.ServerSocket
 import cats.effect.{Deferred, IO, Resource}
 import cats.syntax.all.*
 import com.comcast.ip4s
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 import java.nio.charset.StandardCharsets.UTF_8
 import scala.concurrent.duration.*
@@ -60,10 +60,15 @@ object FakeRedisServer {
         .map(_ -> port)
     )(handle)
 
+  // on Node.js, closing a server waits for all its connections to end, those it accepted while it stopped serving too, which nothing closes:
+  // wait for those only a little
+  private def closingSoon[A](bound: Resource[IO, A]): Resource[IO, A] =
+    Resource.make(bound.allocated)(_._2.start.flatMap(_.join.void.timeoutTo(1.second, IO.unit))).map(_._1)
+
   private def serving(
       bound: Resource[IO, (ServerSocket[IO], Port)]
   )(handle: (Int, Stream[IO, RESP]) => Stream[IO, String]): Resource[IO, Port] =
-    bound.flatMap { case (server, port) =>
+    closingSoon(bound).flatMap { case (server, port) =>
       Resource.eval(IO.ref(0)).flatMap { connections =>
         server.accept
           .map { socket =>

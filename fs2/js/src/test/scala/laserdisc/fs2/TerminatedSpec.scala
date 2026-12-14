@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 import munit.FunSuite
 
 import scala.scalajs.js

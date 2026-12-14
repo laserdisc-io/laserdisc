@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisGeoClientSpec extends GeoClientSpec(LiveServers.port(6379), "redis")
 final class KeyDbGeoClientSpec extends GeoClientSpec(LiveServers.port(6380), "keyDb")
@@ -52,7 +52,7 @@ abstract class GeoClientSpec(p: Port, dest: String, geoOf: laserdisc.protocol.Ge
     client.send(protocol).unsafeRunSync()(using runtime).fold(e => fail(s"$dest replied with an error: ${e.getMessage}", e), identity)
 
   test(s"a $dest client stops GEORADIUS at the first matches with ANY") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import geotypes.*
 
     send(del("g:a", "g:b"))
@@ -72,7 +72,7 @@ abstract class GeoClientSpec(p: Port, dest: String, geoOf: laserdisc.protocol.Ge
   }
 
   test(s"a $dest client adds with NX, XX and CH, and searches by radius and by box") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import geotypes.*
 
     send(del("g:s", "g:t"))
@@ -96,7 +96,7 @@ abstract class GeoClientSpec(p: Port, dest: String, geoOf: laserdisc.protocol.Ge
   }
 
   test(s"a $dest client reads the geohash of each member found") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import geotypes.*
 
     send(del("g:h"))

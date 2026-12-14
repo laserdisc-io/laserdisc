@@ -903,26 +903,42 @@ trait StreamBaseP extends Features {
   /** Adds an entry with an id the server picks, and replies with it */
   final def xadd[A: Show](key: Key, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: "*" *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, id: Id, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: id *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, id: Id, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, id, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, trim: Trim, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: trim.params *: "*" *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, trim: Trim, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, trim, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, id: Id, trim: Trim, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: trim.params *: id *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, id: Id, trim: Trim, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, id, trim, OneOrMore.unsafeFrom(field :: fields.toList))
 
   /** XADD only to an existing stream: `None` when it doesn't exist */
   final def xadd[A: Show](key: Key, noMkStream: NoMkStream, fields: OneOrMore[(Key, A)]): Single[Option[Id]] =
     Protocol("XADD", key *: noMkStream *: "*" *: fields.value *: EmptyTuple).as[OrNullBulk[Bulk], Option[Id]].whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](key: Key, noMkStream: NoMkStream, field: (Key, A), fields: (Key, A)*): Single[Option[Id]] =
+    xadd(key, noMkStream, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, noMkStream: NoMkStream, id: Id, fields: OneOrMore[(Key, A)]): Single[Option[Id]] =
     Protocol("XADD", key *: noMkStream *: id *: fields.value *: EmptyTuple).as[OrNullBulk[Bulk], Option[Id]].whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](key: Key, noMkStream: NoMkStream, id: Id, field: (Key, A), fields: (Key, A)*): Single[Option[Id]] =
+    xadd(key, noMkStream, id, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, noMkStream: NoMkStream, trim: Trim, fields: OneOrMore[(Key, A)]): Single[Option[Id]] =
     Protocol("XADD", key *: noMkStream *: trim.params *: "*" *: fields.value *: EmptyTuple)
       .as[OrNullBulk[Bulk], Option[Id]]
       .whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](key: Key, noMkStream: NoMkStream, trim: Trim, field: (Key, A), fields: (Key, A)*): Single[Option[Id]] =
+    xadd(key, noMkStream, trim, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, noMkStream: NoMkStream, id: Id, trim: Trim, fields: OneOrMore[(Key, A)]): Single[Option[Id]] =
     Protocol("XADD", key *: noMkStream *: trim.params *: id *: fields.value *: EmptyTuple)
       .as[OrNullBulk[Bulk], Option[Id]]
       .whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](key: Key, noMkStream: NoMkStream, id: Id, trim: Trim, field: (Key, A), fields: (Key, A)*): Single[Option[Id]] =
+    xadd(key, noMkStream, id, trim, OneOrMore.unsafeFrom(field :: fields.toList))
 
   /** Deletes the entries, and replies how many it deleted */
   final def xdel(key: Key, ids: OneOrMore[Id]): Single[NonNegLong] =
@@ -1293,14 +1309,22 @@ trait StreamIdAtP extends Features {
 
   final def xadd[A: Show](key: Key, id: IdAt, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: id *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, id: IdAt, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, id, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, id: IdAt, trim: Trim, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: trim.params *: id *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, id: IdAt, trim: Trim, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, id, trim, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, noMkStream: NoMkStream, id: IdAt, fields: OneOrMore[(Key, A)]): Single[Option[Id]] =
     Protocol("XADD", key *: noMkStream *: id *: fields.value *: EmptyTuple).as[OrNullBulk[Bulk], Option[Id]].whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](key: Key, noMkStream: NoMkStream, id: IdAt, field: (Key, A), fields: (Key, A)*): Single[Option[Id]] =
+    xadd(key, noMkStream, id, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, noMkStream: NoMkStream, id: IdAt, trim: Trim, fields: OneOrMore[(Key, A)]): Single[Option[Id]] =
     Protocol("XADD", key *: noMkStream *: trim.params *: id *: fields.value *: EmptyTuple)
       .as[OrNullBulk[Bulk], Option[Id]]
       .whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](key: Key, noMkStream: NoMkStream, id: IdAt, trim: Trim, field: (Key, A), fields: (Key, A)*): Single[Option[Id]] =
+    xadd(key, noMkStream, id, trim, OneOrMore.unsafeFrom(field :: fields.toList))
 }
 
 /** KEEPREF, DELREF and ACKED for XADD and XTRIM, and XDELEX and XACKDEL: Redis 8.2 */
@@ -1322,8 +1346,12 @@ trait StreamRefPolicyP extends Features {
   /** XADD trimming with a policy for the groups' references */
   final def xadd[A: Show](key: Key, trim: Trim, policy: RefPolicy, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: policy *: trim.params *: "*" *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, trim: Trim, policy: RefPolicy, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, trim, policy, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, id: Id, trim: Trim, policy: RefPolicy, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: policy *: trim.params *: id *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, id: Id, trim: Trim, policy: RefPolicy, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, id, trim, policy, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](
       key: Key,
       noMkStream: NoMkStream,
@@ -1337,6 +1365,15 @@ trait StreamRefPolicyP extends Features {
   final def xadd[A: Show](
       key: Key,
       noMkStream: NoMkStream,
+      trim: Trim,
+      policy: RefPolicy,
+      field: (Key, A),
+      fields: (Key, A)*
+  ): Single[Option[Id]] =
+    xadd(key, noMkStream, trim, policy, OneOrMore.unsafeFrom(field :: fields.toList))
+  final def xadd[A: Show](
+      key: Key,
+      noMkStream: NoMkStream,
       id: Id,
       trim: Trim,
       policy: RefPolicy,
@@ -1345,8 +1382,20 @@ trait StreamRefPolicyP extends Features {
     Protocol("XADD", key *: noMkStream *: policy *: trim.params *: id *: fields.value *: EmptyTuple)
       .as[OrNullBulk[Bulk], Option[Id]]
       .whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](
+      key: Key,
+      noMkStream: NoMkStream,
+      id: Id,
+      trim: Trim,
+      policy: RefPolicy,
+      field: (Key, A),
+      fields: (Key, A)*
+  ): Single[Option[Id]] =
+    xadd(key, noMkStream, id, trim, policy, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, id: StreamP.IdAt, trim: Trim, policy: RefPolicy, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: policy *: trim.params *: id *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, id: StreamP.IdAt, trim: Trim, policy: RefPolicy, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, id, trim, policy, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](
       key: Key,
       noMkStream: NoMkStream,
@@ -1358,6 +1407,16 @@ trait StreamRefPolicyP extends Features {
     Protocol("XADD", key *: noMkStream *: policy *: trim.params *: id *: fields.value *: EmptyTuple)
       .as[OrNullBulk[Bulk], Option[Id]]
       .whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](
+      key: Key,
+      noMkStream: NoMkStream,
+      id: StreamP.IdAt,
+      trim: Trim,
+      policy: RefPolicy,
+      field: (Key, A),
+      fields: (Key, A)*
+  ): Single[Option[Id]] =
+    xadd(key, noMkStream, id, trim, policy, OneOrMore.unsafeFrom(field :: fields.toList))
 
   /** Acknowledges the entries for the group and deletes them, with what it did to each */
   final def xackdel(key: Key, group: Key, ids: OneOrMore[Id]): Single[Seq[DeleteResult]] =
@@ -1389,20 +1448,37 @@ trait StreamIdmpP extends Features {
   /** XADD that adds the entry only once for the producer and idempotency id, and replies with that entry's id */
   final def xadd[A: Show](key: Key, idmp: Idmp, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: idmp.params *: "*" *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, idmp: Idmp, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, idmp, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, idmp: Idmp, trim: Trim, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: idmp.params *: trim.params *: "*" *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, idmp: Idmp, trim: Trim, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, idmp, trim, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, idmp: Idmp, trim: Trim, policy: RefPolicy, fields: OneOrMore[(Key, A)]): Single[Id] =
     Protocol("XADD", key *: policy *: idmp.params *: trim.params *: "*" *: fields.value *: EmptyTuple).as[Bulk, Id]
+  final def xadd[A: Show](key: Key, idmp: Idmp, trim: Trim, policy: RefPolicy, field: (Key, A), fields: (Key, A)*): Single[Id] =
+    xadd(key, idmp, trim, policy, OneOrMore.unsafeFrom(field :: fields.toList))
 
   /** Only to an existing stream: `None` when it doesn't exist */
   final def xadd[A: Show](key: Key, noMkStream: NoMkStream, idmp: Idmp, fields: OneOrMore[(Key, A)]): Single[Option[Id]] =
     Protocol("XADD", key *: noMkStream *: idmp.params *: "*" *: fields.value *: EmptyTuple)
       .as[OrNullBulk[Bulk], Option[Id]]
       .whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](key: Key, noMkStream: NoMkStream, idmp: Idmp, field: (Key, A), fields: (Key, A)*): Single[Option[Id]] =
+    xadd(key, noMkStream, idmp, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](key: Key, noMkStream: NoMkStream, idmp: Idmp, trim: Trim, fields: OneOrMore[(Key, A)]): Single[Option[Id]] =
     Protocol("XADD", key *: noMkStream *: idmp.params *: trim.params *: "*" *: fields.value *: EmptyTuple)
       .as[OrNullBulk[Bulk], Option[Id]]
       .whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](
+      key: Key,
+      noMkStream: NoMkStream,
+      idmp: Idmp,
+      trim: Trim,
+      field: (Key, A),
+      fields: (Key, A)*
+  ): Single[Option[Id]] =
+    xadd(key, noMkStream, idmp, trim, OneOrMore.unsafeFrom(field :: fields.toList))
   final def xadd[A: Show](
       key: Key,
       noMkStream: NoMkStream,
@@ -1414,6 +1490,16 @@ trait StreamIdmpP extends Features {
     Protocol("XADD", key *: noMkStream *: policy *: idmp.params *: trim.params *: "*" *: fields.value *: EmptyTuple)
       .as[OrNullBulk[Bulk], Option[Id]]
       .whenRESP3[OrNull[Bulk]]
+  final def xadd[A: Show](
+      key: Key,
+      noMkStream: NoMkStream,
+      idmp: Idmp,
+      trim: Trim,
+      policy: RefPolicy,
+      field: (Key, A),
+      fields: (Key, A)*
+  ): Single[Option[Id]] =
+    xadd(key, noMkStream, idmp, trim, policy, OneOrMore.unsafeFrom(field :: fields.toList))
 
   final def xcfgset(key: Key, config: IdmpConfig): Single[OK] = Protocol("XCFGSET", key.value :: config.params).as[Str, OK]
 }

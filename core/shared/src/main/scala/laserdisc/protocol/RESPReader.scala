@@ -29,10 +29,13 @@ import scala.collection.mutable.ListBuffer
 // reads the replies of a connection from its bytes as they come. Where a reply ends is looked for once, however many pieces it comes in,
 // knowing how many more elements each array it's in is waiting for, and the reply is read once it's all come, from the bytes themselves.
 // The bytes that came are read where they are when nothing was left over before them: only what's left over after the replies complete
-// in them is kept, in a buffer that grows to hold the biggest reply, and shrinks back once it's read. What isn't a reply, or is bigger than
-// RESP.MaxSize, fails with UnknownBufferState, once the replies before it are given
-private[laserdisc] final class RESPReader {
+// in them is kept, in a buffer that grows to hold the biggest reply, and shrinks back once it's read. What isn't a reply fails with
+// UnknownBufferState, and a reply bigger than limit bytes with ReplyBiggerThan, once the replies before it are given
+private[laserdisc] final class RESPReader(limit: Int = RESPReader.MaxBuffer) {
   import RESPReader.*
+
+  // the biggest reply read, in bytes: no more than an array can hold
+  private val biggest: Int = math.min(limit, MaxBuffer)
 
   // the reader's own buffer, which holds what's left over between the bytes that come
   private var own: Array[Byte] = new Array[Byte](InitialSize)
@@ -79,7 +82,7 @@ private[laserdisc] final class RESPReader {
       end = 0
     } else if ((buffer ne own) || start > 0) {
       val left   = end - start
-      val needed = math.max(left.toLong, wanted - start)
+      val needed = ahead(left.toLong)
       val target = if (own.length >= needed) own else new Array[Byte](roomFor(needed))
       System.arraycopy(buffer, start, target, 0, left)
       own = target
@@ -89,8 +92,9 @@ private[laserdisc] final class RESPReader {
     }
 
   private def append(bytes: Array[Byte], offset: Int, length: Int): Unit = {
-    val needed = math.max((end - start).toLong + length, wanted - start)
-    if (needed > MaxBuffer) throw tooBig
+    val come = (end - start).toLong + length
+    if (math.max(come, wanted - start) > MaxBuffer) throw tooBig
+    val needed = ahead(come)
     if (end + length > buffer.length) {
       val left   = end - start
       val target = if (needed <= own.length) own else new Array[Byte](roomFor(needed))
@@ -114,6 +118,13 @@ private[laserdisc] final class RESPReader {
     }
     start += delta
   }
+
+  // how many bytes the reader's own buffer holds, for tests
+  private[protocol] def room: Int = own.length
+
+  // the room for what's come, and for what a reply that hasn't all come says is still to come, up to Ahead more or Grows times what's come,
+  // so that a big reply is moved few times: the size a reply declares takes memory only as its bytes come
+  private def ahead(come: Long): Long = math.max(come, math.min(wanted - start, math.max(come + Ahead, come * Grows)))
 
   private def roomFor(needed: Long): Int = math.min(MaxBuffer.toLong, math.max(needed, own.length.toLong * 2L)).toInt
 
@@ -141,6 +152,8 @@ private[laserdisc] final class RESPReader {
     var waiting = false
     while (found < 0 && !waiting && scanned < end) {
       element(scanned)
+      // how far the reply reaches, as far as it's known
+      if ((if (stepped == Waiting) wanted else stepEnd.toLong) - start > biggest) throw ReplyBiggerThan(biggest)
       if (stepped == Waiting) waiting = true
       else if (stepped == Nested) {
         if (depth >= RESP.MaxDepth) fail(s"Expected arrays nested at most ${RESP.MaxDepth} deep")
@@ -189,7 +202,7 @@ private[laserdisc] final class RESPReader {
           else if (n > RESP.MaxSize) fail(s"Expected a size of at most ${RESP.MaxSize} but found $n")
           else {
             val ends = eol.toLong + 2L + n + 2L
-            if (ends - start > RESP.MaxSize) throw tooBig
+            if (ends - start > biggest) throw ReplyBiggerThan(biggest)
             if (ends <= end) finished(ends.toInt)
             else {
               wanted = ends
@@ -364,8 +377,12 @@ private[laserdisc] object RESPReader {
   private final val ShrinkAbove = 1024 * 1024
   // the size from which a bulk string can be given the reader's buffer
   private final val GivenFrom = 64 * 1024
-  // the most an array can hold
-  private final val MaxBuffer = Int.MaxValue - 8
+  // the most room made ahead of the bytes that came, for the rest of a reply
+  private final val Ahead = 1024 * 1024
+  // how many times what's come the room made for a reply can be, once that's more than Ahead
+  private final val Grows = 4L
+  // the most an array can hold, and so the biggest reply that can be read
+  private[laserdisc] final val MaxBuffer = Int.MaxValue - 8
 
   private final val Done    = 0
   private final val Nested  = 1
@@ -400,3 +417,6 @@ private[laserdisc] object RESPReader {
 }
 
 private[laserdisc] final case class UnknownBufferState(message: String) extends RuntimeException(message, null, true, false)
+
+private[laserdisc] final case class ReplyBiggerThan(limit: Int)
+    extends RuntimeException(s"Expected a reply of at most $limit bytes", null, true, false)

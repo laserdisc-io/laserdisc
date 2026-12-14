@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisArrayClientSpec extends LaserdiscFs2Suite(LiveServers.port(6379)) {
   private def send[A](protocol: Protocol[A]): A =

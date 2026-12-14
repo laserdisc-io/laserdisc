@@ -358,6 +358,12 @@ trait StringBaseP extends Features {
   final def bitfieldro(key: Key, gets: OneOrMore[(BitField.Encoding, BitField.Offset)]): Single[Seq[Long]] =
     Protocol("BITFIELD_RO", key *: gets.value.flatMap { case (e, o) => List("GET", e.param, o.param) } *: EmptyTuple)
       .as[Arr.Of[Num], Seq[Long]]
+  final def bitfieldro(
+      key: Key,
+      get: (BitField.Encoding, BitField.Offset),
+      gets: (BitField.Encoding, BitField.Offset)*
+  ): Single[Seq[Long]] =
+    bitfieldro(key, OneOrMore.unsafeFrom(get :: gets.toList))
 
   final def bitop(bitwise: Bitwise, keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
     Protocol("BITOP", bitwise *: destinationKey *: keys.value *: EmptyTuple).as[Num, NonNegInt]
@@ -409,13 +415,15 @@ trait StringBaseP extends Features {
   /** The values of the keys, as a tuple of as many (a missing key is `None` where the tuple has an `Option`, and an error anywhere else),
     * or as a `Seq` of `Option`s
     */
-  final def mget[A: Read[Arr.Of[OrNullBulk[Bulk]], _]: Read[Arr.Of[OrNull[Bulk]], _]](keys: OneOrMoreKeys): Single[A] =
-    Protocol("MGET", keys.value).as[Arr.Of[OrNullBulk[Bulk]], A].whenRESP3[Arr.Of[OrNull[Bulk]]]
+  final def mget[A: Read[Arr.Of[OrNullBulk[Bulk]], _]: Read[Arr.Of[OrNull[Bulk]], _]](keys: OneOrMoreKeys): Single.Splittable[A] =
+    Protocol("MGET", keys.value).as[Arr.Of[OrNullBulk[Bulk]], A].whenRESP3[Arr.Of[OrNull[Bulk]]].splitting(1, Single.Join.InOrder)
 
-  final def mset[L <: NonEmptyTuple: RESPParamWrite: LUBConstraint[_, (Key, ?)]](l: L): Single[OK] =
-    Protocol("MSET", l).as[Str, OK]
-  final def mset[P <: Product: RESPParamWrite: <:!<[EmptyTuple, _]](product: P): Single[OK] = Protocol("MSET", product).as[Str, OK]
-  final def mset[A: Show](values: OneOrMore[(Key, A)]): Single[OK]                          = Protocol("MSET", values.value).as[Str, OK]
+  final def mset[L <: NonEmptyTuple: RESPParamWrite: LUBConstraint[_, (Key, ?)]](l: L): Single.Splittable[OK] =
+    Protocol("MSET", l).as[Str, OK].splitting(2, Single.Join.AllOK)
+  final def mset[P <: Product: RESPParamWrite: <:!<[EmptyTuple, _]](product: P): Single.Splittable[OK] =
+    Protocol("MSET", product).as[Str, OK].splitting(2, Single.Join.AllOK)
+  final def mset[A: Show](values: OneOrMore[(Key, A)]): Single.Splittable[OK] =
+    Protocol("MSET", values.value).as[Str, OK].splitting(2, Single.Join.AllOK)
 
   final def msetnx[L <: NonEmptyTuple: RESPParamWrite: LUBConstraint[_, (Key, ?)]](l: L): Single[Boolean] =
     Protocol("MSETNX", l).as[Num, Boolean]
@@ -623,6 +631,8 @@ trait StringMSetExP extends Features {
   /** Sets every key, or none of them when NX or XX doesn't hold for all of them, and replies whether it did */
   final def msetex[A: Show](values: OneOrMore[(Key, A)]): Single[Boolean] =
     Protocol("MSETEX", values.value.length *: values.value *: EmptyTuple).as[Num, Boolean]
+  final def msetex[A: Show](value: (Key, A), values: (Key, A)*): Single[Boolean] =
+    msetex(OneOrMore.unsafeFrom(value :: values.toList))
   final def msetex[A: Show](values: OneOrMore[(Key, A)], flag: Flag): Single[Boolean] =
     Protocol("MSETEX", values.value.length *: values.value *: flag *: EmptyTuple).as[Num, Boolean]
   final def msetex[A: Show](values: OneOrMore[(Key, A)], expiry: SetExpiry): Single[Boolean] =

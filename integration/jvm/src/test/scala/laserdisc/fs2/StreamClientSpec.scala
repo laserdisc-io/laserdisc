@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisStreamClientSpec extends StreamClientSpec(LiveServers.port(6379), "redis") {
   since[Redis7_0]("a redis client reads the replies of Redis 7.0's import, which takes only what's replied from that version on")(v =>
@@ -210,7 +210,7 @@ abstract class StreamClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite
   }
 
   test(s"a $dest client adds to a stream, reads it by range and from ids, and trims it") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import streamtypes.*
 
     send(del("x:s", "x:none"))
@@ -240,7 +240,7 @@ abstract class StreamClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite
   }
 
   test(s"a $dest client reads a stream as a consumer group, acknowledges entries and finds the pending ones") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import streamtypes.*
 
     send(del("x:g"))
@@ -270,7 +270,7 @@ abstract class StreamClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite
   }
 
   test(s"a $dest client claims pending entries and reads the stream's, groups' and consumers' information") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import streamtypes.*
 
     send(del("x:c"))
@@ -322,7 +322,7 @@ abstract class StreamClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite
   }
 
   test(s"a $dest client waits for new entries with the blocking reads, and gets None when the wait runs out") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import streamtypes.*
 
     send(del("x:b"))

@@ -22,17 +22,26 @@
 package laserdisc
 package fs2
 
+import scala.concurrent.duration.*
+
 /** Whether a client sends each command to the cluster node that serves its keys, as `to` and `toNodes` take it */
 sealed trait ClusterMode
 
 object ClusterMode {
 
-  /** The first command finds out whether the server runs as a cluster: if it does, the client routes the commands to the cluster's nodes */
-  case object Detect extends ClusterMode
+  /** The first command finds out whether the server runs as a cluster: if it does, the client routes the commands to the cluster's nodes.
+    * It reads which primary serves which slots again every `refreshSlotsEvery`, at most once a second, as well as when a node redirects a
+    * command or can't be reached, and only then with `None`. The commands that only read go where `readFrom` says
+    */
+  final case class Detect(refreshSlotsEvery: Option[FiniteDuration] = Some(60.seconds), readFrom: ReadFrom = ReadFrom.Primary)
+      extends ClusterMode
 
   /** Every command goes to the server connected to, as to a server on its own, even when it runs as a cluster */
   case object Standalone extends ClusterMode
 
-  /** The client routes the commands to the cluster's nodes, and fails them with [[NotACluster]] when the server doesn't run as one */
-  case object Cluster extends ClusterMode
+  /** The client routes the commands to the cluster's nodes, and fails them with [[NotACluster]] when the server doesn't run as one. It
+    * reads the slots again, and sends the commands that only read, as with [[Detect]]
+    */
+  final case class Cluster(refreshSlotsEvery: Option[FiniteDuration] = Some(60.seconds), readFrom: ReadFrom = ReadFrom.Primary)
+      extends ClusterMode
 }

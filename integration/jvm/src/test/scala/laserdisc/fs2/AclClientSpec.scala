@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisAclClientSpec extends AclClientSpec(LiveServers.port(6379), "redis") {
   since[Redis7_2]("a redis client checks permissions and sets selectors")(v => selectors(v))

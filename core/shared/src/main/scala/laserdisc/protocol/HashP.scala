@@ -473,10 +473,16 @@ trait HashGetSetExpiryP extends Features {
 
   final def hsetex[A: Show](key: Key, fieldValues: OneOrMore[(Key, A)]): Single[Boolean] =
     Protocol("HSETEX", key *: HashP.fieldsAndValues(fieldValues) *: EmptyTuple).as[Num, Boolean]
+  final def hsetex[A: Show](key: Key, fieldValue: (Key, A), fieldValues: (Key, A)*): Single[Boolean] =
+    hsetex(key, OneOrMore.unsafeFrom(fieldValue :: fieldValues.toList))
   final def hsetex[A: Show](key: Key, condition: FieldsCondition, fieldValues: OneOrMore[(Key, A)]): Single[Boolean] =
     Protocol("HSETEX", key *: condition *: HashP.fieldsAndValues(fieldValues) *: EmptyTuple).as[Num, Boolean]
+  final def hsetex[A: Show](key: Key, condition: FieldsCondition, fieldValue: (Key, A), fieldValues: (Key, A)*): Single[Boolean] =
+    hsetex(key, condition, OneOrMore.unsafeFrom(fieldValue :: fieldValues.toList))
   final def hsetex[A: Show](key: Key, expiry: SetExpiry, fieldValues: OneOrMore[(Key, A)]): Single[Boolean] =
     Protocol("HSETEX", key *: expiry.params *: HashP.fieldsAndValues(fieldValues) *: EmptyTuple).as[Num, Boolean]
+  final def hsetex[A: Show](key: Key, expiry: SetExpiry, fieldValue: (Key, A), fieldValues: (Key, A)*): Single[Boolean] =
+    hsetex(key, expiry, OneOrMore.unsafeFrom(fieldValue :: fieldValues.toList))
   final def hsetex[A: Show](
       key: Key,
       condition: FieldsCondition,
@@ -484,6 +490,14 @@ trait HashGetSetExpiryP extends Features {
       fieldValues: OneOrMore[(Key, A)]
   ): Single[Boolean] =
     Protocol("HSETEX", key *: condition *: expiry.params *: HashP.fieldsAndValues(fieldValues) *: EmptyTuple).as[Num, Boolean]
+  final def hsetex[A: Show](
+      key: Key,
+      condition: FieldsCondition,
+      expiry: SetExpiry,
+      fieldValue: (Key, A),
+      fieldValues: (Key, A)*
+  ): Single[Boolean] =
+    hsetex(key, condition, expiry, OneOrMore.unsafeFrom(fieldValue :: fieldValues.toList))
 }
 
 /** HSETEX with NX and XX on the hash itself: Valkey 9.1 */
@@ -495,6 +509,8 @@ trait HashSetExKeyConditionP extends Features {
 
   final def hsetex[A: Show](key: Key, keyCondition: KeyCondition, fieldValues: OneOrMore[(Key, A)]): Single[Boolean] =
     Protocol("HSETEX", key *: keyCondition *: HashP.fieldsAndValues(fieldValues) *: EmptyTuple).as[Num, Boolean]
+  final def hsetex[A: Show](key: Key, keyCondition: KeyCondition, fieldValue: (Key, A), fieldValues: (Key, A)*): Single[Boolean] =
+    hsetex(key, keyCondition, OneOrMore.unsafeFrom(fieldValue :: fieldValues.toList))
   final def hsetex[A: Show](
       key: Key,
       keyCondition: KeyCondition,
@@ -505,10 +521,26 @@ trait HashSetExKeyConditionP extends Features {
   final def hsetex[A: Show](
       key: Key,
       keyCondition: KeyCondition,
+      condition: FieldsCondition,
+      fieldValue: (Key, A),
+      fieldValues: (Key, A)*
+  ): Single[Boolean] =
+    hsetex(key, keyCondition, condition, OneOrMore.unsafeFrom(fieldValue :: fieldValues.toList))
+  final def hsetex[A: Show](
+      key: Key,
+      keyCondition: KeyCondition,
       expiry: SetExpiry,
       fieldValues: OneOrMore[(Key, A)]
   ): Single[Boolean] =
     Protocol("HSETEX", key *: keyCondition *: expiry.params *: HashP.fieldsAndValues(fieldValues) *: EmptyTuple).as[Num, Boolean]
+  final def hsetex[A: Show](
+      key: Key,
+      keyCondition: KeyCondition,
+      expiry: SetExpiry,
+      fieldValue: (Key, A),
+      fieldValues: (Key, A)*
+  ): Single[Boolean] =
+    hsetex(key, keyCondition, expiry, OneOrMore.unsafeFrom(fieldValue :: fieldValues.toList))
   final def hsetex[A: Show](
       key: Key,
       keyCondition: KeyCondition,
@@ -518,6 +550,15 @@ trait HashSetExKeyConditionP extends Features {
   ): Single[Boolean] =
     Protocol("HSETEX", key *: keyCondition *: condition *: expiry.params *: HashP.fieldsAndValues(fieldValues) *: EmptyTuple)
       .as[Num, Boolean]
+  final def hsetex[A: Show](
+      key: Key,
+      keyCondition: KeyCondition,
+      condition: FieldsCondition,
+      expiry: SetExpiry,
+      fieldValue: (Key, A),
+      fieldValues: (Key, A)*
+  ): Single[Boolean] =
+    hsetex(key, keyCondition, condition, expiry, OneOrMore.unsafeFrom(fieldValue :: fieldValues.toList))
 }
 
 /** HINCRBYFLOAT as Dragonfly replies under RESP3, with a double, where the others reply with text */

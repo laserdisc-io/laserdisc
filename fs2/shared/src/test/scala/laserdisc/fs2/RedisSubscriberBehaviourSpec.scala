@@ -25,7 +25,7 @@ package fs2
 import _root_.fs2.Stream
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 import laserdisc.protocol.{Feed, NullReply}
 import laserdisc.protocol.Feed.Message
 import munit.CatsEffectSuite
@@ -126,6 +126,20 @@ final class RedisSubscriberBehaviourSpec extends CatsEffectSuite {
       RedisSubscriber[IO].to("127.0.0.1", port, feed).use(_.compile.toList).attempt.map { outcome =>
         assertEquals(outcome.left.map(_.getMessage), Left("ERR boom"))
       }
+    }
+  }
+
+  test("a message bigger than maxReplySize fails the stream with ReplyTooBig, after the messages before it") {
+    serving(1)(confirmed + message("a", "small") + message("a", "v" * 2000)).use { case (port, _) =>
+      RedisSubscriber[IO]
+        .withMaxReplySize(PosInt.unsafeFrom(1000))
+        .to("127.0.0.1", port, feed)
+        .use(messages => messages.evalTap(m => IO(assertEquals(m, read("a", "small")))).compile.drain)
+        .attempt
+        .map {
+          case Left(ReplyTooBig(_, limit)) => assertEquals(limit, 1000)
+          case other                       => fail(s"expected ReplyTooBig, got $other")
+        }
     }
   }
 

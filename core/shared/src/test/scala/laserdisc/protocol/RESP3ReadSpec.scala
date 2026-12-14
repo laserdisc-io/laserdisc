@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import laserdisc.auto.*
+import laserdisc.literals.*
 
 // each command reads what RESP3 sends, under RESP3, as it reads what RESP2 sends for the same, under RESP2, and each only takes its own
 // protocol's reply: the replies are as Redis 8.10 sends them

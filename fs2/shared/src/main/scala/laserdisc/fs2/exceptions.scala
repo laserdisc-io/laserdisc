@@ -41,11 +41,15 @@ final case class ServerTerminatedConnection(redisAddress: RedisAddress, cause: O
       false
     )
 
-/** What the server sent couldn't be read: a reply bigger than 2 GiB, a line that doesn't end, or something that isn't RESP2. The client
-  * closed the connection, and `reason` says what was wrong
+/** What the server sent couldn't be read: a line that doesn't end, or something that isn't RESP. The client closed the connection, and
+  * `reason` says what was wrong
   */
 final case class UnreadableReply(redisAddress: RedisAddress, reason: String)
     extends RuntimeException(s"A reply from $redisAddress couldn't be read, so the connection was closed: $reason", null, true, false)
+
+/** A reply was bigger than `limit` bytes, the `maxReplySize` of the client or subscriber, so the connection was closed */
+final case class ReplyTooBig(redisAddress: RedisAddress, limit: Int)
+    extends RuntimeException(s"A reply from $redisAddress was bigger than $limit bytes, so the connection was closed", null, true, false)
 
 /** The server stopped replying, so the connection was closed: for a [[RedisClient]], a reply was late by more than its send's timeout; for
   * a [[RedisSubscriber]], the server didn't confirm the subscription within 30 seconds, or said nothing for a whole round of its pings
@@ -106,12 +110,28 @@ final case class ServerUnavailable(cause: Throwable)
     extends RuntimeException(s"No server available: ${Reason.of(cause)}", cause, true, false)
 
 /** The keys of `command` are in different slots of the cluster, `slots`, so it wasn't sent: a cluster runs a command only when its keys are
-  * in one slot, as keys with the same tag are, like `{user1}:name` and `{user1}:email`
+  * in one slot, as keys with the same tag are, like `{user1}:name` and `{user1}:email`. MGET, MSET, DEL, UNLINK, EXISTS and TOUCH can also
+  * be sent `acrossSlots`, in parts, one for each slot
   */
 final case class CrossSlotRefused(command: String, slots: Seq[Int])
     extends RuntimeException(
-      s"$command wasn't sent, as its keys are in different slots of the cluster, ${slots.mkString(", ")}: give them the same {tag}",
+      s"$command wasn't sent, as its keys are in different slots of the cluster, ${slots.mkString(", ")}: give them the same {tag}" +
+        (if (CrossSlotRefused.Splittable(command)) ", or send it in parts with acrossSlots" else ""),
       null,
+      true,
+      false
+    )
+
+object CrossSlotRefused {
+  // the commands that can be sent across slots
+  private final val Splittable: Set[String] = Set("MGET", "MSET", "DEL", "UNLINK", "EXISTS", "TOUCH")
+}
+
+/** `command`, sent `acrossSlots`, failed for its keys in `slot`, as `cause` says, while its parts for the other slots may have run */
+final case class AcrossSlotsFailed(command: String, slot: Int, cause: Throwable)
+    extends RuntimeException(
+      s"$command, sent across slots, failed for its keys in slot $slot, and its parts for the other slots may have run: ${Reason.of(cause)}",
+      cause,
       true,
       false
     )
@@ -145,8 +165,8 @@ final case class SubscriptionInterrupted(cause: Throwable)
 final case class ShardChannelMoved(channel: String)
     extends RuntimeException(s"The subscription to $channel ended, as the cluster moved its slot to another node", null, true, false)
 
-/** The client was opened with `ClusterMode.Cluster`, and the server refused CLUSTER SLOTS, as one that doesn't run as a cluster does, with
-  * `reason`
+/** The client was opened with `ClusterMode.Cluster()`, and the server refused CLUSTER SLOTS, as one that doesn't run as a cluster does,
+  * with `reason`
   */
 final case class NotACluster(reason: String)
     extends RuntimeException(s"The server doesn't run as a cluster: ${protocol.RESPDecErr.capped(reason)}", null, true, false)

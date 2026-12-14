@@ -46,6 +46,9 @@ sealed trait Protocol[+A] { self =>
     * can map a command that isn't a stable value
     */
   def map[B, N >: Needs <: Needs](f: A => B): Protocol[B] { type Needs = N }
+
+  // the command, when it's sent across slots
+  private[laserdisc] def inParts: Option[Protocol.Single.AcrossSlots[A]] = None
 }
 
 object Protocol {
@@ -76,7 +79,7 @@ object Protocol {
     override private[laserdisc] final def decodeReplies(replies: Seq[RESP], version: RESPVersion): Maybe[A] =
       decode(replies.head, version)
 
-    override final def map[B, N >: Needs <: Needs](f: A => B): Single.Aux[B, N] =
+    override def map[B, N >: Needs <: Needs](f: A => B): Single.Aux[B, N] =
       new Single[B] {
         override type Needs = N
         override def command: String                   = self.command
@@ -94,6 +97,11 @@ object Protocol {
         override def decodeRESP2(resp: RESP): Maybe[A] = self.decodeRESP2(resp)
         override def decodeRESP3(resp: RESP): Maybe[A] = self.decodeRESP3(resp)
       }
+
+    // the same command, which can be sent across slots: each of its keys comes with width - 1 parameters after it, and its parts' replies
+    // are joined as join says
+    private[protocol] final def splitting(width: Int, join: Single.Join): Single.Splittable[A] { type Needs = self.Needs } =
+      Single.splittable[A, self.Needs](self, width, join)
 
     override final def toString: String = s"Protocol($command)"
   }
@@ -130,6 +138,119 @@ object Protocol {
         }
       }
     }
+
+    /** A command whose keys can be in different slots of a cluster: MGET, MSET, DEL, UNLINK, EXISTS or TOUCH. A client of a cluster doesn't
+      * send it when they are, unless it's sent [[acrossSlots]]
+      */
+    sealed trait Splittable[+A] extends Single[A] { self =>
+      // how many parameters each key takes up, itself first, and how the replies of the command's parts are joined
+      private[protocol] def width: Int
+      private[protocol] def join: Join
+
+      /** The same command, which a client of a cluster sends in parts, one for each slot of its keys, each to the node that serves the
+        * slot. Their replies are joined into the one the command would have had: MGET's values in the order of the keys, the counts of DEL,
+        * UNLINK, EXISTS and TOUCH added up, and MSET's OK once every part replied OK. The parts don't run as one command: other clients can
+        * see some of them done and not the others, and when one fails, the others may have run. A server that isn't a cluster gets the
+        * command as it is.
+        *
+        * {{{
+        * client.send(mget[Option[String], Option[String]]("a", "b").acrossSlots)
+        * }}}
+        */
+      def acrossSlots: AcrossSlots[A] { type Needs = self.Needs } = Single.sentAcrossSlots[A, self.Needs](self, width, join)
+
+      override def map[B, N >: Needs <: Needs](f: A => B): Splittable[B] { type Needs = N } =
+        Single.splittable[B, N](super.map[B, N](f), width, join)
+    }
+
+    /** A command a client of a cluster sends in parts, one for each slot of its keys, as [[Splittable.acrossSlots]] makes */
+    sealed trait AcrossSlots[+A] extends Splittable[A] { self =>
+
+      // the parts, one for each slot of the keys, in the order the slots first come: the slot, the positions of its keys among all, and
+      // the part, its reply read as it is
+      private[laserdisc] final lazy val parts: Seq[(Int, Seq[Int], Single[RESP])] = {
+        val keyed = parameters.grouped(width).toVector
+        val slots = keyed.map(each => Routing.slot(each.head.bytes))
+        slots.distinct.map { slot =>
+          val at              = slots.indices.filter(slots(_) == slot)
+          val keys: Seq[Bulk] = at.flatMap(keyed(_))
+          (slot, at, Protocol(command, keys).as(using RESPRead.raw))
+        }
+      }
+
+      // the command's reply, read from those of its parts, in their order
+      private[laserdisc] final def joined(replies: Seq[RESP], version: RESPVersion): Maybe[A] = {
+        def unexpected(reply: RESP): Maybe[RESP] = Left(RESPDecErr(s"Unexpected reply to a part of $command: ${RESPDecErr.shown(reply)}"))
+        val whole                                = join match {
+          case Join.InOrder =>
+            parts
+              .zip(replies)
+              .foldLeft[Maybe[Vector[(Int, RESP)]]](Right(Vector.empty)) {
+                case (Right(all), ((_, at, _), Arr(values))) if values.size == at.size => Right(all ++ at.zip(values))
+                case (Right(_), (_, other))                                            => unexpected(other).map(_ => Vector.empty)
+                case (failed, _)                                                       => failed
+              }
+              .map(all => Arr(all.sortBy(_._1).map(_._2).toList))
+          case Join.Sum =>
+            replies
+              .foldLeft[Maybe[Long]](Right(0L)) {
+                case (Right(sum), Num(n)) => Right(sum + n)
+                case (Right(_), other)    => unexpected(other).map(_ => 0L)
+                case (failed, _)          => failed
+              }
+              .map(Num(_))
+          case Join.AllOK => replies.find(_ != Str("OK")).fold[Maybe[RESP]](Right(Str("OK")))(unexpected)
+        }
+        whole.flatMap(decode(_, version))
+      }
+
+      override final def acrossSlots: AcrossSlots[A] { type Needs = self.Needs } = this
+
+      override private[laserdisc] final def inParts: Option[AcrossSlots[A]] = Some(this)
+
+      override final def map[B, N >: Needs <: Needs](f: A => B): AcrossSlots[B] { type Needs = N } =
+        Single.sentAcrossSlots[B, N](super.map[B, N](f), width, join)
+    }
+
+    // how the replies of a command's parts are joined: in the order of the keys, added up, or as OK when each is
+    private[protocol] sealed trait Join
+    private[protocol] object Join {
+      case object InOrder extends Join
+      case object Sum     extends Join
+      case object AllOK   extends Join
+    }
+
+    private[protocol] final def splittable[A, N <: RESPVersion](
+        single: Single.Aux[A, N],
+        width0: Int,
+        join0: Join
+    ): Splittable[A] { type Needs = N } =
+      new Splittable[A] {
+        override type Needs = N
+        override val command: String                   = single.command
+        override val parameters: Seq[Bulk]             = single.parameters
+        override def decodeRESP2(resp: RESP): Maybe[A] = single.decodeRESP2(resp)
+        override def decodeRESP3(resp: RESP): Maybe[A] = single.decodeRESP3(resp)
+
+        override private[protocol] val width: Int = width0
+        override private[protocol] val join: Join = join0
+      }
+
+    private final def sentAcrossSlots[A, N <: RESPVersion](
+        single: Single.Aux[A, N],
+        width0: Int,
+        join0: Join
+    ): AcrossSlots[A] { type Needs = N } =
+      new AcrossSlots[A] {
+        override type Needs = N
+        override val command: String                   = single.command
+        override val parameters: Seq[Bulk]             = single.parameters
+        override def decodeRESP2(resp: RESP): Maybe[A] = single.decodeRESP2(resp)
+        override def decodeRESP3(resp: RESP): Maybe[A] = single.decodeRESP3(resp)
+
+        override private[protocol] val width: Int = width0
+        override private[protocol] val join: Join = join0
+      }
   }
 
   /** A transaction: MULTI, then its [[Single]] commands, then EXEC. Redis replies QUEUED to each command, and EXEC's reply holds their

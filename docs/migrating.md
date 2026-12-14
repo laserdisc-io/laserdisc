@@ -1,0 +1,105 @@
+# Upgrading from 0.7
+
+LaserDisc 0.8 needs Java 17 or newer.
+
+## Imports
+
+One import now gives the commands, their types, checked literals and the
+client. Pick your server's version, or the oldest one you run:
+
+```scala
+// 0.7
+import laserdisc._
+import laserdisc.all._
+import laserdisc.auto._
+import laserdisc.fs2._
+
+// 0.8
+import laserdisc.redis_8_10.*
+```
+
+There are imports for Redis 6.2 to 8.10, Valkey 7.2 to 9.1 and Dragonfly 2.0.
+For KeyDB, use `redis_6_2`. See [The version of your server](commands.md#the-version-of-your-server).
+
+On Scala 2, don't also import `laserdisc._` or `laserdisc.fs2._`, and see
+[Getting started](getting-started.md) for the `*` imports.
+
+`laserdisc.strings`, `laserdisc.keys` and the other groups are gone: every
+command comes with the version's import. The types of command options moved
+too:
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `all.blocking.blpop`, `lists.blocking.blpop` | `blocking.blpop` |
+| `strings` options, such as `strings.expiry` | `stringtypes`, as in `stringtypes.expiry` |
+| `sortedsets` options | `sortedsettypes` |
+| `servers` options | `servertypes` |
+
+Using only `laserdisc-core`? The version imports come with `laserdisc-fs2`.
+Make your own as shown in [Getting started](getting-started.md).
+
+## Commands
+
+Most commands are unchanged. These differ:
+
+- Arguments written as `HList`s are tuples: `Protocol("CMD", a :: b :: HNil)`
+  is `Protocol("CMD", a *: b *: EmptyTuple)`, and so are `hmget`'s types.
+- `bitcount` and `pfcount` reply with a `NonNegLong`, and `bitpos` with an
+  `Option[NonNegLong]`.
+- `zscan` replies with each member and its score.
+- `hvals` replies with a `Seq`.
+- `bgsave` and `bgrewriteaof` reply with the server's message.
+- `AUTH` and `SELECT` are gone: pass `credentials` and `database` when you
+  [connect](client.md#logging-in-and-choosing-a-database). `QUIT` is gone: close
+  the client.
+- A blocking command's timeout is a `BlockingSeconds`, which can't be 0. To wait
+  for as long as it takes, use `blocking.forever` on a [dedicated
+  client](client.md#waiting-for-as-long-as-it-takes).
+- `Show` and `Read` can't be extended. Use `Show.instance`, `contramap`,
+  `Read.instance` or `map`: see [Your own types](commands.md#your-own-types).
+- A cats `Show` no longer gives a LaserDisc `Show`.
+- In `Protocol(...)`, `asC`, `opt` and `using` are gone. Use `as`, as in
+  [Commands of your own](commands.md#commands-of-your-own).
+
+## Types
+
+- `Port` is now 1 to 65535, and `DbIndex` any number from 0.
+- `ConnectionName` takes printable ASCII only.
+- The aliases `|`, `==>` and `Protocol.Aux` are gone: use `Either`, `Read` and
+  `Protocol`.
+
+## The client
+
+`RedisClient[IO].to(host, port)` works as before.
+
+- `toNodes` takes a `NonEmptySet` of addresses, and tries each in turn.
+- When the server runs as a cluster, the client now sends each command to the
+  node that serves its keys. Pass `cluster = ClusterMode.Standalone` to keep
+  sending everything to the server you give. See [Clusters](client.md#clusters).
+- A reply bigger than 512 MiB fails with `ReplyTooBig`. To read bigger ones,
+  pass `maxReplySize`: see [Reconnecting](client.md#reconnecting).
+
+Errors you may match on:
+
+- `ServerUnavailable` is now `ServerUnavailable(cause)`.
+- `ServerTerminatedConnection` also has a `cause`.
+- `ClientNotStartedProperly` is gone.
+
+See [Errors](client.md#errors) for the rest.
+
+## circe
+
+Types with an `Encoder` and a `Decoder` are no longer stored as JSON on their
+own. Store a `Json`, or choose the types to store as JSON:
+
+```scala
+implicit val userShow: Show[User]       = showAsJson[User]
+implicit val userRead: Read[Bulk, User] = readAsJson[User]
+```
+
+See [JSON with circe](circe.md).
+
+## The command line
+
+The prompt takes Redis commands, as `redis-cli` does, instead of Scala code.
+See [Command line](cli.md).

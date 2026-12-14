@@ -11,9 +11,19 @@ libraryDependencies += "io.laserdisc" %% "laserdisc-fs2" % "@VERSION@"
 On Scala.js or Scala Native, use `%%%` instead of `%%`.
 
 For the commands alone, as to write your own client, add `laserdisc-core`
-instead. The other modules are on the [home page](index.md).
+instead. The other modules are on the [home page](index.md). A version's
+import, like `laserdisc.redis_8_10`, comes with the client, so make your own
+from its commands, its replies and the rest of what it gives:
 
-The examples use `*` imports, such as `import laserdisc.*`. On Scala 2, add
+```scala mdoc:compile-only
+object redis_8_10 extends laserdisc.Redis8_10 with laserdisc.Replies8_10 with laserdisc.CoreExports
+```
+
+Each version's import in the [API
+documentation](https://javadoc.io/doc/io.laserdisc/laserdisc-fs2_3/latest/index.html)
+shows what it's made of.
+
+The examples use `*` imports, such as `import laserdisc.redis_8_10.*`. On Scala 2, add
 `scalacOptions += "-Xsource:3"`, or write `_` instead. On Scala 2.12, also add
 `"-Ypartial-unification"`.
 
@@ -32,10 +42,7 @@ import cats.effect.{IO, IOApp}
 import log.effect.{LogLevels, LogWriter}
 import log.effect.fs2.SyncLogWriter
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 object Main extends IOApp.Simple {
   // logs the client's connections to the console: leave it out to log nothing
@@ -53,15 +60,18 @@ object Main extends IOApp.Simple {
 }
 ```
 
-The imports:
+`import laserdisc.redis_8_10.*` gives the commands of Redis 8.10, and
+everything else you need with them:
 
-- `laserdisc.*`: the types of arguments and replies, such as `Key` and `PosInt`.
-- `laserdisc.redis_8_10.*`: the commands of Redis 8.10. Import your server's
-  version, or the oldest one you run: see
-  [The version of your server](commands.md#the-version-of-your-server).
-- `laserdisc.auto.*`: literals as arguments, checked when your code compiles,
-  such as `"a"` as a `Key` and `6379` as a `Port`.
-- `laserdisc.fs2.*`: the client.
+- the client, `RedisClient`, and the subscriber, `RedisSubscriber`;
+- the types of arguments and replies, such as `Key` and `PosInt`;
+- literals as arguments, checked when your code compiles, such as `"a"` as a
+  `Key` and `6379` as a `Port`.
+
+Import your server's version, or the oldest one you run: see
+[The version of your server](commands.md#the-version-of-your-server). On Scala
+2, don't also import `laserdisc.*` or `laserdisc.fs2.*`:
+names imported twice don't compile.
 
 `LogWriter` comes from [log-effect](https://github.com/laserdisc-io/log-effect):
 see [Logging](client.md#logging).
@@ -81,3 +91,4 @@ code built against one runs with the other. Moving to another series, such as
 - [Command line](cli.md): sending commands from a prompt.
 - [Platform notes](platform-notes.md): what differs between Scala versions and
   platforms.
+- [Upgrading from 0.7](migrating.md): what to change in your code.

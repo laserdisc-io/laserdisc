@@ -25,7 +25,7 @@ package fs2
 import cats.effect.IO
 import cats.syntax.eq.*
 import cats.syntax.traverse.*
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 import munit.CatsEffectSuite
 
 final class RedisAddressSpec extends CatsEffectSuite {

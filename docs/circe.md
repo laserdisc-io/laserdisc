@@ -16,9 +16,7 @@ as one:
 import io.circe.{Decoder, Encoder, Json}
 import io.circe.syntax.*
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
 import laserdisc.interop.circe.*
 
 final case class User(name: String, age: Int)
@@ -39,9 +37,7 @@ To store a type as JSON directly, give it a `Show` and a `Read` made from its
 ```scala mdoc:compile-only
 import io.circe.{Decoder, Encoder}
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
 import laserdisc.interop.circe.*
 
 final case class User(name: String, age: Int)

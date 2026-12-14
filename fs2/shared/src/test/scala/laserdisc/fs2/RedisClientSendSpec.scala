@@ -25,8 +25,8 @@ package fs2
 import _root_.fs2.{Pipe, Stream}
 import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
-import laserdisc.redis_6_2.*
-import laserdisc.auto.*
+import commandsOf.redis_6_2.*
+import laserdisc.fs2.literals.*
 import laserdisc.fs2.FakeRedisServer.*
 import munit.CatsEffectSuite
 
@@ -80,6 +80,22 @@ final class RedisClientSendSpec extends CatsEffectSuite {
               assert(reason.nonEmpty)
             case other => fail(s"expected UnreadableReply for $reply, got $other")
           }
+        }
+      }
+    }
+  }
+
+  test("a reply bigger than maxReplySize fails the commands waiting for it with ReplyTooBig, and the next send connects again") {
+    // the first connection's reply is too big, and the next one's isn't
+    val replying = FakeRedisServer((n, requests) => requests.as(if (n == 1) bulk("v" * 2000) else bulk("v")))
+    replying.use { port =>
+      RedisClient[IO].to("127.0.0.1", port, maxReplySize = PosInt.unsafeFrom(1000), cluster = ClusterMode.Standalone).use { client =>
+        client.send(get[String]("a"), 5.seconds).flatMap {
+          case Left(ReplyTooBig(address, limit)) =>
+            assertEquals(address.port.value, port.value)
+            assertEquals(limit, 1000)
+            FakeRedisServer.untilReplied(client.send(get[String]("a"), 5.seconds)).assertEquals(Some("v"))
+          case other => IO(fail(s"expected ReplyTooBig, got $other"))
         }
       }
     }

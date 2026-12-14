@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final case class HashUser(name: String, age: Int, email: Option[String])
 
@@ -104,7 +104,7 @@ abstract class HashClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
   }
 
   test(s"a $dest client sets several fields at once and picks random fields") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("h:r", "h:none"))
     assertEquals(send(hset("h:r", OneOrMore.unsafeFrom(List(Key("a") -> 1, Key("b") -> 2)))).value, 2)
@@ -116,7 +116,7 @@ abstract class HashClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
   }
 
   test(s"a $dest client reads every value of a hash, however many it has") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("h:v", "h:none"))
     send(hset("h:v", OneOrMore.unsafeFrom(List(Key("a") -> 1, Key("b") -> 2, Key("c") -> 3))))
@@ -125,7 +125,7 @@ abstract class HashClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
   }
 
   test(s"a $dest client writes a case class to a hash and reads it back by field name") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("h:u", "h:p"))
     assertEquals(send(hset("h:u", HashUser("ada", 36, None))).value, 2)
@@ -143,7 +143,7 @@ abstract class HashClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
   }
 
   test(s"a $dest client reads fields that may be missing with hmget") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("h:m"))
     send(hset("h:m", "age", 36))

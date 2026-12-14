@@ -20,16 +20,15 @@
  */
 
 package laserdisc
+package fs2
 
-import io.github.iltotore.iron.Constraint
-
-import scala.language.implicitConversions
-
-object auto {
-
-  /** Lets a literal be given where a checked type is expected, as in `val k: Key = "foo"`, checking it when your code compiles */
-  inline implicit def autoRefine[A, C, T](inline a: A)(
-      using m: RefinedTypeOps.Mirror[T] { type BaseType = A; type ConstraintType = C },
-      inline c: Constraint[A, C]
-  ): T = io.github.iltotore.iron.autoRefine[A, C](a).asInstanceOf[T]
+// each version's commands alone, for tests inside laserdisc.fs2: a version's own import also gives names this package has, which Scala
+// 2.12 takes for the package's
+object commandsOf {
+  object dragonfly_2_0 extends Dragonfly2_0 with RepliesDragonfly2_0
+  object redis_6_2     extends Redis6_2 with Replies6_2
+  object redis_8_10    extends Redis8_10 with Replies8_10
 }
+
+// literals checked when the tests compile, as a version's import gives them
+object literals extends Literals

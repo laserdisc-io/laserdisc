@@ -60,7 +60,12 @@ class WireBench {
         (sending, answer) =>
           Queue.unbounded[IO, Chunk[Byte]].flatMap { replies =>
             val socket = new Answering(replies)
-            onConnected >> IO.race(sending(RedisChannel.impl.write(socket.write)), RedisChannel.impl.readReplies(socket)(answer)).void
+            onConnected >> IO
+              .race(
+                sending(RedisChannel.impl.write(socket.write)),
+                RedisChannel.impl.readReplies(socket, RedisClient.DefaultMaxReplySize.value)(answer)
+              )
+              .void
           }
     val (opened, closing) =
       RedisClient.impl

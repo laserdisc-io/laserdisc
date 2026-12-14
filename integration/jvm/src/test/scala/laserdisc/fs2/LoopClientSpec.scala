@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisLoopClientSpec extends LoopClientSpec(LiveServers.port(6379), "redis") {
   since[Redis7_4]("a redis client scans a hash's fields alone") { v =>
@@ -56,7 +56,7 @@ abstract class LoopClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
     client.stream(loop).take(take).compile.toList.unsafeRunSync()(using runtime)
 
   test(s"a $dest client scans whole keyspaces, hashes, sets and sorted sets with the cursor loops") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     val members = (1 to 50).toList.map(i => s"m$i")
     send(del("l:h", "l:s", "l:z"))
@@ -72,7 +72,7 @@ abstract class LoopClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
   }
 
   test(s"a $dest client pages through a stream with xrangeAll and xrevrangeAll") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     send(del("l:x"))
     val ids = (1 to 7).toList.map(i => send(xadd("l:x", OneOrMore.unsafeFrom(List(Key("a") -> i)))))
@@ -82,7 +82,7 @@ abstract class LoopClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
   }
 
   test(s"a $dest client follows streams with xreadFollow and xreadgroupFollow") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import streamtypes.*
 
     send(del("l:f"))

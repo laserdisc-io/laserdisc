@@ -293,8 +293,12 @@ trait ClusterShardsP extends ClusterShardsCoreP {
   /** Serves the slots of each range, from the first to the last of it */
   final def addslotsrange(ranges: OneOrMore[(Slot, Slot)]): Single[OK] =
     Protocol("CLUSTER", "ADDSLOTSRANGE" :: slotRanges(ranges)).as[Str, OK]
+  final def addslotsrange(range: (Slot, Slot), ranges: (Slot, Slot)*): Single[OK] =
+    addslotsrange(OneOrMore.unsafeFrom(range :: ranges.toList))
   final def delslotsrange(ranges: OneOrMore[(Slot, Slot)]): Single[OK] =
     Protocol("CLUSTER", "DELSLOTSRANGE" :: slotRanges(ranges)).as[Str, OK]
+  final def delslotsrange(range: (Slot, Slot), ranges: (Slot, Slot)*): Single[OK] =
+    delslotsrange(OneOrMore.unsafeFrom(range :: ranges.toList))
 
   final val links: Single[Seq[ClusterLink]] =
     Protocol("CLUSTER", "LINKS")
@@ -389,6 +393,8 @@ trait ClusterMigrationP extends Features {
   /** Deletes the keys of the slots in each range from this node */
   final def trimslots(ranges: OneOrMore[(Slot, Slot)]): Single[OK] =
     Protocol("TRIMSLOTS", "RANGES" :: Show[Int].show(ranges.value.length) :: slotRanges(ranges)).as[Str, OK]
+  final def trimslots(range: (Slot, Slot), ranges: (Slot, Slot)*): Single[OK] =
+    trimslots(OneOrMore.unsafeFrom(range :: ranges.toList))
 }
 
 /** CLUSTER SETSLOT with TIMEOUT: Valkey 8.0 */

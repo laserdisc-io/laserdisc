@@ -23,7 +23,7 @@ package laserdisc
 package fs2
 
 import cats.effect.IO
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisPublishClientSpec extends PublishClientSpec(LiveServers.port(6379), "redis") {
   since[Redis7_0]("a redis client reads shard channels, and publishes to them,")(v => shards(v))
@@ -44,7 +44,7 @@ abstract class PublishClientSpec(p: Port, dest: String) extends LaserdiscFs2Suit
     RedisSubscriber[IO].to("127.0.0.1", p, feed).use(_ => IO(f)).unsafeRunSync()(using runtime)
 
   test(s"a $dest client sees channels and patterns with subscribers, and publishes to them") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
 
     val names = OneOrMoreKeys.unsafeFrom(List(Key("pub:c"), Key("pub:none")))
 

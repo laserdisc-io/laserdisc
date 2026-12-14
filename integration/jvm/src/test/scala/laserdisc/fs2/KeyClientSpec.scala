@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 final class RedisKeyClientSpec extends KeyClientSpec(LiveServers.port(6379), "redis") {
   since[Redis7_2]("a redis client sets expiries with conditions and reads them")(v => expiries(v))
@@ -86,7 +86,7 @@ abstract class KeyClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p)
   }
 
   test(s"a $dest client sets a key to expire after 2038, as a timestamp in seconds past then is bigger than an Int") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import keytypes.*
 
     send(set("k:x", 1))
@@ -99,7 +99,7 @@ abstract class KeyClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p)
   }
 
   test(s"a $dest client reads the encoding of each kind of key") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import keytypes.*
 
     send(del("k:s", "k:n", "k:l", "k:h", "k:t", "k:z", "k:x"))
@@ -124,7 +124,7 @@ abstract class KeyClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p)
   }
 
   test(s"a $dest client dumps a key and restores it, as a dump isn't text") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import keytypes.*
 
     send(del("k:dump", "k:restored"))
@@ -139,7 +139,7 @@ abstract class KeyClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p)
   }
 
   test(s"a $dest client copies, scans by type and sorts with GET") {
-    import laserdisc.redis_6_2.*
+    import commandsOf.redis_6_2.*
     import keytypes.*
 
     send(del("k:l", "k:c", "k:s", "w_1", "w_2", "o_1", "h_3"))

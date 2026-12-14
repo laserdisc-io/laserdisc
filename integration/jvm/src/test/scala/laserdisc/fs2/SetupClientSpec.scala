@@ -23,8 +23,8 @@ package laserdisc
 package fs2
 
 import cats.effect.IO
-import laserdisc.auto.*
-import laserdisc.redis_6_2.*
+import laserdisc.fs2.literals.*
+import commandsOf.redis_6_2.*
 
 import scala.concurrent.duration.*
 

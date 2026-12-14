@@ -11,9 +11,7 @@ you use it and closes when you're done:
 ```scala mdoc:compile-only
 import cats.effect.{IO, Resource}
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] = RedisClient[IO].to("localhost", 6379)
 ```
@@ -31,10 +29,7 @@ per command, in the same order:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 def setAndGet(client: RedisClient[IO]): IO[(Maybe[OK], Maybe[Option[PosInt]])] =
   client.send(set("a", 23), get[PosInt]("a"))
@@ -48,10 +43,7 @@ For more than 22 commands, join them with `*:` and end with `EmptyTuple`:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 def setAndGet(client: RedisClient[IO]): IO[Maybe[OK] *: Maybe[Option[PosInt]] *: EmptyTuple] =
   client.send(set("a", 23) *: get[PosInt]("a") *: EmptyTuple)
@@ -65,9 +57,7 @@ key of a list, build them with `Protocols` and send them together:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.fs2.*
 
 def getAll(client: RedisClient[IO], keys: List[Key]): IO[List[Maybe[Option[String]]]] =
   client.send(Protocols.traverse(keys)(key => Protocols(get[String](key))))
@@ -78,8 +68,9 @@ def getAll(client: RedisClient[IO], keys: List[Key]): IO[List[Maybe[Option[Strin
 `Protocols.sequence` make one of a list. With cats, `traverse` and the like
 work too, as in `keys.traverse(key => Protocols(get[String](key)))`.
 
-The commands go to the server in the order you combined them. The timeout is
-for all of them, as for any `send`.
+The commands go to the server in the order you combined them. On a cluster,
+that's the order on each node: commands for different nodes can run in any
+order. The timeout is for all of them, as for any `send`.
 
 ## Timeouts
 
@@ -90,10 +81,7 @@ the commands:
 import cats.effect.IO
 import scala.concurrent.duration.*
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 def quickGet(client: RedisClient[IO]): IO[Maybe[Option[String]]] =
   client.send(get[String]("a"), 2.seconds)
@@ -115,13 +103,15 @@ A command that fails gives a `Left` with one of these:
 | `ServerTerminatedConnection` | The connection closed before the reply came. |
 | `ServerNotResponding` | The server stopped replying, so the client closed the connection. |
 | `UnreadableReply` | A reply couldn't be read, so the client closed the connection. |
+| `ReplyTooBig` | A reply was bigger than `maxReplySize`, so the client closed the connection: see [Reconnecting](#reconnecting). |
 | `WatchLost` | The connection a transaction's keys were watched on is gone: see [Transactions](commands.md#transactions). |
 | `TransactionLost` | The connection of a transaction typed one command at a time, as at the [command line](cli.md), is gone. Commands until `EXEC` or `DISCARD` fail with this and aren't sent. |
 | `WatchCleanupRefused` | As `WatchLost`, and the server also refused to end the watch. None of the transaction ran. |
 | `FeedCommandRefused` | Commands such as `SUBSCRIBE` and `MONITOR` need a [subscriber](subscribing.md). It isn't sent. |
 | `CrossSlotRefused` | The command's keys are in different slots of a cluster. It isn't sent: see [Clusters](#clusters). |
+| `AcrossSlotsFailed` | A part of a command sent across slots failed, and the other parts may have run: see [Clusters](#clusters). |
 | `EveryNodeCommandRefused` | The command is meant for every node of a cluster. It isn't sent: see [Clusters](#clusters). |
-| `NotACluster` | The client was opened with `ClusterMode.Cluster`, and the server doesn't run as a cluster. |
+| `NotACluster` | The client was opened with `ClusterMode.Cluster()`, and the server doesn't run as a cluster. |
 
 Each error's message says why.
 
@@ -137,9 +127,7 @@ such as [tracking keys](subscribing.md#knowing-when-keys-change).
 ```scala mdoc:compile-only
 import cats.effect.{IO, Resource}
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient3[IO]] = RedisClient.resp3[IO].to("localhost", 6379)
 ```
@@ -168,9 +156,7 @@ Pass `credentials` for a password, and `database` for a database other than 0:
 ```scala mdoc:compile-only
 import cats.effect.{IO, Resource}
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] =
   RedisClient[IO].to("localhost", 6379, credentials = Some(Credentials("app", "secret")), database = Some(DbIndex(2)))
@@ -181,8 +167,7 @@ User names and passwords are `Key`s, strings that can't be empty. To turn a
 `String` into one, use `Key.from`, which gives a `Left` if it's empty:
 
 ```scala mdoc:compile-only
-import laserdisc.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 def credentials(user: String, password: String): Either[String, Credentials] =
   for {
@@ -205,9 +190,7 @@ Pass `tls`. `Tls.system` trusts what your system trusts, as for a hosted Redis:
 ```scala mdoc:compile-only
 import cats.effect.{IO, Resource}
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] =
   Tls.system[IO].flatMap(tls => RedisClient[IO].to("redis.example.com", 6380, tls = Some(tls)))
@@ -225,9 +208,7 @@ import cats.effect.{IO, Resource}
 import fs2.io.file.Path
 import fs2.io.net.Network
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] =
   Resource
@@ -255,9 +236,7 @@ connection with commands waiting:
 import cats.data.NonEmptySet
 import cats.effect.{IO, Resource}
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] =
   RedisClient[IO].toNodes(NonEmptySet.of(RedisAddress("redis-1", 6379), RedisAddress("redis-2", 6379)))
@@ -284,15 +263,47 @@ When a node can't be reached, the client asks another node where each slot is
 served now. Commands that weren't sent go there. Commands that were sent and
 got no reply fail, as they may have run.
 
+The client also asks every minute, so it finds nodes that joined or left the
+cluster. Pass `cluster = ClusterMode.Detect(refreshSlotsEvery = Some(30.seconds))`
+to ask more or less often, or `None` to ask only when a node moves keys or
+can't be reached.
+
 To send every command to the server you give, as to one on its own, pass
-`cluster = ClusterMode.Standalone`. With `ClusterMode.Cluster`, commands fail
+`cluster = ClusterMode.Standalone`. With `ClusterMode.Cluster()`, commands fail
 with `NotACluster` when the server doesn't run as one.
+
+The client runs `CLUSTER SLOTS` to find out, and `COMMAND INFO` to find each
+command's keys, so with ACLs, let the user run both. If `CLUSTER SLOTS` is
+refused, the client takes the server as one on its own and logs a warning. If
+`COMMAND INFO` is refused, commands go to any primary, which redirects them.
 
 A command's keys must be in one slot. Keys with the same tag, the part between
 `{` and `}`, share a slot, as `{user1}:name` and `{user1}:email` do. A command
 whose keys are in different slots fails with `CrossSlotRefused`, and isn't
 sent. So does a transaction whose keys aren't in the slot of the keys watched
-for it.
+for it. A watched transaction goes to the node the keys were watched on: if
+their slot has moved since, the node refuses it, and if the node has left the
+cluster, it fails with `WatchLost`. Either way, none of it runs.
+
+`MGET`, `MSET`, `DEL`, `UNLINK`, `EXISTS` and `TOUCH` can be sent across slots
+instead. Add `.acrossSlots`, and the client sends one command for each slot,
+each to the primary that serves it. You get one reply, as from the whole
+command: `MGET`'s values in the order of the keys, the counts of the others
+added up, and `MSET`'s `OK` once every part replied `OK`:
+
+```scala mdoc:compile-only
+import cats.effect.IO
+
+import laserdisc.redis_8_10.*
+
+def both(client: RedisClient[IO]): IO[Maybe[(Option[String], Option[String])]] =
+  client.send(mget[Option[String], Option[String]]("user1:name", "user2:name").acrossSlots)
+```
+
+The parts don't run as one command. Another client can see some of them done
+and not the others. When a part fails, the command fails with
+`AcrossSlotsFailed`, which says the slot, and the other parts may have run. A
+server that isn't a cluster gets the command as it is.
 
 Some commands are meant for every node, such as `DBSIZE`, `KEYS`, `FLUSHALL`,
 `SCRIPT LOAD` and `CONFIG SET`. Redis and Valkey say which, and those fail with
@@ -302,9 +313,7 @@ Some commands are meant for every node, such as `DBSIZE`, `KEYS`, `FLUSHALL`,
 import cats.effect.IO
 import cats.syntax.all.*
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.fs2.*
 
 def keysOnEachPrimary(client: RedisClient[IO]): IO[List[Maybe[NonNegLong]]] =
   client.primaries.flatMap(_.traverse(primary => client.node(primary).send(dbsize)))
@@ -315,12 +324,29 @@ client of that node alone: what you send goes there as it is. It can be a
 replica.
 
 `CLIENT SETNAME`, `CLIENT TRACKING` and `READONLY` set the connection to every
-node. [Tracking](subscribing.md#knowing-when-keys-change) notices come from
+node. If a node refuses, the send fails with its error, and the nodes that
+agreed keep the setting: send it again, or undo it. [Tracking](subscribing.md#knowing-when-keys-change) notices come from
 every node. A dedicated client routes its commands too, `blocking.forever`
 ones included.
 
-Commands go to primaries, not replicas. KeyDB and Dragonfly don't say which
-commands are meant for every node, so nothing is refused there. On Dragonfly,
+Commands go to primaries. To read from replicas instead, pass
+`cluster = ClusterMode.Detect(readFrom = ReadFrom.Replica)`: a command that
+only reads goes to a replica of the primary that serves its keys, each replica
+in turn, or to the primary when there's none or it can't be reached. A replica
+can be behind its primary, so a read may not see a write you just made. Keys
+read while watched for a transaction are read from the primary.
+
+```scala mdoc:compile-only
+import cats.effect.{IO, Resource}
+
+import laserdisc.redis_8_10.*
+
+val readingFromReplicas: Resource[IO, RedisClient[IO]] =
+  RedisClient[IO].to("localhost", 6379, cluster = ClusterMode.Detect(readFrom = ReadFrom.Replica))
+```
+
+KeyDB and Dragonfly don't say which commands are meant for every node, so
+nothing is refused there. On Dragonfly,
 only a command's first key chooses its node.
 
 ## Reconnecting
@@ -344,9 +370,7 @@ commands fail at once with `ServerUnavailable`. To wait differently, pass a
 import cats.effect.{IO, Resource}
 import scala.concurrent.duration.*
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val patient: Resource[IO, RedisClient[IO]] =
   RedisClient[IO].to("localhost", 6379, reconnect = Reconnect(500.millis, 30.seconds))
@@ -362,15 +386,27 @@ Connecting gives up after 10 seconds, and commands then fail with
 import cats.effect.{IO, Resource}
 import scala.concurrent.duration.*
 
-import laserdisc.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
+import laserdisc.redis_8_10.*
 
 val client: Resource[IO, RedisClient[IO]] = RedisClient[IO].to("localhost", 6379, connectTimeout = 2.seconds)
 ```
 
 To change the 8 MiB buffer that holds replies, pass `receiveBufferSizeBytes`.
 On Scala.js, Node.js chooses it.
+
+A reply bigger than 512 MiB closes its connection, and the commands waiting on
+it fail with `ReplyTooBig`. The size is the reply's as the server sends it, so a
+value of 512 MiB, or an array whose values add up to it, is a little bigger. To
+read bigger replies, up to about 2 GiB, pass `maxReplySize`:
+
+```scala mdoc:compile-only
+import cats.effect.{IO, Resource}
+
+import laserdisc.redis_8_10.*
+
+// 1 GiB
+val client: Resource[IO, RedisClient[IO]] = RedisClient[IO].to("localhost", 6379, maxReplySize = 1073741824)
+```
 
 ## Loops
 
@@ -385,10 +421,7 @@ loops: `scanAll`, `hscanAll`, `hscannovaluesAll`, `sscanAll`, `zscanAll`,
 import cats.effect.IO
 import fs2.Stream
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 def userKeys(client: RedisClient[IO]): Stream[IO, Key] =
   client.stream(scanAll("user:*"))
@@ -403,7 +436,6 @@ do with the reply: its values, and where to go next, or `None` to stop. This
 one reads a list 100 items at a time:
 
 ```scala mdoc:compile-only
-import laserdisc.*
 import laserdisc.redis_8_10.*
 
 def wholeList(key: Key): Loop[String] =
@@ -420,10 +452,7 @@ wait is added to the timeout, so `blpop` with 30 seconds can take up to 50:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 val jobs = OneOrMoreKeys.unsafeFrom(List(Key("jobs")))
 
@@ -446,15 +475,14 @@ own.
 ### Waiting for as long as it takes
 
 Use the commands under `blocking.forever`, on a dedicated client. It sends one
-command at a time, so it's for one caller. It sends other commands too:
+command at a time, so it's for one caller. It sends other commands too. A
+command waits for the one before it to return, and that wait counts towards its
+timeout:
 
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 val jobs = OneOrMoreKeys.unsafeFrom(List(Key("jobs")))
 
@@ -496,5 +524,5 @@ To see its logs, define an implicit `LogWriter`, such as
 nothing.
 
 At info, it logs its connections and their failures. At trace, it also logs
-each command's name and each reply's kind and size, but never their values,
-which can be passwords or your data.
+each command's name, each reply's kind and size, and each error's code, but
+never their values or an error's message, which can be passwords or your data.

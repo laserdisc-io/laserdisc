@@ -24,7 +24,7 @@ package fs2
 
 import cats.effect.IO
 import cats.syntax.all.*
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 
 import scala.annotation.tailrec
 import scala.concurrent.duration.*
@@ -141,6 +141,16 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(refused, CrossSlotRefused("MGET", List(3300, 7365)))
     assertEquals(send(mset(OneOrMore.unsafeFrom(List(Key("{t}a") -> 1, Key("{t}b") -> 2)))), Right(OK))
     assertEquals(send(mget[Int, Int]("{t}a", "{t}b")), Right(1 -> 2))
+  }
+
+  test("a command sent acrossSlots runs in parts on the primaries of its keys' slots, and replies as the whole command would have") {
+    ready
+    assertEquals(send(mset("b", 1, "c", 2, "foo", 3).acrossSlots), Right(OK))
+    assertEquals(send(mget[Int, Option[Int], Int, Int]("foo", "missing", "b", "c").acrossSlots), Right((3, None, 1, 2)))
+    assertEquals(send(exists("b", "c", "foo", "missing").acrossSlots), Right(Some(PosInt(3))))
+    assertEquals(send(touch("b", "c").acrossSlots), Right(NonNegInt(2)))
+    assertEquals(send(unlink("b", "c").acrossSlots), Right(NonNegInt(2)))
+    assertEquals(send(del("foo", "b", "c").acrossSlots), Right(NonNegInt(1)))
   }
 
   test("a transaction runs on the primary of the slot keys were watched in, and one with keys in another slot isn't sent") {
@@ -268,6 +278,38 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
         assertEquals(message, Right(protocol.Feed.ShardMessage(Key("c"), "y")))
       case other => fail(s"expected the move then y, got $other")
     }
+  }
+
+  // how many GETs the replica has run, as INFO commandstats says, none before the first
+  private def getsOnReplica: Long =
+    at(replica)(info(servertypes.info.commandstats)).fold(
+      e => fail(e.getMessage),
+      _.sections
+        .get(protocol.ServerP.InfoSection.commandstats)
+        .flatMap(_.get[String]("cmdstat_get").toOption)
+        .flatMap(_.split(',').collectFirst { case calls if calls.startsWith("calls=") => calls.drop(6).toLong })
+        .getOrElse(0L)
+    )
+
+  test("with ReadFrom.Replica, a client reads a key from the replica of the primary that serves its slot") {
+    ready
+    replicating(replica, ports(2))
+    assertEquals(send(set("foo", "replicated")), Right(OK))
+    val before = getsOnReplica
+    // the replica may not have the key yet, so it's read until it does
+    val reads = LiveServers.connector
+      .to("127.0.0.1", p, cluster = ClusterMode.Detect(readFrom = ReadFrom.Replica))
+      .use { reading =>
+        def read(count: Int): IO[Int] =
+          reading.send(get[String]("foo")).flatMap {
+            case Right(Some("replicated")) => IO.pure(count)
+            case _ if count < 50           => IO.sleep(100.millis) >> read(count + 1)
+            case other                     => IO(fail(s"never read the key from the replica: $other"))
+          }
+        read(1)
+      }
+      .unsafeRunSync()(using runtime)
+    assertEquals(getsOnReplica - before, reads.toLong)
   }
 
   test("a client of one node sends to it as it is, so a primary that doesn't serve a key's slot says where it's served") {

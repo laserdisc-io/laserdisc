@@ -351,11 +351,13 @@ trait KeyBaseP extends KeySortGetReplies {
   final def copy(source: Key, destination: Key, replace: KeyReplace): Single[Boolean] =
     Protocol("COPY", source *: destination *: replace *: EmptyTuple).as[Num, Boolean]
 
-  final def del(keys: OneOrMoreKeys): Single[NonNegInt] = Protocol("DEL", keys.value).as[Num, NonNegInt]
+  final def del(keys: OneOrMoreKeys): Single.Splittable[NonNegInt] =
+    Protocol("DEL", keys.value).as[Num, NonNegInt].splitting(1, Single.Join.Sum)
 
   final def dump(key: Key): Single[Option[Bulk]] = Protocol("DUMP", key).as[OrNullBulk[Bulk], Option[Bulk]].whenRESP3[OrNull[Bulk]]
 
-  final def exists(keys: OneOrMoreKeys): Single[Option[PosInt]] = Protocol("EXISTS", keys.value).as(using zeroIsNone)
+  final def exists(keys: OneOrMoreKeys): Single.Splittable[Option[PosInt]] =
+    Protocol("EXISTS", keys.value).as(using zeroIsNone).splitting(1, Single.Join.Sum)
 
   // TODO check if we must support deletions via timeout < 0
   final def expire(key: Key, seconds: NonNegInt): Single[Boolean] = Protocol("EXPIRE", key *: seconds *: EmptyTuple).as[Num, Boolean]
@@ -447,13 +449,15 @@ trait KeyBaseP extends KeySortGetReplies {
   final def sort(key: Key, options: KeySort, get: KeySortGet, destination: Key): Single[NonNegInt] =
     Protocol("SORT", key *: options.params *: get.params *: "STORE" *: destination *: EmptyTuple).as[Num, NonNegInt]
 
-  final def touch(keys: OneOrMoreKeys): Single[NonNegInt] = Protocol("TOUCH", keys.value).as[Num, NonNegInt]
+  final def touch(keys: OneOrMoreKeys): Single.Splittable[NonNegInt] =
+    Protocol("TOUCH", keys.value).as[Num, NonNegInt].splitting(1, Single.Join.Sum)
 
   final def ttl(key: Key): Single[KeyTTLResponse] = Protocol("TTL", key).as[Num, KeyTTLResponse]
 
   final def typeof(key: Key): Single[Option[KeyType]] = Protocol("TYPE", key).as[Str, Option[KeyType]]
 
-  final def unlink(keys: OneOrMoreKeys): Single[NonNegInt] = Protocol("UNLINK", keys.value).as[Num, NonNegInt]
+  final def unlink(keys: OneOrMoreKeys): Single.Splittable[NonNegInt] =
+    Protocol("UNLINK", keys.value).as[Num, NonNegInt].splitting(1, Single.Join.Sum)
 
   final def wait(replicas: PosInt, timeout: PosLong): Single[NonNegInt] =
     Protocol("WAIT", replicas *: timeout *: EmptyTuple).as[Num, NonNegInt]

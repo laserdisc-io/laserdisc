@@ -93,7 +93,7 @@ final class CLISpec extends CatsEffectSuite {
   }
 
   test("takes a password, a user and a database after the host and port, in any order") {
-    import laserdisc.auto.*
+    import laserdisc.fs2.literals.*
     val parsed = CLI.impl.options(List("localhost", "6379", "-n", "2", "--user", "me", "-a", "secret"))
     assertEquals(parsed, Right(CLI.impl.Options("localhost", 6379, Some(Credentials("me", "secret")), Some(DbIndex(2)))))
     assertEquals(CLI.impl.options(List("localhost", "6379", "--password=secret")).map(_.credentials), Right(Some(Credentials("secret"))))
@@ -163,7 +163,7 @@ final class CLISpec extends CatsEffectSuite {
   }
 
   test("takes the password from REDISCLI_AUTH, unless it's given with -a") {
-    import laserdisc.auto.*
+    import laserdisc.fs2.literals.*
     def credentials(env: Map[String, String], options: String*) =
       CLI.impl.options(List("localhost", "6379") ++ options, env).map(_.credentials)
     val fromEnv = Map("REDISCLI_AUTH" -> "fromenv")

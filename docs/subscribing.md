@@ -8,10 +8,7 @@ including `publish`.
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 val channels = OneOrMoreKeys.unsafeFrom(List(Key("orders")))
 
@@ -38,7 +35,7 @@ the stream goes on.
 | `ssubscribe[A](channels)` | `ShardMessage(channel, value)` | Redis 7.0 and later, every Valkey, Dragonfly |
 | `monitor` | `MonitorEvent(time, db, client, command)` | Every server |
 
-To name these types, as in a `case`, import `laserdisc.protocol.Feed.*`.
+The version's import gives these types too, to name them, as in a `case`.
 
 Shard channels, for `ssubscribe`, live on one node of a cluster, and those of
 one subscription must be in one slot. Connect to any node: the subscriber goes
@@ -73,10 +70,7 @@ if there's one:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 val channels = OneOrMoreKeys.unsafeFrom(List(Key("orders")))
 
@@ -90,16 +84,18 @@ For TLS, start from `withTls`, with a `Tls` as for the [client](client.md):
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 val channels = OneOrMoreKeys.unsafeFrom(List(Key("orders")))
 
 val subscription =
   Tls.system[IO].flatMap(tls => RedisSubscriber[IO].withTls(tls).to("redis.example.com", 6380, subscribe[String](channels)))
 ```
+
+A message bigger than 512 MiB fails the stream with `ReplyTooBig`. With
+`resubscribing`, the stream gives `SubscriptionInterrupted` instead, the
+message is lost, and the subscription goes on. To allow bigger ones, up to
+about 2 GiB, start from `withMaxReplySize`.
 
 ## Keeping a subscription going
 
@@ -112,11 +108,7 @@ goes on:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
-import laserdisc.protocol.Feed.Unreadable
 
 val channels = OneOrMoreKeys.unsafeFrom(List(Key("orders")))
 
@@ -153,10 +145,7 @@ local cache of it. On a [client speaking RESP3](client.md#resp2-and-resp3):
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.fs2.*
-import laserdisc.protocol.Feed.Invalidation
 
 // forget drops keys from your cache, and forgetAll empties it
 def track(redisClient: RedisClient3[IO], forget: Seq[Key] => IO[Unit], forgetAll: IO[Unit]): IO[Unit] =
@@ -179,7 +168,8 @@ Each notice is `Right(Invalidation.Keys(keys))`, or
   notices that come once it's started. Each stream from `invalidations` gets
   every notice.
 - **`caching` only applies to the next command**, so send them together:
-  `redisClient.send(client.caching(true), get[String]("key"))`.
+  `redisClient.send(client.caching(true), get[String]("key"))`. On a cluster,
+  both go to the node of the command's keys.
 - **Tracking covers the whole client.** Everything any part of your program
   reads on it is tracked. To track only some reads, use a client of their own.
 - **On Dragonfly**, `trackingOptions.here` takes only `optin`, `optout` and
@@ -192,11 +182,7 @@ A client speaking RESP2 gets the notices on a subscriber:
 ```scala mdoc:compile-only
 import cats.effect.IO
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
-import laserdisc.protocol.Feed.Invalidation
 
 // forget drops keys from your cache, and forgetAll empties it
 def track(redisClient: RedisClient[IO], forget: Seq[Key] => IO[Unit], forgetAll: IO[Unit]): IO[Unit] =

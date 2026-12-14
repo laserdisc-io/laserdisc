@@ -28,7 +28,7 @@ final class VersionImportsSpec extends BaseSpec {
 
   test("redis_8_10 has every SET variant") {
     import laserdisc.redis_8_10.*
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     assertEquals(set("a", 2).frames, frame("SET", "a", "2"))
     assertEquals(set("a", 2, stringtypes.expiry.seconds(10L)).frames, frame("SET", "a", "2", "EX", "10"))
@@ -46,7 +46,7 @@ final class VersionImportsSpec extends BaseSpec {
 
   test("redis_8_10 has setget, getset, getdel and getex, choosing the type of the reply") {
     import laserdisc.redis_8_10.*
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     assertEquals(setget[Int]("a", 2).frames, frame("SET", "a", "2", "GET"))
     assertEquals(setget[Int]("a", "two", stringtypes.expiry.seconds(10L)).frames, frame("SET", "a", "two", "GET", "EX", "10"))
@@ -65,7 +65,7 @@ final class VersionImportsSpec extends BaseSpec {
 
   test("SET's KEEPTTL and GETEX's PERSIST only go with their own command") {
     import laserdisc.redis_8_10.*
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     assertEquals(getex[Int]("a").frames, frame("GETEX", "a"))
     assert(compileErrors("""getex[Int]("a", stringtypes.expiry.keepTtl)""").nonEmpty)
@@ -74,7 +74,7 @@ final class VersionImportsSpec extends BaseSpec {
 
   test("a value without a Show says so, for set and for setget") {
     import laserdisc.redis_8_10.*
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     assertEquals(set("a", 2).frames, frame("SET", "a", "2"))
     assert(compileErrors("""set("a", NoShow(1))""").contains("Show"))
@@ -83,7 +83,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has setget, but not with NX or XX") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_6_2.*
 
     assertEquals(setget[Int]("a", 2).frames, frame("SET", "a", "2", "GET"))
@@ -97,7 +97,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_8_2 has setget with NX, but no IFEQ or IFNE") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_8_2.*
 
     assertEquals(setget[Int]("a", 2, stringtypes.flag.nx).frames, frame("SET", "a", "2", "NX", "GET"))
@@ -106,7 +106,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_8_4 has IFEQ and IFNE") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_8_4.*
 
     assertEquals(set("a", 2, stringtypes.ifEq(1)).frames, frame("SET", "a", "2", "IFEQ", "1"))
@@ -114,7 +114,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("valkey_8_1 has IFEQ, but no IFNE") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.valkey_8_1.*
 
     assertEquals(set("a", 2, stringtypes.ifEq(1)).frames, frame("SET", "a", "2", "IFEQ", "1"))
@@ -129,7 +129,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("valkey_8_0 has no IFEQ") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.valkey_8_0.*
 
     assertEquals(set("a", 2).frames, frame("SET", "a", "2"))
@@ -137,7 +137,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has ZADD with GT and LT and BZPOPMIN, but not ZINTERCARD, ZMPOP or BZMPOP") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_6_2.*
 
     assertEquals(zadd("a", sortedsettypes.flag.xxGt, "m", 1.5).frames, frame("ZADD", "a", "XX", "GT", "1.5", "m"))
@@ -148,7 +148,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_7_0 has ZINTERCARD, ZMPOP and BZMPOP, but not ZRANK with WITHSCORE") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_7_0.*
 
     val a = OneOrMoreKeys.unsafeFrom(List(Key("a")))
@@ -160,7 +160,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("only Redis 8.8 and later have AGGREGATE COUNT") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     val ks = TwoOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
 
@@ -185,7 +185,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("only Valkey 8.0 and later have ZSCAN with NOSCORES") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.valkey_8_0.*
@@ -205,7 +205,7 @@ final class VersionImportsSpec extends BaseSpec {
 
   test("redis_8_10 has every sorted set command, with the blocking ones under blocking") {
     import laserdisc.redis_8_10.*
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     val a = OneOrMoreKeys.unsafeFrom(List(Key("a")))
     assertEquals(valkey_9_1.zscannoscores[String]("a", 0L).frames, frame("ZSCAN", "a", "0", "NOSCORES"))
@@ -215,7 +215,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has LMOVE, LPOS and BLMOVE, but not LMPOP, BLMPOP or LMOVEM") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_6_2.*
     import listtypes.*
 
@@ -231,7 +231,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("valkey_9_1 has LMPOP and BLMPOP, but not LMOVEM or BLMOVEM") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.valkey_9_1.*
     import listtypes.*
 
@@ -247,7 +247,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("blocking.forever has the commands that wait for as long as it takes from the version that has them") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     val a = OneOrMoreKeys.unsafeFrom(List(Key("a")))
     assertEquals(redis_6_2.blocking.forever.blpop[String](a).protocol.frames, frame("BLPOP", "a", "0"))
@@ -295,7 +295,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_8_10 has LMOVEM and BLMOVEM") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_8_10.*
     import listtypes.*
 
@@ -310,7 +310,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has SMISMEMBER, but not SINTERCARD") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_6_2.*
 
     assertEquals(smismember("a", OneOrMore.unsafeFrom(List("x", "y"))).frames, frame("SMISMEMBER", "a", "x", "y"))
@@ -318,7 +318,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("valkey_9_1 has SINTERCARD, but not SDIFFCARD or SUNIONCARD") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.valkey_9_1.*
 
     val ks = TwoOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
@@ -328,7 +328,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_8_10 has SDIFFCARD and SUNIONCARD") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_8_10.*
 
     val ks = TwoOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
@@ -337,7 +337,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has GEOSEARCH and GEOADD with NX, but not BYPOLYGON") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_6_2.*
     import geotypes.*
 
@@ -356,7 +356,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("valkey_9_0 has GEOSEARCH with BYPOLYGON") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.valkey_9_0.*
     import geotypes.*
 
@@ -369,7 +369,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has COPY, SCAN with TYPE and SORT with GET, but not EXPIRE with a condition, EXPIRETIME, SORT_RO or WAITAOF") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_6_2.*
     import keytypes.*
 
@@ -383,7 +383,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_7_0 has EXPIRE with a condition, EXPIRETIME and SORT_RO, but not WAITAOF") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_7_0.*
     import keytypes.*
 
@@ -394,14 +394,14 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("valkey_7_2 has WAITAOF") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.valkey_7_2.*
 
     assertEquals(waitaof(0, 1, 100L).frames, frame("WAITAOF", "0", "1", "100"))
   }
 
   test("redis_7_2 has HRANDFIELD and HSET with several fields, but no field expiry or HSCAN with NOVALUES") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_7_2.*
 
     assertEquals(hrandfields("a", 2).frames, frame("HRANDFIELD", "a", "2"))
@@ -411,7 +411,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_7_4 has field expiry and HSCAN with NOVALUES, but not HGETEX, HSETEX or HGETDEL") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_7_4.*
     import hashtypes.*
 
@@ -423,7 +423,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("valkey_9_0 has HGETEX and HSETEX, but not HGETDEL or HSETEX with NX") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.valkey_9_0.*
     import hashtypes.*
 
@@ -436,7 +436,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("valkey_9_1 has HGETDEL and HSETEX with NX, and redis_8_10 has HGETDEL but not HSETEX with NX") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     val fs  = OneOrMoreKeys.unsafeFrom(List(Key("f")))
     val fvs = OneOrMore.unsafeFrom(List(Key("f") -> 1))
@@ -455,7 +455,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("only redis_6_2 has STRALGO, and every later version has LCS instead") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.redis_6_2.*
@@ -486,7 +486,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has BITFIELD and BITFIELD_RO, but not LCS, BITCOUNT with BIT or BITOP with DIFF") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_6_2.*
 
     val bf = stringtypes.bitfield
@@ -499,7 +499,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("valkey_9_1 has LCS and BITCOUNT with BIT, but not BITOP with DIFF") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.valkey_9_1.*
 
     assertEquals(lcslen("a", "b").frames, frame("LCS", "a", "b", "LEN"))
@@ -508,7 +508,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_8_2 has BITOP with DIFF, DIFF1, ANDOR and ONE") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_8_2.*
 
     val ks = TwoOrMoreKeys.unsafeFrom(List(Key("a"), Key("b")))
@@ -517,7 +517,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_8_4 has DIGEST, DELEX and MSETEX, but not INCREX or DELIFEQ") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_8_4.*
 
     assertEquals(delex("a", stringtypes.compare.ifDeq("abc")).frames, frame("DELEX", "a", "IFDEQ", "abc"))
@@ -531,7 +531,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_8_8 has INCREX, and its expiry can't be KEEPTTL or ENX with PERSIST") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_8_8.*
 
     assertEquals(
@@ -544,7 +544,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("valkey_9_0 has DELIFEQ, but not MSETEX, DELEX or DIGEST, and valkey_9_1 has MSETEX") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     val kvs = OneOrMore.unsafeFrom(List(Key("a") -> 1))
 
@@ -583,7 +583,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("only Redis 7.4 and Valkey 8.0 and later have CLIENT KILL with MAXAGE, and only Valkey 8.1 and later BGSAVE CANCEL") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.valkey_7_2.*
@@ -607,7 +607,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("only Valkey 8.0 and later have the primary client type, 8.1 CLIENT LIST with filters, and 9.0 its own filters and SHUTDOWN SAFE") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.redis_8_10.*
@@ -649,7 +649,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("dragonfly_2_0 has what Dragonfly accepts, and not the commands it lacks") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.dragonfly_2_0.*
 
     assertEquals(prepend("a", "b").frames, frame("PREPEND", "a", "b"))
@@ -749,7 +749,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis imports don't have Dragonfly's own commands") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_8_10.*
 
     assertEquals(strlen("a").frames, frame("STRLEN", "a"))
@@ -811,7 +811,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has SLOWLOG, MEMORY, LATENCY and COMMAND INFO, but not LATENCY HISTOGRAM, COMMAND LIST, HOTKEYS or COMMANDLOG") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.redis_6_2.*
 
     assertEquals(slowlog.len.frames, frame("SLOWLOG", "LEN"))
@@ -894,7 +894,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("only Valkey 9.1 and later have the ACL rules for databases") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.redis_8_10.*
@@ -1029,7 +1029,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has ACL, but not ACL DRYRUN or rules with selectors, which redis_7_0 has") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.redis_6_2.*
@@ -1045,7 +1045,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("dragonfly_2_0 has ACL SETUSER with Dragonfly's rules only, without reset or passwords given by their SHA-256") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     import laserdisc.dragonfly_2_0.*
 
     assertEquals(acl.setuser("u", servertypes.aclDragonflyRules.on.readKeys("r:*")).frames, frame("ACL", "SETUSER", "u", "on", "%R~r:*"))
@@ -1056,7 +1056,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 and redis_8_10.streams have the stream commands") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     val fields = OneOrMore.unsafeFrom(List(Key("a") -> 1))
 
@@ -1073,7 +1073,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has consumer groups, but not ENTRIESREAD, which redis_7_0 has") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.redis_6_2.*
@@ -1089,7 +1089,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("redis_6_2 has XCLAIM, XAUTOCLAIM, XINFO and XSETID, but not XSETID with ENTRIESADDED, which redis_7_0 has") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.redis_6_2.*
@@ -1109,7 +1109,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("XADD can leave an id's sequence to the server from Redis 7.0, on Valkey and on Dragonfly") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
     val fields = OneOrMore.unsafeFrom(List(Key("a") -> 1))
 
     {
@@ -1132,7 +1132,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("only Redis 8.2 and later have the stream reference policies, and only Redis 8.6 and later idempotent XADD") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.redis_8_2.*
@@ -1155,7 +1155,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("only Redis 8.8 and later have XNACK") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     val ids = OneOrMore.unsafeFrom(List(protocol.StreamP.Id(NonNegLong(1L), NonNegLong(1L))))
 
@@ -1179,7 +1179,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("only Redis 8.8 and later have arrays") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.redis_8_8.*
@@ -1199,7 +1199,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("every version has the blocking stream reads under blocking") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     {
       import laserdisc.redis_6_2.*
@@ -1220,7 +1220,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("only Redis 8.4 and later have XREADGROUP with CLAIM, and only Redis 8.10 and later MAXCOUNT and MAXSIZE") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     val streamKeys = OneOrMoreKeys.unsafeFrom(List(Key("s")))
 
@@ -1270,7 +1270,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("every version has EVAL and SCRIPT, only Redis 7.0 and later have functions, and only Valkey 8.0 and later SCRIPT SHOW") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     val sha: Sha1 = Sha1("e0e1f9fabfc9d4800c877a703b823ac0578ff8db")
 
@@ -1709,7 +1709,7 @@ final class VersionImportsSpec extends BaseSpec {
   }
 
   test("the values only later versions take exist only on their imports, and older imports read what's new as other") {
-    import laserdisc.auto.*
+    import laserdisc.literals.*
 
     assert(compileErrors("""laserdisc.redis_8_0.stringtypes.bitwise.diff""").nonEmpty)
     assertEquals(laserdisc.redis_8_2.stringtypes.bitwise.diff, laserdisc.redis_8_10.stringtypes.bitwise.diff)

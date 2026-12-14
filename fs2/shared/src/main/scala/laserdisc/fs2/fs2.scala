@@ -135,28 +135,15 @@ package fs2 {
   }
 
   // below NodesClientOps, which keeps what a client speaks when its type says it
-  private[fs2] trait LowerPriorityClientOps {
+  trait LowerPriorityClientOps {
     implicit final def nodesAnyClientOps[F[_]](client: Client[F, Env[F]]): NodesAnyClientOps[F] = new NodesAnyClientOps(client)
   }
 }
 
-package object fs2 extends LowerPriorityClientOps {
-  // how a send's batch is queued, and how long the send may take
-  final type Env[F[_]] = (Batch[F] => F[Unit], FiniteDuration)
-
-  /** A client, opened with `RedisClient[F].to`, `toNodes` or `dedicated`: `send` sends commands and gives each one's result. Whether it
-    * speaks RESP2 or RESP3 isn't known from this type, so it sends every command but those that need RESP3
-    */
-  final type RedisClient[F[_]] = Client[F, Env[F]]
-
-  /** A client that speaks RESP2, from `RedisClient.resp2[F]` or `RedisClient[F]` */
-  final type RedisClient2[F[_]] = RedisClient[F] { type Speaks = RESPVersion.RESP2 }
-
-  /** A client that speaks RESP3, from `RedisClient.resp3[F]`: it sends every command, those that need RESP3 included */
-  final type RedisClient3[F[_]] = RedisClient[F] { type Speaks = RESPVersion.RESP3 }
+package fs2 {
 
   /** What a client that speaks RESP3 can do besides sending commands, shared or dedicated */
-  implicit final class RESP3ClientOps[F[_]](private val client: Client[F, Env[F]] { type Speaks = RESPVersion.RESP3 }) extends AnyVal {
+  final class RESP3ClientOps[F[_]](private val client: Client[F, Env[F]] { type Speaks = RESPVersion.RESP3 }) extends AnyVal {
 
     /** The notices of tracking turned on with `client.tracking(servertypes.trackingOptions.here)`, from when the stream starts: the keys
       * that changed, or `Everything` after a command like FLUSHALL, after the client connected again, as notices are lost while it does,
@@ -171,7 +158,7 @@ package object fs2 extends LowerPriorityClientOps {
   }
 
   /** What a client can do besides sending commands, for a cluster's nodes */
-  implicit final class NodesClientOps[F[_], V <: RESPVersion](private val client: Client[F, Env[F]] { type Speaks = V }) extends AnyVal {
+  final class NodesClientOps[F[_], V <: RESPVersion](private val client: Client[F, Env[F]] { type Speaks = V }) extends AnyVal {
 
     /** The primaries serving the cluster's slots, in the order of their slots, or for a server on its own, the one the client is connected
       * to. The first call finds out which, as the first command does
@@ -205,86 +192,113 @@ package object fs2 extends LowerPriorityClientOps {
       }
   }
 
-  implicit final def emptyRedisHandler[F[_]](implicit F: Temporal[F]): TupleRedisHandler.Aux[F, EmptyTuple, EmptyTuple] =
-    new TupleRedisHandler[F, EmptyTuple] {
-      override final type LOut = EmptyTuple
-      override private[fs2] final val count: Int = 0
-      override private[fs2] final def requestsOf(
-          in: EmptyTuple,
-          answers: Answers[F],
-          n: Int,
-          into: mutable.Builder[Request[F], Vector[Request[F]]]
-      ): Unit =
-        ()
-      override private[fs2] final def resultsFrom(replies: Int => Maybe[Any], n: Int): EmptyTuple = EmptyTuple
-    }
+  /** The client's types and what lets a send find how to handle its commands, as `import laserdisc.fs2.*` gives them, and as a version's
+    * import, like `import laserdisc.redis_8_10.*`, gives them on Scala 2
+    */
+  trait ClientInstances extends LowerPriorityClientOps {
+    // how a send's batch is queued, and how long the send may take
+    final type Env[F[_]] = (Batch[F] => F[Unit], FiniteDuration)
 
-  // any command, typed as a Protocol or as what built it, such as a Protocol.Single, as in a tuple written with *:
-  implicit final def consRedisHandler[F[_], P, A, T <: Tuple, LT <: Tuple](
-      implicit F: Temporal[F],
-      isProtocol: P <:< Protocol[A],
-      T: TupleRedisHandler.Aux[F, T, LT]
-  ): TupleRedisHandler.Aux[F, P *: T, Maybe[A] *: LT] =
-    new TupleRedisHandler[F, P *: T] {
-      override final type LOut = Maybe[A] *: LT
-      override private[fs2] final val count: Int = T.count + 1
-      override private[fs2] final def requestsOf(
-          in: P *: T,
-          answers: Answers[F],
-          n: Int,
-          into: mutable.Builder[Request[F], Vector[Request[F]]]
-      ): Unit =
-        in match {
-          case protocol *: rest =>
-            into += Request(isProtocol(protocol), (reply: Maybe[A]) => answers.answer(n, reply))
-            T.requestsOf(rest, answers, n + 1, into)
-        }
-      override private[fs2] final def resultsFrom(replies: Int => Maybe[Any], n: Int): LOut =
-        replies(n).asInstanceOf[Maybe[A]] *: T.resultsFrom(replies, n + 1)
-    }
+    /** A client, opened with `RedisClient[F].to`, `toNodes` or `dedicated`: `send` sends commands and gives each one's result. Whether it
+      * speaks RESP2 or RESP3 isn't known from this type, so it sends every command but those that need RESP3
+      */
+    final type RedisClient[F[_]] = Client[F, Env[F]]
 
-  // a send of Protocols, its commands known only once it's sent
-  implicit final def protocolsRedisHandler[F[_], N, A](
-      implicit F: Temporal[F]
-  ): RedisHandler.Aux[F, Protocols[N, A] *: EmptyTuple, A *: EmptyTuple] =
-    new RedisHandler[F, Protocols[N, A] *: EmptyTuple] {
-      override final type LOut = A *: EmptyTuple
-      override private[fs2] final def size(in: Protocols[N, A] *: EmptyTuple): Int = in.head.protocols.length
-      override private[fs2] final def requests(in: Protocols[N, A] *: EmptyTuple, answers: Answers[F]): Vector[Request[F]] = {
-        val protocols = in.head.protocols
-        val into      = Vector.newBuilder[Request[F]]
-        into.sizeHint(protocols.length)
-        var n = 0
-        while (n < protocols.length) {
-          val answered = n
-          into += Request(protocols(n), (reply: Maybe[Any]) => answers.answer(answered, reply))
-          n += 1
-        }
-        into.result()
+    /** A client that speaks RESP2, from `RedisClient.resp2[F]` or `RedisClient[F]` */
+    final type RedisClient2[F[_]] = RedisClient[F] { type Speaks = RESPVersion.RESP2 }
+
+    /** A client that speaks RESP3, from `RedisClient.resp3[F]`: it sends every command, those that need RESP3 included */
+    final type RedisClient3[F[_]] = RedisClient[F] { type Speaks = RESPVersion.RESP3 }
+
+    implicit final def resp3ClientOps[F[_]](client: Client[F, Env[F]] { type Speaks = RESPVersion.RESP3 }): RESP3ClientOps[F] =
+      new RESP3ClientOps(client)
+
+    implicit final def nodesClientOps[F[_], V <: RESPVersion](client: Client[F, Env[F]] { type Speaks = V }): NodesClientOps[F, V] =
+      new NodesClientOps(client)
+
+    implicit final def emptyRedisHandler[F[_]](implicit F: Temporal[F]): TupleRedisHandler.Aux[F, EmptyTuple, EmptyTuple] =
+      new TupleRedisHandler[F, EmptyTuple] {
+        override final type LOut = EmptyTuple
+        override private[fs2] final val count: Int = 0
+        override private[fs2] final def requestsOf(
+            in: EmptyTuple,
+            answers: Answers[F],
+            n: Int,
+            into: mutable.Builder[Request[F], Vector[Request[F]]]
+        ): Unit =
+          ()
+        override private[fs2] final def resultsFrom(replies: Int => Maybe[Any], n: Int): EmptyTuple = EmptyTuple
       }
-      override private[fs2] final def results(in: Protocols[N, A] *: EmptyTuple, replies: Int => Maybe[Any]): LOut =
-        in.head.results(replies) *: EmptyTuple
-    }
 
-  /** Protocols combine as an `Applicative`, so that cats builds them, as in `keys.traverse(key => Protocols(get[String](key)))` */
-  implicit final def applicativeForProtocols[N]: cats.Applicative[Protocols[N, _]] =
-    new cats.Applicative[Protocols[N, _]] {
-      override final def pure[A](a: A): Protocols[N, A]                                                           = Protocols.pure(a)
-      override final def ap[A, B](ff: Protocols[N, A => B])(fa: Protocols[N, A]): Protocols[N, B]                 = ff.map2(fa)(_(_))
-      override final def map[A, B](fa: Protocols[N, A])(f: A => B): Protocols[N, B]                               = fa.map(f)
-      override final def map2[A, B, C](fa: Protocols[N, A], fb: Protocols[N, B])(f: (A, B) => C): Protocols[N, C] = fa.map2(fb)(f)
-      override final def product[A, B](fa: Protocols[N, A], fb: Protocols[N, B]): Protocols[N, (A, B)]            = fa.zip(fb)
-    }
+    // any command, typed as a Protocol or as what built it, such as a Protocol.Single, as in a tuple written with *:
+    implicit final def consRedisHandler[F[_], P, A, T <: Tuple, LT <: Tuple](
+        implicit F: Temporal[F],
+        isProtocol: P <:< Protocol[A],
+        T: TupleRedisHandler.Aux[F, T, LT]
+    ): TupleRedisHandler.Aux[F, P *: T, Maybe[A] *: LT] =
+      new TupleRedisHandler[F, P *: T] {
+        override final type LOut = Maybe[A] *: LT
+        override private[fs2] final val count: Int = T.count + 1
+        override private[fs2] final def requestsOf(
+            in: P *: T,
+            answers: Answers[F],
+            n: Int,
+            into: mutable.Builder[Request[F], Vector[Request[F]]]
+        ): Unit =
+          in match {
+            case protocol *: rest =>
+              into += Request(isProtocol(protocol), (reply: Maybe[A]) => answers.answer(n, reply))
+              T.requestsOf(rest, answers, n + 1, into)
+          }
+        override private[fs2] final def resultsFrom(replies: Int => Maybe[Any], n: Int): LOut =
+          replies(n).asInstanceOf[Maybe[A]] *: T.resultsFrom(replies, n + 1)
+      }
 
-  implicit final def functorForCats[F[_]](implicit F: cats.Functor[F]): Functor[F] =
-    new Functor[F] {
-      override final def map[A, B](fa: F[A])(f: A => B): F[B] = F.map(fa)(f)
-    }
+    // a send of Protocols, its commands known only once it's sent
+    implicit final def protocolsRedisHandler[F[_], N, A](
+        implicit F: Temporal[F]
+    ): RedisHandler.Aux[F, Protocols[N, A] *: EmptyTuple, A *: EmptyTuple] =
+      new RedisHandler[F, Protocols[N, A] *: EmptyTuple] {
+        override final type LOut = A *: EmptyTuple
+        override private[fs2] final def size(in: Protocols[N, A] *: EmptyTuple): Int = in.head.protocols.length
+        override private[fs2] final def requests(in: Protocols[N, A] *: EmptyTuple, answers: Answers[F]): Vector[Request[F]] = {
+          val protocols = in.head.protocols
+          val into      = Vector.newBuilder[Request[F]]
+          into.sizeHint(protocols.length)
+          var n = 0
+          while (n < protocols.length) {
+            val answered = n
+            into += Request(protocols(n), (reply: Maybe[Any]) => answers.answer(answered, reply))
+            n += 1
+          }
+          into.result()
+        }
+        override private[fs2] final def results(in: Protocols[N, A] *: EmptyTuple, replies: Int => Maybe[Any]): LOut =
+          in.head.results(replies) *: EmptyTuple
+      }
 
-  // a failed step fails the stream with its error
-  implicit final def unfoldForFs2[F[_]](implicit F: cats.MonadThrow[F]): Unfold[F, Stream[F, _]] =
-    new Unfold[F, Stream[F, _]] {
-      override final def unfold[St, A](start: St)(next: St => F[Maybe[(Seq[A], Option[St])]]): Stream[F, A] =
-        Stream.unfoldChunkLoopEval(start)(next(_).rethrow.map { case (as, more) => _root_.fs2.Chunk.from(as) -> more })
-    }
+    /** Protocols combine as an `Applicative`, so that cats builds them, as in `keys.traverse(key => Protocols(get[String](key)))` */
+    implicit final def applicativeForProtocols[N]: cats.Applicative[Protocols[N, _]] =
+      new cats.Applicative[Protocols[N, _]] {
+        override final def pure[A](a: A): Protocols[N, A]                                                           = Protocols.pure(a)
+        override final def ap[A, B](ff: Protocols[N, A => B])(fa: Protocols[N, A]): Protocols[N, B]                 = ff.map2(fa)(_(_))
+        override final def map[A, B](fa: Protocols[N, A])(f: A => B): Protocols[N, B]                               = fa.map(f)
+        override final def map2[A, B, C](fa: Protocols[N, A], fb: Protocols[N, B])(f: (A, B) => C): Protocols[N, C] = fa.map2(fb)(f)
+        override final def product[A, B](fa: Protocols[N, A], fb: Protocols[N, B]): Protocols[N, (A, B)]            = fa.zip(fb)
+      }
+
+    implicit final def functorForCats[F[_]](implicit F: cats.Functor[F]): Functor[F] =
+      new Functor[F] {
+        override final def map[A, B](fa: F[A])(f: A => B): F[B] = F.map(fa)(f)
+      }
+
+    // a failed step fails the stream with its error
+    implicit final def unfoldForFs2[F[_]](implicit F: cats.MonadThrow[F]): Unfold[F, Stream[F, _]] =
+      new Unfold[F, Stream[F, _]] {
+        override final def unfold[St, A](start: St)(next: St => F[Maybe[(Seq[A], Option[St])]]): Stream[F, A] =
+          Stream.unfoldChunkLoopEval(start)(next(_).rethrow.map { case (as, more) => _root_.fs2.Chunk.from(as) -> more })
+      }
+  }
 }
+
+package object fs2 extends fs2.ClientInstances

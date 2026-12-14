@@ -23,7 +23,7 @@ val V = new {
   val munit                  = "1.3.6"
   val `munit-cats-effect`    = "2.2.1"
   val `munit-scalacheck`     = "1.3.1"
-  val netty                  = "4.2.21.Final"
+  val netty                  = "4.2.22.Final"
   val `parallel-collections` = "1.3.0"
   val redis4Cats             = "2.0.6"
   val rediculous             = "0.6.0"
@@ -323,9 +323,8 @@ lazy val core = laserdiscCrossModule("core", CrossType.Full)
   .jvmSettings(
     javaOptions += "-Djava.net.preferIPv4Stack=true",
     initialCommands := s"""
-      |import laserdisc.*
-      |import laserdisc.auto.*
-      |import laserdisc.redis_8_10.*
+      |object redis_8_10 extends laserdisc.Redis8_10 with laserdisc.Replies8_10 with laserdisc.CoreExports
+      |import redis_8_10.*
       |""".stripMargin
   )
 

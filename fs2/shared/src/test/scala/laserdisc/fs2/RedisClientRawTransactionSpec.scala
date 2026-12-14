@@ -25,7 +25,7 @@ package fs2
 import _root_.fs2.Stream
 import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
-import laserdisc.auto.*
+import laserdisc.fs2.literals.*
 import laserdisc.protocol.RESPRead
 import laserdisc.fs2.FakeRedisServer.*
 import munit.CatsEffectSuite

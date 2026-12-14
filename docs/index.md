@@ -26,10 +26,7 @@ import cats.effect.{IO, IOApp}
 import log.effect.{LogLevels, LogWriter}
 import log.effect.fs2.SyncLogWriter
 
-import laserdisc.*
 import laserdisc.redis_8_10.*
-import laserdisc.auto.*
-import laserdisc.fs2.*
 
 object Main extends IOApp.Simple {
   // logs the client's connections to the console: leave it out to log nothing

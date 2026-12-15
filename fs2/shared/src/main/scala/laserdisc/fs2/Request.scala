@@ -121,6 +121,9 @@ private[fs2] final class Claim[F[_]] private (shared: Ref[F, Claim.State], part:
   // by the caller: true when the part wasn't taken, so it won't be sent
   def giveUp: F[Boolean] = shared.modify(state => state.copy(givenUp = true) -> !state.taken(part))
 
+  // whether the caller gave up, as a connection asks before each step of a part it sends in more than one, as after a MULTI's OK
+  def givenUp(implicit F: Functor[F]): F[Boolean] = F.map(shared.get)(_.givenUp)
+
   // the claim of another part of the same send
   def another: F[Claim[F]] = shared.modify(state => state.copy(parts = state.parts + 1) -> new Claim(shared, state.parts))
 }

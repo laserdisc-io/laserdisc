@@ -551,7 +551,8 @@ object RedisClient {
                 // MULTI: until then nothing else is sent, so nothing else gets into the transaction. By then the replies to what was sent
                 // before it are in, WATCH's included, so it's then that the client checks the watch: when the keys were watched on a
                 // connection that's gone, the server dropped the watch with it, so the client sends DISCARD instead of the commands, and
-                // UNWATCH, as a transaction ends the watch whether it runs or not
+                // UNWATCH, as a transaction ends the watch whether it runs or not. It's then too that the client checks whether the caller
+                // gave up, as when its timeout ran out while MULTI waited: then DISCARD alone is sent
                 def transaction(
                     address: RedisAddress,
                     connection: Long,
@@ -606,8 +607,14 @@ object RedisClient {
                     sendingMulti.flatMap(write) >>
                       accepted.get.flatMap {
                         case true =>
-                          watchedOn.get.flatMap {
-                            case Some(watched) if watched != connection =>
+                          (gaveUp(of), watchedOn.get).flatMapN {
+                            // the caller gave up while MULTI waited for its OK: DISCARD ends the transaction without its commands, and
+                            // the watch with it, and the transaction is answered as a send given up on before it was sent
+                            case (true, _) =>
+                              val timedOut = request.callback(Left(RequestTimedOut(request.protocol)))
+                              val discard  = sending(due, List(ending("DISCARD")(_ => watchedOn.set(None) >> timedOut)), of = of)
+                              (discard <* sent.update(_ + 1)).uncancelable.flatMap(write)
+                            case (false, Some(watched)) if watched != connection =>
                               // the caller hears once the server has ended the watch
                               def lost(refusal: Option[WatchCleanupRefused]) =
                                 watchedOn.set(None) >> request.callback(Left(refusal.getOrElse(WatchLost(address))))
@@ -627,6 +634,16 @@ object RedisClient {
                       }
                   }
 
+                // whether the caller of the batch gave up, which a batch with a transaction is asked again once MULTI's OK is in, and
+                // before what follows the transaction: what isn't sent by then isn't sent
+                def gaveUp(of: Option[Batch[F]]): F[Boolean] = of.fold(false.pure[F])(_.claim.givenUp)
+
+                // what's left of a batch whose caller gave up isn't sent: it's answered as a batch given up on before it was sent, and
+                // counted, so that the connection going doesn't fail it again
+                def droppedAll(sent: Ref[F, Int], requests: List[Request[F]]): F[Unit] =
+                  (requests.traverse_(request => request.callback(Left(RequestTimedOut(request.protocol)))) >>
+                    sent.update(_ + requests.size)).uncancelable
+
                 // sent counts the requests of the batch sent so far
                 def sendAll(
                     address: RedisAddress,
@@ -641,8 +658,9 @@ object RedisClient {
                     .flatMap(write) >>
                     (rest match {
                       case request :: after =>
-                        transaction(address, connection, due, sent, request, of)(write) >>
-                          sendAll(address, connection, due, sent, after, of)(write)
+                        transaction(address, connection, due, sent, request, of)(write) >> gaveUp(of).flatMap { abandoned =>
+                          if (abandoned) droppedAll(sent, after) else sendAll(address, connection, due, sent, after, of)(write)
+                        }
                       case Nil => Concurrent[F].unit
                     })
                 }

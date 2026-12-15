@@ -111,6 +111,7 @@ A command that fails gives a `Left` with one of these:
 | `CrossSlotRefused` | The command's keys are in different slots of a cluster. It isn't sent: see [Clusters](#clusters). |
 | `AcrossSlotsFailed` | A part of a command sent across slots failed, and the other parts may have run: see [Clusters](#clusters). |
 | `EveryNodeCommandRefused` | The command is meant for every node of a cluster. It isn't sent: see [Clusters](#clusters). |
+| `CommandInfoUnavailable` | The client couldn't run `COMMAND INFO` on a cluster, so it can't tell where the command goes. It isn't sent: see [Clusters](#clusters). |
 | `NotACluster` | The client was opened with `ClusterMode.Cluster()`, and the server doesn't run as a cluster. |
 
 Each error's message says why.
@@ -275,7 +276,8 @@ with `NotACluster` when the server doesn't run as one.
 The client runs `CLUSTER SLOTS` to find out, and `COMMAND INFO` to find each
 command's keys, so with ACLs, let the user run both. If `CLUSTER SLOTS` is
 refused, the client takes the server as one on its own and logs a warning. If
-`COMMAND INFO` is refused, commands go to any primary, which redirects them.
+`COMMAND INFO` is refused, the client can't tell where a command goes, so it
+fails with `CommandInfoUnavailable` and isn't sent. The next send asks again.
 
 A command's keys must be in one slot. Keys with the same tag, the part between
 `{` and `}`, share a slot, as `{user1}:name` and `{user1}:email` do. A command

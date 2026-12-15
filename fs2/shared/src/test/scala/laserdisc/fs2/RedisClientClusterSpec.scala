@@ -74,18 +74,18 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
   private type Received = Ref[IO, Vector[List[String]]]
 
   // a fake primary: what it got, in order, and how it answers each command but those every primary answers alike. With `described`, it
-  // replies to COMMAND INFO with it
+  // replies to COMMAND INFO with what it gives
   private def primary(
       slotsReply: IO[String],
       received: Received,
-      described: Option[String] = None
+      described: Option[IO[String]] = None
   )(answer: List[String] => IO[String]): (Int, Stream[IO, RESP]) => Stream[IO, String] =
     (_, requests) =>
       requests.map(words).evalMap { ws =>
         received.update(_ :+ ws) >> (ws match {
           case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
           case "COMMAND" :: "INFO" :: names =>
-            IO.pure(described.getOrElse(s"*${names.size}\r\n" + names.map(n => infos.getOrElse(n, "$-1\r\n")).mkString))
+            described.getOrElse(IO.pure(s"*${names.size}\r\n" + names.map(n => infos.getOrElse(n, "$-1\r\n")).mkString))
           // EVAL script numkeys key...
           case "COMMAND" :: "GETKEYS" :: _ :: _ :: count :: rest =>
             val keys = rest.take(count.toInt)
@@ -101,7 +101,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
       first: (Port, Port, Received) => List[String] => IO[String],
       second: (Port, Port, Received) => List[String] => IO[String],
       slotsReply: (Port, Port) => IO[String] = (a, b) => IO.pure(slots(a, b)),
-      described: Option[String] = None
+      described: Option[IO[String]] = None
   ): Resource[IO, (Port, Received, Received)] =
     (toldLater, toldLater, Resource.eval(IO.ref(Vector.empty[List[String]])), Resource.eval(IO.ref(Vector.empty[List[String]]))).tupled
       .evalMap { case ((a, answerA), (b, answerB), gotA, gotB) =>
@@ -556,9 +556,10 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
             received
               .update(all => all.updated(at, all.getOrElse(at, Vector.empty) :+ ws.mkString(" ")))
               .as(ws match {
-                case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
-                case "CLIENT" :: _               => Str("OK")
-                case _                           => Bulk(at.port.value.toString)
+                case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
+                case "COMMAND" :: "INFO" :: names => decoded(s"*${names.size}\r\n" + names.map(infos.getOrElse(_, "$-1\r\n")).mkString)
+                case "CLIENT" :: _                => Str("OK")
+                case _                            => Bulk(at.port.value.toString)
               })
           }
       val wire = RedisClient.impl.piped(server)
@@ -604,9 +605,10 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
             received
               .update(all => all.updated(at, all.getOrElse(at, Vector.empty) :+ ws.mkString(" ")))
               .as(ws match {
-                case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
-                case "CLIENT" :: _               => Str("OK")
-                case _                           => Bulk(at.port.value.toString)
+                case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
+                case "COMMAND" :: "INFO" :: names => decoded(s"*${names.size}\r\n" + names.map(infos.getOrElse(_, "$-1\r\n")).mkString)
+                case "CLIENT" :: _                => Str("OK")
+                case _                            => Bulk(at.port.value.toString)
               })
           }
       val wire = RedisClient.impl.piped(server)
@@ -689,8 +691,9 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
         commands =>
           Stream.exec(onConnected) ++ commands.map(command =>
             words(command) match {
-              case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
-              case _                           => Bulk(at.port.value.toString)
+              case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
+              case "COMMAND" :: "INFO" :: names => decoded(s"*${names.size}\r\n" + names.map(infos.getOrElse(_, "$-1\r\n")).mkString)
+              case _                            => Bulk(at.port.value.toString)
             }
           )
       val wire = RedisClient.impl.piped(server)
@@ -731,8 +734,9 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
       commands =>
         Stream.exec(onConnected) ++ commands.map(command =>
           words(command) match {
-            case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
-            case _                           => Bulk(at.port.value.toString)
+            case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
+            case "COMMAND" :: "INFO" :: names => decoded(s"*${names.size}\r\n" + names.map(infos.getOrElse(_, "$-1\r\n")).mkString)
+            case _                            => Bulk(at.port.value.toString)
           }
         )
     val wire   = RedisClient.impl.piped(server)
@@ -1191,20 +1195,41 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("when COMMAND INFO is refused or can't be read, commands go to any primary, which isn't asked again") {
-    def run(described: String) =
-      cluster((_, _, _) => named("first"), (_, _, _) => named("second"), described = Some(described)).use { case (port, gotA, gotB) =>
-        RedisClient[IO]
-          .to("127.0.0.1", port)
-          .use(client => (client.send(get[String]("foo")), client.send(get[String]("foo"))).tupled)
-          .map { case (one, other) =>
-            assert(one.exists(_.isDefined), s"$one")
-            assertEquals(one, other)
-          } >> (gotA.get, gotB.get).tupled.map { case (a, b) =>
-          assertEquals((a ++ b).count(_.take(2) == List("COMMAND", "INFO")), 1)
+  private val commandInfoRefused = "-NOPERM this user has no permissions to run the 'command|info' command\r\n"
+
+  test("when COMMAND INFO is refused or can't be read, a command fails without being sent, and the next send asks again") {
+    def run(failing: String) =
+      IO.ref(true).flatMap { fails =>
+        val described = fails.get.map(failed => if (failed) failing else s"*1\r\n${infos("GET")}")
+        cluster((_, _, _) => named("first"), (_, _, _) => named("second"), described = Some(described)).use { case (port, gotA, gotB) =>
+          RedisClient[IO]
+            .to("127.0.0.1", port)
+            .use(client => client.send(get[String]("foo")).flatTap(_ => fails.set(false)).product(client.send(get[String]("foo"))))
+            .map { case (refused, answered) =>
+              assert(refused.left.exists(_.isInstanceOf[CommandInfoUnavailable]), s"$refused")
+              assertEquals(answered, Right(Some("second")))
+            } >> (gotA.get, gotB.get).tupled.map { case (a, b) =>
+            assertEquals((a ++ b).count(_.take(2) == List("COMMAND", "INFO")), 2)
+            assertEquals((a ++ b).count(_ == List("GET", "foo")), 1)
+          }
         }
       }
-    run("-NOPERM this user has no permissions to run the 'command|info' command\r\n") >> run("+OK\r\n")
+    run(commandInfoRefused) >> run("+OK\r\n")
+  }
+
+  test("when COMMAND INFO is refused, a WATCH, a transaction and a command meant for every node fail without being sent") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second"), described = Some(IO.pure(commandInfoRefused))).use {
+      case (port, gotA, gotB) =>
+        RedisClient[IO]
+          .to("127.0.0.1", port)
+          .use(client => (client.send(watch("foo")), client.send(multi(set("b", "x"))), client.send(dbsize)).tupled)
+          .map { case (watched, transaction, flushed) =>
+            val reason = "NOPERM this user has no permissions to run the 'command|info' command"
+            assertEquals(watched, Left(CommandInfoUnavailable("WATCH", reason)))
+            assertEquals(transaction, Left(CommandInfoUnavailable("SET", reason)))
+            assertEquals(flushed, Left(CommandInfoUnavailable("DBSIZE", reason)))
+          } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector.empty[String], Vector.empty[String])))
+    }
   }
 
   test("a command meant for every node isn't sent, and what sets a connection goes to each, but tracking that sends its notices elsewhere") {

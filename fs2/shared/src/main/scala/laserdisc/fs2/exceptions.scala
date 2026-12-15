@@ -147,6 +147,18 @@ final case class EveryNodeCommandRefused(command: String)
       false
     )
 
+/** `command` wasn't sent, as the client couldn't find out where it goes in the cluster: COMMAND INFO, which says where a command's keys are
+  * and whether it's meant for every node, failed with `reason`, as for a user an ACL rule doesn't let run it. The next send asks again
+  */
+final case class CommandInfoUnavailable(command: String, reason: String)
+    extends RuntimeException(
+      s"$command wasn't sent, as the client couldn't find out where it goes in the cluster: COMMAND INFO failed with " +
+        protocol.RESPDecErr.capped(reason),
+      null,
+      true,
+      false
+    )
+
 /** A subscriber opened with `resubscribing` lost its subscription's connection, with `cause`, and subscribes again, giving this in its
   * stream in place of the messages published until it has: they're lost
   */

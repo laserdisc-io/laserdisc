@@ -159,6 +159,18 @@ final case class CommandInfoUnavailable(command: String, reason: String)
       false
     )
 
+/** The server at `redisAddress` refused to turn tracking on again on a new connection, with `reason`, as when an ACL rule no longer lets
+  * the user run CLIENT TRACKING: what's read isn't tracked any more. Each stream of `invalidations` gets `Everything`, then fails with
+  * this, and so does one started until `client.tracking` is sent again and the server agrees
+  */
+final case class TrackingRefused(redisAddress: RedisAddress, reason: String)
+    extends RuntimeException(
+      s"Server $redisAddress refused to turn tracking on again, so what's read isn't tracked: ${protocol.RESPDecErr.capped(reason)}",
+      null,
+      true,
+      false
+    )
+
 /** A subscriber opened with `resubscribing` lost its subscription's connection, with `cause`, and subscribes again, giving this in its
   * stream in place of the messages published until it has: they're lost
   */

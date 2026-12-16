@@ -777,8 +777,15 @@ object RedisClient {
 
                 // what a CLIENT TRACKING, READONLY, READWRITE, CLIENT SETNAME and HELLO naming the connection set it to, once the server
                 // has agreed, which a new connection is set to again
-                def keep(request: Request[F], replies: Vector[RESP]): F[Unit] =
-                  kept.update(Kept.after(wordsOf(request.protocol), replies.headOption)).whenA(request.special.exists(Request.KeptCommands))
+                def keep(request: Request[F], replies: Vector[RESP]): F[Unit] = {
+                  val turnedOn = tracking(request.protocol) && wordsOf(request.protocol).lift(2).exists(Ascii.upper(_) == "ON")
+                  (kept.update(Kept.after(wordsOf(request.protocol), replies.headOption)) >>
+                    notices.restored.whenA(turnedOn && replies.headOption.contains(Str("OK"))))
+                    .whenA(request.special.exists(Request.KeptCommands))
+                }
+
+                // whether it's a CLIENT TRACKING
+                def tracking(protocol: Protocol[?]): Boolean = wordsOf(protocol).take(2).map(Ascii.upper) == List("CLIENT", "TRACKING")
 
                 def wordsOf(protocol: Protocol[?]): List[String] =
                   protocol.frames.headOption.toList.flatMap {
@@ -925,13 +932,14 @@ object RedisClient {
                           }
                         )
                       }
-                      // what the connection is set to again isn't kept when the server refuses it, as when the connection tracking sends
-                      // its notices to has gone: the connection carries on without it
+                      // what the connection is set to again isn't kept when the server refuses it: the connection carries on without it.
+                      // Tracking refused ends the streams of notices, as what's read isn't tracked any more
                       def dropped(protocol: Protocol[RESP], reason: String): F[Unit] =
                         log.error(
                           s"Connection to $address refused to be set again with ${wordsOf(protocol).mkString(" ")}, which isn't sent again: $reason"
                         ) >>
-                          kept.update(_.without(protocol)) >> done
+                          kept.update(_.without(protocol)) >>
+                          notices.refused(TrackingRefused(address, reason)).whenA(tracking(protocol)) >> done
                       val settingAgain = again.map { protocol =>
                         Request[F, RESP](
                           protocol,

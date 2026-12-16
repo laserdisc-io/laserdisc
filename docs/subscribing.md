@@ -163,6 +163,11 @@ Each notice is `Right(Invalidation.Keys(keys))`, or
 
 - **You get `Everything` after a reconnect**, as changes made meanwhile are
   unknown. The client turns tracking on again by itself.
+- **The stream fails with `TrackingRefused`** if a server refuses to turn
+  tracking on again after a reconnect, as when an ACL rule changed. It gets
+  `Everything` first. What you read isn't tracked any more, so stop caching. A
+  stream started then fails too, until you send `client.tracking` again and
+  the server agrees.
 - **You get `Everything` if you fall behind** by more than 1024 notices.
 - **Start the stream before reading the keys you cache.** It only gets the
   notices that come once it's started. Each stream from `invalidations` gets

@@ -48,14 +48,15 @@ final class InvalidationsSpec extends CatsEffectSuite {
     }
 
   test("a notice dropped as the stream reads all there was is followed by Everything, though no other notice comes") {
-    (Queue.bounded[IO, Notice](1), Ref.of[IO, List[Notice]](Nil), Ref.of[IO, Boolean](false)).flatMapN { (queue, read, behind) =>
-      val emptied = emptiedAsItsFull(queue, queue.tryTake.flatMap(_.traverse_(notice => read.update(_ :+ notice))))
-      val reader  = new Invalidations.Reader[IO](emptied, behind)
-      reader.offer(a) >> reader.offer(b) >>
-        (read.get, reader.stream.take(1).compile.toList.timeout(2.seconds)).tupled.map { case (before, after) =>
-          assertEquals(before, List(a))
-          assertEquals(after, List(Right(Invalidation.Everything)))
-        }
+    (Queue.bounded[IO, Notice](1), Ref.of[IO, List[Notice]](Nil), Ref.of[IO, Boolean](false), IO.deferred[Throwable]).flatMapN {
+      (queue, read, behind, ended) =>
+        val emptied = emptiedAsItsFull(queue, queue.tryTake.flatMap(_.traverse_(notice => read.update(_ :+ notice))))
+        val reader  = new Invalidations.Reader[IO](emptied, behind, ended)
+        reader.offer(a) >> reader.offer(b) >>
+          (read.get, reader.stream.take(1).compile.toList.timeout(2.seconds)).tupled.map { case (before, after) =>
+            assertEquals(before, List(a))
+            assertEquals(after, List(Right(Invalidation.Everything)))
+          }
     }
   }
 }

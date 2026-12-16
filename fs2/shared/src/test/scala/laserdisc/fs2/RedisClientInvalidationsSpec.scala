@@ -114,6 +114,54 @@ final class RedisClientInvalidationsSpec extends CatsEffectSuite {
     }
   }
 
+  test("when tracking is refused on a new connection, each stream gets Everything and fails, until tracking is turned on again") {
+    val refusal = "NOPERM this user has no permissions to run the 'client|tracking' command"
+    IO.ref(0).flatMap { trackings =>
+      // the first connection agrees to tracking and closes after a GET; the next refuses to turn it on again, then agrees
+      val server = FakeRedisServer { (n, requests) =>
+        requests
+          .map(words)
+          .evalMap {
+            case "HELLO" :: _                         => IO.pure(helloReply)
+            case "CLIENT" :: "TRACKING" :: _ if n > 1 =>
+              trackings.getAndUpdate(_ + 1).map(refused => if (refused == 0) s"-$refusal\r\n" else "+OK\r\n")
+            case "CLIENT" :: _    => IO.pure("+OK\r\n")
+            case List("GET", key) => IO.pure(notice(key) + bulk("v"))
+            case other            => IO.raiseError(new RuntimeException(s"unexpected command $other"))
+          }
+          .take(if (n == 1) 3L else Long.MaxValue)
+      }
+      server.use { port =>
+        val lost = TrackingRefused(RedisAddress("127.0.0.1", port), refusal)
+        RedisClient
+          .resp3[IO]
+          .to("127.0.0.1", port, cluster = ClusterMode.Standalone)
+          .use { redis =>
+            redis.invalidations.attempt.compile.toList.start.flatMap { reading =>
+              for {
+                _       <- IO.sleep(200.millis)
+                _       <- redis.send(client.tracking(servertypes.trackingOptions.here)).flatMap(IO.fromEither)
+                _       <- redis.send(get[String]("a"))
+                _       <- untilReplied(redis.send(get[String]("b"), 2.seconds))
+                ended   <- reading.joinWithNever.timeout(5.seconds)
+                after   <- redis.invalidations.compile.toList.attempt
+                again   <- redis.send(client.tracking(servertypes.trackingOptions.here))
+                tracked <- redis.invalidations.take(1).compile.toList.start.flatMap { next =>
+                  IO.sleep(200.millis) >> redis.send(get[String]("c")) >> next.joinWithNever.timeout(5.seconds)
+                }
+              } yield {
+                assertEquals(ended.last, Left(lost))
+                assert(ended.init.contains(Right(Right(Invalidation.Everything))), ended.toString)
+                assertEquals(after, Left(lost))
+                assertEquals(again, Right(OK))
+                assertEquals(tracked, List(Right(Invalidation.Keys(List(Key("c"))))))
+              }
+            }
+          }
+      }
+    }
+  }
+
   test("only a client speaking RESP3 has invalidations") {
     assert(compileErrors("(c: RedisClient2[IO]) => c.invalidations").nonEmpty)
     assert(compileErrors("(c: RedisClient[IO]) => c.invalidations").nonEmpty)

@@ -242,6 +242,32 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     }
   }
 
+  test("keys read across slots with tracking opted in are tracked on the primary of each slot") {
+    ready
+    val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>
+      own.invalidations.take(2).compile.toList.start.flatMap { reading =>
+        IO.sleep(200.millis) >> own.send(server.client.tracking(server.servertypes.trackingOptions.here.optin)).flatMap(IO.fromEither) >>
+          own.send(server.client.caching(true), mget[Option[String], Option[String]]("b", "foo").acrossSlots).flatMap { read =>
+            IO(send(set("b", 1))) >> IO(send(set("foo", 2))) >> reading.joinWithNever.timeout(10.seconds).attempt.tupleLeft(read)
+          }
+      }
+    }
+    val ((cached, read), notices) = seen.unsafeRunSync()(using runtime)
+    send(del("b"))
+    send(del("foo"))
+    assertEquals(cached, Right(OK))
+    assert(read.isRight, s"$read")
+    assertEquals(
+      notices.map(_.toSet),
+      Right(
+        Set[Either[protocol.Feed.Unreadable, protocol.Feed.Invalidation]](
+          Right(protocol.Feed.Invalidation.Keys(Seq(Key("b")))),
+          Right(protocol.Feed.Invalidation.Keys(Seq(Key("foo"))))
+        )
+      )
+    )
+  }
+
   test("a dedicated client waits for as long as it takes for an element on the primary of its key") {
     ready
     send(del("foo"))

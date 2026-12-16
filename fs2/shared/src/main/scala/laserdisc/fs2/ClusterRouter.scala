@@ -853,7 +853,7 @@ private[fs2] object ClusterRouter {
     // it's typed after a MULTI
     private def route(topology: Topology, batch: Batch[F]): F[Unit] =
       settled >> typed.get
-        .flatMap(pinned => if (pinned.isDefined) F.pure(batch.requests) else batch.requests.flatTraverse(inParts))
+        .flatMap(pinned => if (pinned.isDefined) F.pure(batch.requests) else split(batch.requests))
         .flatMap { sent =>
           val requests = sent.toList.map(request => request -> commandsOf(request))
           lookUp(requests.flatMap(_._2), batch.due) >> (described.get, typed.get, watched.get).flatMapN { (found, pinned, watching) =>
@@ -868,6 +868,37 @@ private[fs2] object ClusterRouter {
             plain.fold(routeEach(topology, found, requests, batch))(sendPlain(topology, _, batch))
           }
         }
+
+    // the requests, those sent across slots in parts. A CLIENT CACHING before one goes before each part, as it applies only to the command
+    // after it on the connection it's sent on, and each part goes to its own node: its caller hears once each node has replied, of the
+    // first that refused it, if any
+    private def split(requests: Vector[Request[F]]): F[Vector[Request[F]]] =
+      requests.foldLeft(F.pure(Vector.empty[Request[F]])) { (splitting, request) =>
+        splitting.flatMap { done =>
+          inParts(request).flatMap { parts =>
+            done.lastOption.filter(_ => parts.size > 1).filter(caching) match {
+              case Some(cached) =>
+                everyPart(cached, parts.size).map(each =>
+                  done.init ++ each.zip(parts).flatMap { case (cache, part) => Vector(cache, part) }
+                )
+              case None => F.pure(done ++ parts)
+            }
+          }
+        }
+      }
+
+    // a CLIENT CACHING for each of `parts`, whose caller hears once all are answered: the first refusal, or the reply to the last
+    private def everyPart(cached: Request[F], parts: Int): F[Vector[Request[F]]] =
+      Ref.of[F, (Int, Option[Maybe[cached.A]])]((parts, None)).map { replies =>
+        val answered = (reply: Maybe[cached.A]) =>
+          replies
+            .modify { case (left, kept) =>
+              val keeping = if (kept.exists(_.isLeft)) kept else Some(reply)
+              (left - 1, keeping) -> keeping.filter(_ => left == 1)
+            }
+            .flatMap(_.traverse_(cached.callback))
+        Vector.fill(parts)(Request.answering(cached)(answered))
+      }
 
     // a request sent across slots, as one request for each slot of its keys, when they're in more than one: its caller is answered once
     // every part is, with what the whole command would have replied, or with the first part that failed

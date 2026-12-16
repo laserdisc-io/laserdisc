@@ -169,7 +169,8 @@ Each notice is `Right(Invalidation.Keys(keys))`, or
   every notice.
 - **`caching` only applies to the next command**, so send them together:
   `redisClient.send(client.caching(true), get[String]("key"))`. On a cluster,
-  both go to the node of the command's keys. While a slot moves, the node it
+  both go to the node of the command's keys. A command sent `acrossSlots` gets
+  a `caching` before each part, on its node. While a slot moves, the node it
   moves to gets them in a transaction. If keys are watched then, the command
   fails with the server's `ASK` error instead, as the transaction would end
   the watch: send it again.

@@ -62,8 +62,11 @@ isn't empty, a `PosInt` an `Int` above zero, and a `Port` an `Int` from 1 to
 65535.
 
 Keys and other names are sent as UTF-8 text, so a `Key` can't hold half a
-character. A name that isn't valid UTF-8, written by another client, is read
-with those bytes replaced, so it can't be used to reach that key again.
+character. A name that isn't valid UTF-8, written by another client, isn't
+read as a `Key`: the command fails with `RESPDecErr`, as the text it would be
+read as can be another key's name. To leave such keys out of `SCAN` and
+`KEYS`, use a pattern that doesn't match them, or keep them in a database of
+their own.
 
 You can pass literals directly. They're checked when your code compiles, so
 this doesn't compile:

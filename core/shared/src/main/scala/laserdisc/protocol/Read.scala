@@ -296,7 +296,15 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
   implicit final val bulk2ConnectionNameRead: Read[Bulk, ConnectionName] = instancePF("Bulk(ConnectionName)") {
     case Bulk(ConnectionName(cn)) => cn
   }
-  implicit final val bulk2KeyRead: Read[Bulk, Key]         = instancePF("Bulk(Key)") { case Bulk(Key(k)) => k }
+  // a name that isn't valid UTF-8, as another client can write, is refused rather than read with its bytes replaced, as the text it'd be
+  // read as can be another key's name
+  implicit final val bulk2KeyRead: Read[Bulk, Key] = instance { bulk =>
+    bulk.bytes.decodeUtf8 match {
+      case Right(Key(key)) => Right(key)
+      case Right(_)        => Left(RESPDecErr(s"Read Error: expected Bulk(Key) but was ${RESPDecErr.shown(bulk)}"))
+      case Left(_)         => Left(RESPDecErr(s"Read Error: a name that isn't valid UTF-8 can't be read as a Key: 0x${bulk.bytes.toHex}"))
+    }
+  }
   implicit final val bulk2GeoHashRead: Read[Bulk, GeoHash] = instancePF("Bulk(GeoHash)") { case Bulk(GeoHash(gh)) => gh }
 
   // the first alternative that matches and reads, or what the one that matched said, or what each of them said, numbered

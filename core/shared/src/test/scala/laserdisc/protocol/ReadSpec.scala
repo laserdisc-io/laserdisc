@@ -51,4 +51,15 @@ final class ReadSpec extends BaseSpec {
       case other => fail(s"expected a read error, got $other")
     }
   }
+
+  test("A name is read as a Key only when it's valid UTF-8, so that two names can't be read as the same Key") {
+    def read(hex: String) = Read[Bulk, Key].read(Bulk(scodec.bits.ByteVector.fromValidHex(hex)))
+    // U+FFFD, which a client can write as a key's name, and a byte that isn't UTF-8, which would read as it with its bytes replaced
+    assertEquals(read("efbfbd"), Key("\uFFFD"))
+    assert(read("ff").left.exists(_.message.endsWith("can't be read as a Key: 0xff")), read("ff").toString)
+    // half of a surrogate pair, as Java writes a lone one in Modified UTF-8
+    assert(read("eda080").isLeft, read("eda080").toString)
+    assertEquals(read("61c3a9"), Key("a\u00e9"))
+    assert(read("").left.exists(_.message.contains("expected Bulk(Key)")), read("").toString)
+  }
 }

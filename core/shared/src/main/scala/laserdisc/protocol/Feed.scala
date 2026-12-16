@@ -100,7 +100,8 @@ object Feed {
     case other    => Left(RESPDecErr(s"Unexpected message on a subscribed connection: ${RESPDecErr.shown(other)}"))
   }
 
-  private final def keyOf(channel: String): Maybe[Key] = Read[Bulk, Key].read(Bulk(channel))
+  // read from its bytes, as a channel another client published to, matched by a pattern, may not be valid UTF-8
+  private final def keyOf(channel: Bulk): Maybe[Key] = Read[Bulk, Key].read(channel)
 
   private[protocol] final def subscribe[A: Read[Bulk, _]](channels: OneOrMoreKeys): Feed[Message[A]] = {
     val confirmation = confirmedAs("subscribe")
@@ -109,7 +110,7 @@ object Feed {
       channels.value.map(_.value).toSet,
       confirmation,
       {
-        case Arr(Bulk("message") :: Bulk(channel) :: (value: Bulk) :: Nil) =>
+        case Arr(Bulk("message") :: (channel: Bulk) :: (value: Bulk) :: Nil) =>
           for {
             key <- keyOf(channel)
             a   <- Read[Bulk, A].read(value)
@@ -128,7 +129,7 @@ object Feed {
       byName.keySet,
       confirmation,
       {
-        case Arr(Bulk("pmessage") :: Bulk(pattern) :: Bulk(channel) :: (value: Bulk) :: Nil) if byName.contains(pattern) =>
+        case Arr(Bulk("pmessage") :: Bulk(pattern) :: (channel: Bulk) :: (value: Bulk) :: Nil) if byName.contains(pattern) =>
           for {
             key <- keyOf(channel)
             a   <- Read[Bulk, A].read(value)
@@ -146,7 +147,7 @@ object Feed {
       channels.value.map(_.value).toSet,
       confirmation,
       {
-        case Arr(Bulk("smessage") :: Bulk(channel) :: (value: Bulk) :: Nil) =>
+        case Arr(Bulk("smessage") :: (channel: Bulk) :: (value: Bulk) :: Nil) =>
           for {
             key <- keyOf(channel)
             a   <- Read[Bulk, A].read(value)

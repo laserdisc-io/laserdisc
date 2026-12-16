@@ -68,6 +68,13 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
     assert(feed.message(bulks("pmessage", "z*", "ab", "m")).isLeft)
   }
 
+  test("A psubscribe feed refuses a channel that isn't UTF-8, which another client can publish to, as its text would be another's") {
+    val feed    = psubscribe[String](OneOrMore.unsafeFrom(List(GlobPattern("a*"))))
+    val channel = Bulk(hex"61ff")
+    val read    = feed.message(Arr(Bulk("pmessage"), Bulk("a*"), channel, Bulk("m")))
+    assert(read.left.exists(_.getMessage.contains("isn't valid UTF-8")), read.toString)
+  }
+
   test("An ssubscribe feed sends the channels, and reads each message") {
     val feed = ssubscribe[String](keys)
     assertEquals(feed.command, bulks("SSUBSCRIBE", "a", "b"))

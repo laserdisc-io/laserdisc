@@ -165,4 +165,16 @@ abstract class KeyClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p)
     assertEquals(send(sort("k:l", KeySort.alpha.limit(0L, 2L), KeySortGet("#"), "k:s")).value, 2)
     assertEquals(send(lrange[String]("k:s", 0L, -1L)), Seq("1", "2"))
   }
+
+  test(s"a $dest client refuses to read a name that isn't UTF-8 as a Key, as its text would be another key's") {
+    // a byte that isn't UTF-8, as another client can write, and U+FFFD, which that byte would be read as with it replaced
+    val binary = Bulk(scodec.bits.ByteVector.fromValidHex("6b3a75ff"))
+    send(Protocol("SET", binary *: "binary" *: EmptyTuple).as[Str, OK])
+    send(redis_6_2.set("k:u\uFFFD", "text"))
+    val read = client.send(redis_6_2.keys("k:u*")).unsafeRunSync()(using runtime)
+    assert(read.left.exists(_.getMessage.contains("isn't valid UTF-8")), read.toString)
+    assertEquals(send(redis_6_2.keys("k:u\uFFFD")), Seq(Key("k:u\uFFFD")))
+    assertEquals(send(Protocol("DEL", binary *: EmptyTuple).as[Num, Long]), 1L)
+    assertEquals(send(redis_6_2.del("k:u\uFFFD")).value, 1)
+  }
 }

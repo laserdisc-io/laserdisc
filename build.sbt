@@ -47,7 +47,7 @@ val V = new {
 // and for other sporadic compiler crashes
 Global / concurrentRestrictions += Tags.limit(Tags.Compile, 1)
 
-ThisBuild / tlBaseVersion              := "0.8"
+ThisBuild / tlBaseVersion              := "0.9"
 ThisBuild / tlCiReleaseBranches        := Seq("master")
 ThisBuild / organization               := "io.laserdisc"
 ThisBuild / organizationName           := "LaserDisc"

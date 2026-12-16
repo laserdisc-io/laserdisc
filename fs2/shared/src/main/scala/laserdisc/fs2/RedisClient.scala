@@ -157,7 +157,9 @@ object RedisClient {
         tls: Option[Tls[F]],
         reconnect: Reconnect,
         cluster: ClusterMode
-    )(client: (ClusterRouter.Nodes[F], Stream[F, Either[Unreadable, Invalidation]]) => Resource[F, C]): Resource[F, C] =
+    )(
+        client: (ClusterRouter.Nodes[F], Stream[F, Either[Unreadable, Invalidation]], Stream[F, TrackingRefused]) => Resource[F, C]
+    ): Resource[F, C] =
       Resource.eval(Invalidations[F]).flatMap { notices =>
         def to(addresses: Seq[RedisAddress], kept: impl.Kept) =
           connection(
@@ -174,7 +176,7 @@ object RedisClient {
           )
         to(listed, impl.Kept.none).flatMap { seed =>
           ClusterRouter(seed, (node: RedisAddress, kept: impl.Kept) => to(Seq(node), kept), cluster, listed.head.host, speaking)
-            .flatMap(client(_, notices.stream))
+            .flatMap(client(_, notices.stream, notices.stopping))
         }
       }
 
@@ -258,11 +260,15 @@ object RedisClient {
       )(implicit handler: Handler.Aux[F, Env[F], In, Out]): F[Out]
       // the tracking notices that come as pushes, from when it's read
       def invalidations: Stream[F, Either[Unreadable, Invalidation]]
+      // each time tracking that sent its notices to another connection stops, from when it's read
+      def trackingStops: Stream[F, TrackingRefused]
     }
 
-    // what a client is built with, for invalidations, which only a client speaking RESP3 has
+    // what a client is built with, for invalidations, which only a client speaking RESP3 has, and for when tracking that sends its notices
+    // to another connection stops
     private[fs2] trait Pushes[F[_]] {
       def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]]
+      def trackingStopsHere: Stream[F, TrackingRefused]
     }
 
     // what a client is built with, for its primaries and a client of one node, which is released with it
@@ -273,7 +279,7 @@ object RedisClient {
 
     // once released, the client refuses new commands. One made of a connection alone, as for a test, has no nodes but that one
     def mkClient[F[_]: Temporal, V <: RESPVersion](establishedConn: Connection[F]): Resource[F, RedisClient[F] { type Speaks = V }] =
-      mkClientOf[F, V](alone(establishedConn), establishedConn.invalidations)
+      mkClientOf[F, V](alone(establishedConn), establishedConn.invalidations, establishedConn.trackingStops)
 
     private def alone[F[_]: Concurrent](establishedConn: Connection[F]): ClusterRouter.Nodes[F] =
       new ClusterRouter.Nodes[F] {
@@ -287,16 +293,18 @@ object RedisClient {
     // a client whose batches go through nodes: a connection's queue, or a cluster's router
     def mkClientOf[F[_]: Temporal, V <: RESPVersion](
         nodes: ClusterRouter.Nodes[F],
-        invalidations: Stream[F, Either[Unreadable, Invalidation]]
+        invalidations: Stream[F, Either[Unreadable, Invalidation]],
+        stops: Stream[F, TrackingRefused] = Stream.empty
     ): Resource[F, RedisClient[F] { type Speaks = V }] =
-      Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map(client[F, V](_, nodes, nodes.offer, invalidations))
+      Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map(client[F, V](_, nodes, nodes.offer, invalidations, stops))
 
     // a client of the batches offer takes, until released: of every node, or of one, which has no invalidations
     private[fs2] def client[F[_]: Concurrent, V <: RESPVersion](
         releasedWith: Ref[F, Boolean],
         routed: ClusterRouter.Nodes[F],
         offer: Batch[F] => F[Unit],
-        invalidations: Stream[F, Either[Unreadable, Invalidation]]
+        invalidations: Stream[F, Either[Unreadable, Invalidation]],
+        stops: Stream[F, TrackingRefused]
     ): RedisClient[F] { type Speaks = V } =
       new RedisClient[F] with Pushes[F] with Routed[F] {
         override type Speaks = V
@@ -304,6 +312,7 @@ object RedisClient {
         override final def released: Ref[F, Boolean]                                      = releasedWith
         private val timedOffer: Batch[F] => F[Unit]                                       = new TimedOffer(offer)
         override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = invalidations
+        override final def trackingStopsHere: Stream[F, TrackingRefused]                  = stops
         override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
             implicit @nowarn ev0: Supported[V, In],
             ev1: Handler.Aux[F, Env[F], In, Out]
@@ -315,13 +324,14 @@ object RedisClient {
     def mkDedicated[F[_]: Temporal, V <: RESPVersion](
         establishedConn: Connection[F]
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
-      mkDedicatedOf[F, V](alone(establishedConn), establishedConn.invalidations)
+      mkDedicatedOf[F, V](alone(establishedConn), establishedConn.invalidations, establishedConn.trackingStops)
 
     // a dedicated client whose commands go through nodes, one at a time. Waiting for its turn counts towards a command's timeout: one whose
     // time is up before its turn is never sent, and times out
     def mkDedicatedOf[F[_]: Temporal, V <: RESPVersion](
         routed: ClusterRouter.Nodes[F],
-        notices: Stream[F, Either[Unreadable, Invalidation]]
+        notices: Stream[F, Either[Unreadable, Invalidation]],
+        stops: Stream[F, TrackingRefused] = Stream.empty
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
       Resource.eval(Mutex[F]).flatMap { mutex =>
         Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map { releasedWith =>
@@ -330,6 +340,7 @@ object RedisClient {
             override final def nodes: ClusterRouter.Nodes[F]                                  = routed
             override final def released: Ref[F, Boolean]                                      = releasedWith
             override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = notices
+            override final def trackingStopsHere: Stream[F, TrackingRefused]                  = stops
             override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
                 implicit @nowarn ev0: Supported[V, In],
                 ev1: Handler.Aux[F, Env[F], In, Out]
@@ -976,6 +987,8 @@ object RedisClient {
                     _.redirected.traverse_ { id =>
                       log.warn(
                         s"Tracking, which sent its notices to connection $id, isn't turned on again on the new connection to $address: send client.tracking again to go on tracking"
+                      ) >> notices.stopped(
+                        TrackingRefused(address, s"its notices went to connection $id, whose id may be another connection's by now")
                       )
                     }
                   }
@@ -1112,6 +1125,7 @@ object RedisClient {
                         .start
 
                   override final def invalidations: Stream[F, Either[Unreadable, Invalidation]] = notices.stream
+                  override final def trackingStops: Stream[F, TrackingRefused]                  = notices.stopping
 
                   override final def offer(batch: Batch[F]): F[Unit] = queueing(batch)
 

@@ -157,6 +157,21 @@ package fs2 {
       }
   }
 
+  /** What any client can do with tracking that sends its notices to another connection, shared or dedicated, whatever it speaks */
+  final class TrackingClientOps[F[_]](private val client: Client[F, Env[F]]) extends AnyVal {
+
+    /** A [[TrackingRefused]] each time the client connects again while tracking sent its notices to another connection, as a subscriber's,
+      * with `client.tracking(servertypes.trackingOptions.redirect(id))`, from when the stream starts: tracking isn't turned on again, as
+      * that id may be another connection's by then, so what's read isn't tracked. Empty your cache, and send `client.tracking` again with
+      * the id of a subscriber that's still open
+      */
+    def trackingStops: _root_.fs2.Stream[F, TrackingRefused] =
+      client match {
+        case pushes: RedisClient.impl.Pushes[F @unchecked] => pushes.trackingStopsHere
+        case _                                             => _root_.fs2.Stream.empty
+      }
+  }
+
   /** What a client can do besides sending commands, for a cluster's nodes */
   final class NodesClientOps[F[_], V <: RESPVersion](private val client: Client[F, Env[F]] { type Speaks = V }) extends AnyVal {
 
@@ -187,7 +202,7 @@ package fs2 {
     ): RedisClient[F] { type Speaks = V } =
       client match {
         case routed: RedisClient.impl.Routed[F @unchecked] =>
-          RedisClient.impl.client[F, V](routed.released, routed.nodes, routed.nodes.node(address), Stream.empty)
+          RedisClient.impl.client[F, V](routed.released, routed.nodes, routed.nodes.node(address), Stream.empty, Stream.empty)
         case _ => client
       }
   }
@@ -212,6 +227,8 @@ package fs2 {
 
     implicit final def resp3ClientOps[F[_]](client: Client[F, Env[F]] { type Speaks = RESPVersion.RESP3 }): RESP3ClientOps[F] =
       new RESP3ClientOps(client)
+
+    implicit final def trackingClientOps[F[_]](client: Client[F, Env[F]]): TrackingClientOps[F] = new TrackingClientOps(client)
 
     implicit final def nodesClientOps[F[_], V <: RESPVersion](client: Client[F, Env[F]] { type Speaks = V }): NodesClientOps[F, V] =
       new NodesClientOps(client)

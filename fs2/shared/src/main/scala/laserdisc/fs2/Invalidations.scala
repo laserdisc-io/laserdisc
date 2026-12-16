@@ -23,6 +23,7 @@ package laserdisc
 package fs2
 
 import _root_.fs2.Stream
+import _root_.fs2.concurrent.Topic
 import cats.effect.kernel.{Concurrent, Deferred, Ref, Resource}
 import cats.effect.std.Queue
 import cats.syntax.all.*
@@ -31,7 +32,11 @@ import laserdisc.protocol.Feed.{Invalidation, Unreadable}
 // the tracking notices a client gets as pushes, for each stream reading them, from the moment it starts: a stream whose notices pile up
 // gets Everything instead of those that didn't fit, as it would otherwise hold up the replies the connection reads. Once a server refuses
 // to turn tracking on again, each stream gets Everything and fails, and so does one started after, until tracking is turned on again
-private[fs2] final class Invalidations[F[_]: Concurrent] private (state: Ref[F, Invalidations.State[F]], ids: Ref[F, Long]) {
+private[fs2] final class Invalidations[F[_]: Concurrent] private (
+    state: Ref[F, Invalidations.State[F]],
+    ids: Ref[F, Long],
+    stops: Topic[F, TrackingRefused]
+) {
   def offer(notice: Either[Unreadable, Invalidation]): F[Unit] = state.get.flatMap(_.readers.values.toList.traverse_(_.offer(notice)))
 
   // what was tracked may have changed while there was no connection to say so
@@ -43,6 +48,12 @@ private[fs2] final class Invalidations[F[_]: Concurrent] private (state: Ref[F, 
 
   // tracking was turned on again, so the streams started from now on get its notices
   def restored: F[Unit] = state.update(_.copy(refused = None))
+
+  // tracking that sent its notices to another connection wasn't turned on again on a new connection, as that id may be another's by then
+  def stopped(error: TrackingRefused): F[Unit] = stops.publish1(error).void
+
+  // each time tracking that sent its notices to another connection stops, from when the stream starts
+  def stopping: Stream[F, TrackingRefused] = stops.subscribe(Invalidations.stopsQueued)
 
   def stream: Stream[F, Either[Unreadable, Invalidation]] =
     Stream
@@ -62,12 +73,13 @@ private[fs2] final class Invalidations[F[_]: Concurrent] private (state: Ref[F, 
 }
 
 private[fs2] object Invalidations {
-  private final val queueSize = 1024
+  private final val queueSize   = 1024
+  private final val stopsQueued = 16
 
   final case class State[F[_]](readers: Map[Long, Reader[F]], refused: Option[Throwable])
 
   def apply[F[_]: Concurrent]: F[Invalidations[F]] =
-    (Ref.of[F, State[F]](State(Map.empty, None)), Ref.of[F, Long](0L)).mapN(new Invalidations(_, _))
+    (Ref.of[F, State[F]](State(Map.empty, None)), Ref.of[F, Long](0L), Topic[F, TrackingRefused]).mapN(new Invalidations(_, _, _))
 
   final class Reader[F[_]: Concurrent] private[fs2] (
       queue: Queue[F, Either[Unreadable, Invalidation]],

@@ -198,19 +198,25 @@ def track(redisClient: RedisClient[IO], forget: Seq[Key] => IO[Unit], forgetAll:
   // the subscriber's connection gives its id, which the client's tracking sends the notices to
   RedisSubscriber[IO].identified("localhost", 6379, client.invalidations).use { case (id, notices) =>
     redisClient.send(client.tracking(servertypes.trackingOptions.redirect(id))) *>
-      notices.evalMap {
-        case Right(Invalidation.Keys(keys)) => forget(keys)
-        // after a command like FLUSHALL, or for a notice that couldn't be read
-        case Right(Invalidation.Everything) | Left(_) => forgetAll
-      }.compile.drain
+      notices
+        .evalMap {
+          case Right(Invalidation.Keys(keys)) => forget(keys)
+          // after a command like FLUSHALL, or for a notice that couldn't be read
+          case Right(Invalidation.Everything) | Left(_) => forgetAll
+        }
+        // tracking stopped as the client connected again
+        .merge(redisClient.trackingStops.evalMap(_ => forgetAll))
+        .compile
+        .drain
   }
 ```
 
 The notices are the same as with RESP3, but:
 
-- **A reconnect stops tracking.** The client logs a warning. Send
-  `client.tracking` again, with the id of a subscriber that's still open, and
-  don't trust your cache until then.
+- **A reconnect stops tracking.** `trackingStops` gives a `TrackingRefused`
+  each time, as the subscriber's id may be another connection's by then. Empty
+  your cache, and send `client.tracking` again with the id of a subscriber
+  that's still open.
 - **Notices stop if the subscriber's connection drops.** Its stream fails. Open
   a new subscriber, and send `client.tracking` with its id.
 - **Dragonfly doesn't have it.** Use RESP3.

@@ -357,6 +357,24 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
     }
   }
 
+  test("a client speaking RESP2 gives TrackingRefused each time tracking whose notices go to another connection stops on a new one") {
+    resetting().use { case (port, _) =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+        client.trackingStops.take(1).compile.toList.start.flatMap { stopping =>
+          IO.sleep(200.millis) >>
+            client
+              .send(laserdisc.redis_6_2.client.tracking(servertypes.trackingOptions.redirect(NonNegLong(7L)).bcast))
+              .flatMap(IO.fromEither) >>
+            reconnected(client).assertEquals("value") >>
+            stopping.joinWithNever.timeout(5.seconds).map { stops =>
+              assertEquals(stops.map(_.redisAddress), List(RedisAddress("127.0.0.1", port)))
+              assert(stops.forall(_.reason.contains("connection 7")), stops.toString)
+            }
+        }
+      }
+    }
+  }
+
   test("what's set back as a connection starts, and a name given with HELLO, are set again as such") {
     resetting().use { case (port, received) =>
       RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>

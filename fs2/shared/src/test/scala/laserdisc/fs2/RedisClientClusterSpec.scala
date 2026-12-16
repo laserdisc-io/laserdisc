@@ -541,6 +541,49 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  // the second node sends GET foo on to the first with ASK, as when foo's slot is moving there, and says OK to WATCH; the first runs a
+  // transaction as a server does, with "first" as GET's result
+  private def askingFoo(first: Port): List[String] => IO[String] = {
+    case List("GET", "foo") => IO.pure(s"-ASK 12182 127.0.0.1:${first.value}\r\n")
+    case "WATCH" :: _       => IO.pure("+OK\r\n")
+    case other              => cachingOk("second")(other)
+  }
+  private val transacting: List[String] => IO[String] = {
+    case List("ASKING") | List("MULTI") => IO.pure("+OK\r\n")
+    case List("EXEC")                   => IO.pure(s"*2\r\n+OK\r\n${bulk("first")}")
+    case _                              => IO.pure("+QUEUED\r\n")
+  }
+
+  test("after an ASK, CLIENT CACHING and the command after it are sent on in a transaction after ASKING, as each applies only to the next") {
+    cluster((_, _, _) => transacting, (a, _, _) => askingFoo(a)).use { case (port, gotA, _) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(_.send(redis_6_2.client.caching(true), get[String]("foo")))
+        .flatMap { case (cached, got) =>
+          commands(gotA).map { onA =>
+            assertEquals(cached, Right(OK))
+            assertEquals(got, Right(Some("first")))
+            assertEquals(onA, Vector("ASKING", "MULTI", "CLIENT CACHING YES", "GET foo", "EXEC"))
+          }
+        }
+    }
+  }
+
+  test("after an ASK, with keys watched, the command after CLIENT CACHING fails with the ASK, as a transaction would end the watch") {
+    cluster((_, _, _) => transacting, (a, _, _) => askingFoo(a)).use { case (port, gotA, _) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(client => client.send(watch("foo")) >> client.send(redis_6_2.client.caching(true), get[String]("foo")))
+        .flatMap { case (cached, got) =>
+          commands(gotA).map { onA =>
+            assertEquals(cached, Right(OK))
+            assert(got.left.exists(_.getMessage.startsWith("ASK 12182")), s"$got")
+            assertEquals(onA, Vector.empty[String])
+          }
+        }
+    }
+  }
+
   test("a setting for every connection, sent as a node's connection opens, is set on that connection too") {
     val (first, second)  = (address(Port.unsafeFrom(17001)), address(Port.unsafeFrom(17002)))
     val slotsReply: RESP = Arr(

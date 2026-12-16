@@ -1118,8 +1118,7 @@ private[fs2] object ClusterRouter {
         batch: Batch[F],
         cached: Option[Request[F]] = None
     ): Request[F] = {
-      // the CLIENT CACHING before the command, sent again with it, which its caller has heard of already. ASKING lets in only the command
-      // after it, so a command sent on after an ASK goes without it
+      // the CLIENT CACHING before the command, sent again with it, which its caller has heard of already
       def cachedAgain = cached.toVector.map(Request.answering(_)(_ => F.unit))
       Request.answering(request) {
         case Left(unavailable: ServerUnavailable) if redirections < MaxRedirections =>
@@ -1131,12 +1130,30 @@ private[fs2] object ClusterRouter {
           supervisor.supervise(resent.handleErrorWith(e => request.callback(Left(e)))).void
         case Left(error: Err) if redirections < MaxRedirections =>
           def again(to: Option[RedisAddress], asking: Boolean, after: FiniteDuration): F[Unit] = {
-            val asked  = Request[F, RESP](Protocol("ASKING", EmptyTuple).as(using RESPRead.raw), _ => F.unit)
-            val resend = redirecting(request, to, slot, redirections + 1, batch, cached)
-            val sent   =
-              F.sleep(after).whenA(after > Duration.Zero) >> send(to, if (asking) Vector(asked, resend) else cachedAgain :+ resend, batch)
+            val asked   = Request[F, RESP](Protocol("ASKING", EmptyTuple).as(using RESPRead.raw), _ => F.unit)
+            val resend  = redirecting(request, to, slot, redirections + 1, batch, cached)
+            val sending =
+              if (!asking) send(to, cachedAgain :+ resend, batch)
+              else
+                afterAsking(resend).flatMap {
+                  case Some(sent) => send(to, asked +: sent, batch)
+                  case None       => request.callback(Left(error))
+                }
+            val sent = F.sleep(after).whenA(after > Duration.Zero) >> sending
             supervisor.supervise(sent.handleErrorWith(e => request.callback(Left(e)))).void
           }
+          // what goes after ASKING, which lets in only the command after it: the command alone, or with the CLIENT CACHING before it, both
+          // in a transaction, as CLIENT CACHING too applies only to the command after it, and a transaction keeps both until EXEC. EXEC ends
+          // any watch on the connection, so while keys are watched there's no transaction, and the command fails with the ASK
+          def afterAsking(resend: Request[F]): F[Option[Vector[Request[F]]]] =
+            cached
+              .map(_.protocol)
+              .collect { case caching: Protocol.Single[?] => caching }
+              .flatMap(caching => resend.protocol.inTransactionAfter(caching)) match {
+              case None              => F.pure(Some(Vector(resend)))
+              case Some(transaction) =>
+                watched.get.map(watching => if (watching.isEmpty) Some(Vector(Request(transaction, resend.callback))) else None)
+            }
           Redirection.of(error, at.fold(fallbackHost)(_.host)) match {
             // a WATCH sent on watches its keys where it's sent
             case Some(Redirection.Moved(movedSlot, to)) =>

@@ -210,6 +210,38 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(names.map(_.map(_.map(_.value))), List.fill(3)(Right(Some("tracked"))))
   }
 
+  test("a key read with tracking opted in, sent on with ASK to the primary its slot is moving to, is tracked there") {
+    ready
+    val asking         = Protocol("ASKING", EmptyTuple).as[Str, OK]
+    val List(from, to) = ports.take(2).map(port => at(port)(cluster.myid).fold(e => fail(e.getMessage), identity))
+    def setslot(port: Port, step: Protocol.Single[OK]) = assertEquals(at(port)(step), Right(OK))
+    send(del("b"))
+    // b's slot, 3300, moving from the first primary to the second: the first sends a key it doesn't have on with ASK
+    setslot(ports(1), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.importing, from))
+    setslot(ports(0), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.migrating, to))
+    val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>
+      own.invalidations.take(1).compile.toList.start.flatMap { reading =>
+        IO.sleep(200.millis) >> own.send(server.client.tracking(server.servertypes.trackingOptions.here.optin)).flatMap(IO.fromEither) >>
+          own.send(server.client.caching(true), get[String]("b")).flatMap { read =>
+            LiveServers.connector.to("127.0.0.1", ports(1), cluster = ClusterMode.Standalone).use(_.send(asking, set("b", 1))) >>
+              reading.joinWithNever.timeout(10.seconds).attempt.tupleLeft(read)
+          }
+      }
+    }
+    val result = seen.unsafeRunSync()(using runtime)
+    LiveServers.connector
+      .to("127.0.0.1", ports(1), cluster = ClusterMode.Standalone)
+      .use(_.send(asking, del("b")))
+      .unsafeRunSync()(using runtime)
+    ports.take(2).foreach(port => setslot(port, cluster.setslot(Slot(3300))))
+    result match {
+      case ((cached, read), notices) =>
+        assertEquals(cached, Right(OK))
+        assertEquals(read, Right(None))
+        assertEquals(notices, Right(List(Right(protocol.Feed.Invalidation.Keys(Seq(Key("b")))))))
+    }
+  }
+
   test("a dedicated client waits for as long as it takes for an element on the primary of its key") {
     ready
     send(del("foo"))

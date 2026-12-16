@@ -22,6 +22,8 @@
 package laserdisc
 package protocol
 
+import scala.annotation.nowarn
+
 /** A command, or a transaction of commands, to send with a client, whose reply is read as an `A`. A version's import, such as
   * `laserdisc.redis_8_10`, has its commands
   */
@@ -49,6 +51,11 @@ sealed trait Protocol[+A] { self =>
 
   // the command, when it's sent across slots
   private[laserdisc] def inParts: Option[Protocol.Single.AcrossSlots[A]] = None
+
+  // the command in a transaction after `before`, read as the command is: for one that has to come right after `before`, which applies only
+  // to the command after it, as CLIENT CACHING, while something else that does the same, as ASKING, has to come before both. A transaction
+  // keeps both until EXEC. Only a single command can be
+  private[laserdisc] def inTransactionAfter(@nowarn before: Protocol.Single[Any]): Option[Protocol.Multi[A]] = None
 }
 
 object Protocol {
@@ -78,6 +85,24 @@ object Protocol {
     override private[laserdisc] final def frames: Seq[RESP]                                                 = Seq(encode)
     override private[laserdisc] final def decodeReplies(replies: Seq[RESP], version: RESPVersion): Maybe[A] =
       decode(replies.head, version)
+
+    // a command the server refused to queue, as one whose slot moved, says more than EXEC's refusal
+    override private[laserdisc] final def inTransactionAfter(before: Single[Any]): Option[Multi[A]] =
+      Some(new Multi[A] {
+        override type Needs = self.Needs
+        override final val protocols: List[Single[Any]] = List(before, self)
+
+        override private[laserdisc] final val frames: Seq[RESP] = List(Arr(Bulk("MULTI")), before.encode, self.encode, Arr(Bulk("EXEC")))
+
+        override private[laserdisc] final def decodeReplies(replies: Seq[RESP], version: RESPVersion): Maybe[A] =
+          replies.init
+            .collectFirst { case err: Err => err }
+            .fold[Maybe[A]](replies.last match {
+              case Arr(_ :: reply :: Nil) => self.decode(reply, version)
+              case err: Err               => Left(err)
+              case other                  => Left(RESPDecErr(s"Expected the results of 2 commands but got: ${RESPDecErr.shown(other)}"))
+            })(Left(_))
+      })
 
     override def map[B, N >: Needs <: Needs](f: A => B): Single.Aux[B, N] =
       new Single[B] {

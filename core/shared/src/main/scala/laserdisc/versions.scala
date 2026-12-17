@@ -130,9 +130,9 @@ trait SortedSets8_8          extends SortedSets7_2 with SortedSetAggregateCountP
 }
 trait SortedSetsValkey8_0 extends SortedSets7_2 with SortedSetScanNoScoresP
 
-trait Geo6_2       extends GeoBaseP with GeoExtP
+trait Geo6_2       extends GeoZeroRadiusP with GeoExtP
 trait GeoValkey9_0 extends Geo6_2 with GeoSearchPolygonP {
-  override val geotypes: GeoP.GeoTypes & GeoP.GeoPolygonTypes = new GeoP.GeoTypes with GeoP.GeoPolygonTypes {}
+  override val geotypes: GeoP.GeoZeroRadiusTypes & GeoP.GeoPolygonTypes = new GeoP.GeoZeroRadiusTypes with GeoP.GeoPolygonTypes {}
 }
 
 trait Streams6_2 extends StreamBaseP with StreamGroupBaseP with StreamClaimAndInfoBaseP
@@ -491,7 +491,7 @@ trait Valkey9_1 extends Valkey9_0 with ClusterValkey9_1 with HashesValkey9_1 wit
 /** Dragonfly's commands by family */
 // made of the features Dragonfly accepts, checked one by one, as its COMMAND DOCS doesn't say
 trait ClusterDragonfly2_0 extends ClusterDragonflyP
-trait GeoDragonfly2_0     extends Geo6_2 with GeoDragonflyP
+trait GeoDragonfly2_0     extends GeoBaseP with GeoExtP with GeoDragonflyP
 trait HashesDragonfly2_0
     extends HashBaseP
     with HashExtP

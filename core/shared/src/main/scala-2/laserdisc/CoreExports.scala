@@ -112,6 +112,7 @@ trait CoreExports extends Literals {
   final type Longitude             = laserdisc.Longitude
   final type NodeId                = laserdisc.NodeId
   final type NonNegDouble          = laserdisc.NonNegDouble
+  final type PosDouble             = laserdisc.PosDouble
   final type NonNegInt             = laserdisc.NonNegInt
   final type NonNegLong            = laserdisc.NonNegLong
   final type NonZeroDouble         = laserdisc.NonZeroDouble
@@ -154,6 +155,7 @@ trait CoreExports extends Literals {
   final val Longitude: laserdisc.Longitude.type                         = laserdisc.Longitude
   final val NodeId: laserdisc.NodeId.type                               = laserdisc.NodeId
   final val NonNegDouble: laserdisc.NonNegDouble.type                   = laserdisc.NonNegDouble
+  final val PosDouble: laserdisc.PosDouble.type                         = laserdisc.PosDouble
   final val NonNegInt: laserdisc.NonNegInt.type                         = laserdisc.NonNegInt
   final val NonNegLong: laserdisc.NonNegLong.type                       = laserdisc.NonNegLong
   final val NonZeroDouble: laserdisc.NonZeroDouble.type                 = laserdisc.NonZeroDouble

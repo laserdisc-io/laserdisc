@@ -54,7 +54,8 @@ trait CoreExports extends Literals {
     NodeId,
     NonNegDouble,
     NonNegInt,
-    NonNegLong
+    NonNegLong,
+    PosDouble
   }
   export laserdisc.{
     AclCategory,

@@ -48,6 +48,19 @@ incrby[Long]("stock", n)
 decrby[Long]("stock", Decrement.unsafeFrom(n))
 ```
 
+### Dragonfly's geo radius
+
+With `dragonfly_2_0`, a radius, width or height is a `PosDouble`, as Dragonfly
+refuses 0. The other imports still take 0:
+
+```scala
+// 0.8
+georadius("k", at, NonNegDouble.unsafeFrom(r), GeoUnit.kilometers)
+
+// 0.9, with dragonfly_2_0
+georadius("k", at, PosDouble.unsafeFrom(r), GeoUnit.kilometers)
+```
+
 ## From 0.7
 
 LaserDisc 0.8 needs Java 17 or newer.

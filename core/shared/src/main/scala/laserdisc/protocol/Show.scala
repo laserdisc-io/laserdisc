@@ -103,6 +103,7 @@ private[protocol] sealed trait ShowInstances {
   implicit final val nodeIdShow: Show[NodeId]                   = Show.unsafeFromToString
   implicit final val sha1Show: Show[Sha1]                       = Show.unsafeFromToString
   implicit final val nonNegDoubleShow: Show[NonNegDouble]       = Show.instance(d => Numbers.show(d.value))
+  implicit final val posDoubleShow: Show[PosDouble]             = Show.instance(d => Numbers.show(d.value))
   implicit final val nonNegIntShow: Show[NonNegInt]             = Show.unsafeFromToString
   implicit final val nonNegLongShow: Show[NonNegLong]           = Show.unsafeFromToString
   implicit final val nonZeroDoubleShow: Show[NonZeroDouble]     = Show.instance(d => Numbers.show(d.value))

@@ -162,6 +162,7 @@ final type NodeIdRef           = Match[NodeIdRegexWit.T]
 final type NOKEYRef            = StrictEqual[NOKEYEqWit.T]
 final type NonNegRef           = Positive0
 final type NonNegDoubleRef     = ValidDoubleRef & Positive0
+final type PosDoubleRef        = ValidDoubleRef & Positive
 final type NonZeroDoubleRef    = ValidDoubleRef & Not[StrictEqual[0.0d]]
 final type NonZeroIntRef       = Not[StrictEqual[0]]
 final type NonZeroLongRef      = Not[StrictEqual[0L]]
@@ -200,6 +201,7 @@ final type Longitude             = Longitude.T
 final type NodeId                = NodeId.T
 final type NOKEY                 = String :| NOKEYRef
 final type NonNegDouble          = NonNegDouble.T
+final type PosDouble             = PosDouble.T
 final type NonNegInt             = NonNegInt.T
 final type NonNegLong            = NonNegLong.T
 final type NonZeroDouble         = NonZeroDouble.T
@@ -251,6 +253,7 @@ object NodeId                extends RefinedTypeOps[String, NodeIdRef]
 object NonNegInt             extends RefinedTypeOps[Int, NonNegRef]
 object NonNegLong            extends RefinedTypeOps[Long, NonNegRef]
 object NonNegDouble          extends RefinedTypeOps[Double, NonNegDoubleRef]
+object PosDouble             extends RefinedTypeOps[Double, PosDoubleRef]
 object NonZeroDouble         extends RefinedTypeOps[Double, NonZeroDoubleRef]
 object NonZeroInt            extends RefinedTypeOps[Int, NonZeroIntRef]
 object NonZeroLong           extends RefinedTypeOps[Long, NonZeroLongRef]

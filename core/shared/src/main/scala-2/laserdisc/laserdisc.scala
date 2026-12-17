@@ -180,6 +180,7 @@ package object laserdisc {
   final type NOKEYRef            = Equal[NOKEYEqWit.T]
   final type NonNegRef           = NonNegative
   final type NonNegDoubleRef     = ValidDoubleRef And NonNegRef
+  final type PosDoubleRef        = ValidDoubleRef And PosRef
   final type NonZeroDoubleRef    = ValidDoubleRef And Not[Equal[W.`0.0D`.T]]
   final type NonZeroIntRef       = Not[Equal[W.`0`.T]]
   final type NonZeroLongRef      = Not[Equal[W.`0L`.T]]
@@ -219,6 +220,7 @@ package object laserdisc {
   final type NodeId                = String Refined NodeIdRef
   final type NOKEY                 = String Refined NOKEYRef
   final type NonNegDouble          = Double Refined NonNegDoubleRef
+  final type PosDouble             = Double Refined PosDoubleRef
   final type NonNegInt             = Int Refined NonNegRef
   final type NonNegLong            = Long Refined NonNegRef
   final type NonZeroDouble         = Double Refined NonZeroDoubleRef
@@ -270,6 +272,7 @@ package object laserdisc {
   object NonNegInt             extends RefinedTypeOps.Numeric[NonNegInt, Int]
   object NonNegLong            extends RefinedTypeOps.Numeric[NonNegLong, Long]
   object NonNegDouble          extends RefinedTypeOps.Numeric[NonNegDouble, Double]
+  object PosDouble             extends RefinedTypeOps.Numeric[PosDouble, Double]
   object NonZeroDouble         extends RefinedTypeOps.Numeric[NonZeroDouble, Double]
   object NonZeroInt            extends RefinedTypeOps.Numeric[NonZeroInt, Int]
   object NonZeroLong           extends RefinedTypeOps.Numeric[NonZeroLong, Long]

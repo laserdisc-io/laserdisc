@@ -918,6 +918,35 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
+  test("dragonfly_2_0 takes a radius, width and height above 0, as Dragonfly refuses 0, where the others take 0") {
+    import laserdisc.literals.*
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      import geotypes.*
+      val c = GeoCoordinates(38.11, 13.36)
+      assertEquals(georadius("k", c, 1.5, GeoUnit.kilometers).frames, frame("GEORADIUS", "k", "13.36", "38.11", "1.5", "km"))
+      assertEquals(
+        geosearch("k", GeoArea.box(GeoCenter.member("m"), 2.0, 3.0, GeoUnit.meters)).frames,
+        frame("GEOSEARCH", "k", "FROMMEMBER", "m", "BYBOX", "2", "3", "m")
+      )
+      assert(compileErrors("""georadius("k", c, 0.0, GeoUnit.kilometers)""").nonEmpty)
+      assert(compileErrors("""georadius("k", c, NonNegDouble(1.5), GeoUnit.kilometers)""").nonEmpty)
+      assert(compileErrors("""GeoArea.radius(GeoCenter.member("m"), 0.0, GeoUnit.meters)""").nonEmpty)
+      assert(compileErrors("""GeoArea.box(GeoCenter.member("m"), 0.0, 1.0, GeoUnit.meters)""").nonEmpty)
+    }
+    {
+      import laserdisc.redis_8_10.*
+      import geotypes.*
+      val c = GeoCoordinates(38.11, 13.36)
+      assertEquals(georadius("k", c, 0.0, GeoUnit.kilometers).frames, frame("GEORADIUS", "k", "13.36", "38.11", "0", "km"))
+      assertEquals(
+        geosearch("k", GeoArea.box(GeoCenter.member("m"), 0.0, 0.0, GeoUnit.meters)).frames,
+        frame("GEOSEARCH", "k", "FROMMEMBER", "m", "BYBOX", "0", "0", "m")
+      )
+    }
+  }
+
   test("dragonfly_2_0 reads geohashes as text under RESP2, and distances and geohashes as doubles under RESP3, unlike the others") {
     val k      = Key("k")
     val c      = protocol.GeoP.Coordinates(Latitude(38.11), Longitude(13.36))
@@ -927,7 +956,7 @@ final class VersionImportsSpec extends BaseSpec {
 
     {
       import laserdisc.dragonfly_2_0.*
-      val all = georadius(k, c, NonNegDouble(10d), protocol.GeoP.Unit.kilometers, protocol.GeoP.RadiusMode.all)
+      val all = georadius(k, c, PosDouble(10d), protocol.GeoP.Unit.kilometers, protocol.GeoP.RadiusMode.all)
       // and the geohash as text under RESP2
       assertEquals(all.decodeRESP2(Arr(Arr(Bulk("pa"), Bulk("0.5"), Bulk("7"), Arr(Bulk("13.36"), Bulk("38.11"))))), found)
       assert(all.decodeRESP2(Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), Arr(Bulk("13.36"), Bulk("38.11"))))).isLeft)

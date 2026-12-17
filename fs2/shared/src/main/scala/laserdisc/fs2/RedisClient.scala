@@ -160,7 +160,7 @@ object RedisClient {
     )(
         client: (ClusterRouter.Nodes[F], Stream[F, Either[Unreadable, Invalidation]], Stream[F, TrackingRefused]) => Resource[F, C]
     ): Resource[F, C] =
-      Resource.eval(Invalidations[F]).flatMap { notices =>
+      Invalidations.resource[F].flatMap { notices =>
         def to(addresses: Seq[RedisAddress], kept: impl.Kept) =
           connection(
             addresses,
@@ -491,8 +491,8 @@ object RedisClient {
       Resource.eval((Deferred[F, Either[Throwable, Unit]], Random.scalaUtilRandom[F]).tupled).flatMap { case (termSignal, random) =>
         // the tracking notices go to those of the client's other connections, for a cluster's, and what a client set its other
         // connections to is what this one is set to first
-        val ownNotices = sharedNotices.fold(Invalidations[F])(Concurrent[F].pure(_))
-        Resource.eval((Waiting[F](1024), ownNotices).tupled).flatMap { case (queue, notices) =>
+        val ownNotices = sharedNotices.fold(Invalidations.resource[F])(Resource.pure(_))
+        (Resource.eval(Waiting[F](1024)), ownNotices).tupled.flatMap { case (queue, notices) =>
           // the requests sent and waiting for their replies, those of a batch the connection went before sending, the address to try
           // next, the number of the current connection, the number of the connection a WATCH last succeeded on, until a transaction or
           // UNWATCH ends it, what each new connection is set to again, and the connection a MULTI typed as a plain command was sent on,

@@ -148,7 +148,7 @@ package fs2 {
     /** The notices of tracking turned on with `client.tracking(servertypes.trackingOptions.here)`, from when the stream starts: the keys
       * that changed, or `Everything` after a command like FLUSHALL, after the client connected again, as notices are lost while it does,
       * and when the stream falls behind, as the notices it didn't keep up with are dropped. A notice that can't be read comes as a `Left`:
-      * treat it as `Everything`
+      * treat it as `Everything`. Once the client is released, the stream gets `Everything` and fails with [[ClientTerminated]]
       */
     def invalidations: _root_.fs2.Stream[F, Either[protocol.Feed.Unreadable, protocol.Feed.Invalidation]] =
       client match {
@@ -163,7 +163,7 @@ package fs2 {
     /** A [[TrackingRefused]] each time the client connects again while tracking sent its notices to another connection, as a subscriber's,
       * with `client.tracking(servertypes.trackingOptions.redirect(id))`, from when the stream starts: tracking isn't turned on again, as
       * that id may be another connection's by then, so what's read isn't tracked. Empty your cache, and send `client.tracking` again with
-      * the id of a subscriber that's still open
+      * the id of a subscriber that's still open. Once the client is released, the stream fails with [[ClientTerminated]]
       */
     def trackingStops: _root_.fs2.Stream[F, TrackingRefused] =
       client match {

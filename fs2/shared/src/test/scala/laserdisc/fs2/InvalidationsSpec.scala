@@ -25,6 +25,7 @@ package fs2
 import cats.effect.std.Queue
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
+import laserdisc.fs2.literals.*
 import laserdisc.protocol.Feed.{Invalidation, Unreadable}
 import munit.CatsEffectSuite
 
@@ -57,6 +58,50 @@ final class InvalidationsSpec extends CatsEffectSuite {
             assertEquals(before, List(a))
             assertEquals(after, List(Right(Invalidation.Everything)))
           }
+    }
+  }
+
+  test(
+    "once closed, each stream gets Everything and fails with ClientTerminated, and so does one started after, though tracking is restored"
+  ) {
+    Invalidations[IO].flatMap { notices =>
+      (notices.stream.attempt.compile.toList.start, notices.stream.attempt.compile.toList.start).tupled.flatMap { case (first, second) =>
+        for {
+          _       <- IO.sleep(100.millis)
+          _       <- notices.offer(a)
+          _       <- notices.close
+          one     <- first.joinWithNever.timeout(2.seconds)
+          other   <- second.joinWithNever.timeout(2.seconds)
+          _       <- notices.restored
+          _       <- notices.refused(new RuntimeException("refused"))
+          started <- notices.stream.attempt.compile.toList.timeout(2.seconds)
+        } yield {
+          // a notice not taken yet may be left for Everything, which covers it
+          val ending = List(Right(Right(Invalidation.Everything)), Left(ClientTerminated))
+          assertEquals(one.takeRight(2), ending)
+          assertEquals(other.takeRight(2), ending)
+          assertEquals(started, List(Left(ClientTerminated)))
+        }
+      }
+    }
+  }
+
+  test("once closed, the tracking stops end with ClientTerminated, and so does a stream of them started after") {
+    Invalidations[IO].flatMap { notices =>
+      val stop = TrackingRefused(RedisAddress("127.0.0.1", 6379), "stopped")
+      notices.stopping.attempt.compile.toList.start.flatMap { reading =>
+        for {
+          _       <- IO.sleep(100.millis)
+          _       <- notices.stopped(stop)
+          _       <- IO.sleep(100.millis)
+          _       <- notices.close
+          before  <- reading.joinWithNever.timeout(2.seconds)
+          started <- notices.stopping.attempt.compile.toList.timeout(2.seconds)
+        } yield {
+          assertEquals(before, List(Right(stop), Left(ClientTerminated)))
+          assertEquals(started, List(Left(ClientTerminated)))
+        }
+      }
     }
   }
 }

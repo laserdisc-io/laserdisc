@@ -23,6 +23,7 @@ package laserdisc
 package fs2
 
 import cats.effect.IO
+import cats.syntax.all.*
 import commandsOf.redis_6_2.*
 import laserdisc.fs2.literals.*
 import laserdisc.fs2.FakeRedisServer.*
@@ -159,6 +160,46 @@ final class RedisClientInvalidationsSpec extends CatsEffectSuite {
             }
           }
       }
+    }
+  }
+
+  test("releasing a client ends its streams with ClientTerminated, and another client from the same builder gets its own notices") {
+    tracking(key => notice(key)).use { port =>
+      val opened = RedisClient.resp3[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone)
+      opened
+        .use { redis =>
+          val reading = redis.invalidations.attempt.compile.toList.start
+          (reading, reading, redis.trackingStops.attempt.compile.toList.start).tupled.flatMap { case (one, other, stops) =>
+            IO.sleep(200.millis) >>
+              redis.send(client.tracking(servertypes.trackingOptions.here)).flatMap(IO.fromEither) >>
+              redis.send(get[String]("a")) >>
+              IO.pure((one, other, stops, redis))
+          }
+        }
+        .flatMap { case (one, other, stops, released) =>
+          for {
+            first  <- one.joinWithNever.timeout(5.seconds)
+            second <- other.joinWithNever.timeout(5.seconds)
+            ended  <- stops.joinWithNever.timeout(5.seconds)
+            after  <- released.invalidations.attempt.compile.toList.timeout(5.seconds)
+            again  <- opened.use { redis =>
+              redis.invalidations.take(1).compile.toList.start.flatMap { next =>
+                IO.sleep(200.millis) >>
+                  redis.send(client.tracking(servertypes.trackingOptions.here)).flatMap(IO.fromEither) >>
+                  redis.send(get[String]("b")) >>
+                  next.joinWithNever.timeout(5.seconds)
+              }
+            }
+          } yield {
+            // a notice not taken yet may be left for Everything, which covers it
+            val ending = List(Right(Right(Invalidation.Everything)), Left(ClientTerminated))
+            assertEquals(first.takeRight(2), ending)
+            assertEquals(second.takeRight(2), ending)
+            assertEquals(ended, List(Left(ClientTerminated)))
+            assertEquals(after, List(Left(ClientTerminated)))
+            assertEquals(again, List(Right(Invalidation.Keys(List(Key("b"))))))
+          }
+        }
     }
   }
 

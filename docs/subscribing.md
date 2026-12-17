@@ -169,6 +169,9 @@ Each notice is `Right(Invalidation.Keys(keys))`, or
   stream started then fails too, until you send `client.tracking` again and
   the server agrees.
 - **You get `Everything` if you fall behind** by more than 1024 notices.
+- **Use the stream while the client is open.** Once it's released, the stream
+  gets `Everything` and fails with `ClientTerminated`, and so does one started
+  after.
 - **Start the stream before reading the keys you cache.** It only gets the
   notices that come once it's started. Each stream from `invalidations` gets
   every notice.
@@ -217,6 +220,8 @@ The notices are the same as with RESP3, but:
   each time, as the subscriber's id may be another connection's by then. Empty
   your cache, and send `client.tracking` again with the id of a subscriber
   that's still open.
+- **`trackingStops` fails with `ClientTerminated`** once the client is
+  released.
 - **Notices stop if the subscriber's connection drops.** Its stream fails. Open
   a new subscriber, and send `client.tracking` with its id.
 - **Dragonfly doesn't have it.** Use RESP3.

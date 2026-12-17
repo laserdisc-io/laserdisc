@@ -360,7 +360,9 @@ connection. The rest of a `send` that was partly sent fails.
 
 The new connection logs in and selects the database again. It also gets back
 the name set with `client.setname` or `hello`, `readonly`, and tracking on a
-RESP3 client. Tracking with RESP2 isn't turned on again: see
+RESP3 client. If the server refuses one, the connection carries on without
+it, and the client logs which one, never its values. Tracking with RESP2 isn't
+turned on again: see
 [Knowing when keys change](subscribing.md#knowing-when-keys-change).
 
 If the server can't be reached, the client waits before trying again: 100

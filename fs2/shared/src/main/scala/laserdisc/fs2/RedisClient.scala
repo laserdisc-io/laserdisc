@@ -804,6 +804,14 @@ object RedisClient {
                     case _             => Nil
                   }
 
+                // a setting as the log names it: its command, with CLIENT's subcommand, as CLIENT TRACKING
+                def settingOf(protocol: Protocol[?]): String =
+                  wordsOf(protocol).map(Ascii.upper) match {
+                    case "CLIENT" :: subcommand :: _ => s"CLIENT $subcommand"
+                    case name :: _                   => name
+                    case Nil                         => "a setting"
+                  }
+
                 // a request is answered once it has a reply for each frame it sent. Taking it off the requests in flight and answering it
                 // go together, as nothing else would answer it. The replies read together are taken off together, in order, and those
                 // before a reply nothing was sent for are answered before the connection fails. Says whether any reply wasn't to the
@@ -944,10 +952,12 @@ object RedisClient {
                         )
                       }
                       // what the connection is set to again isn't kept when the server refuses it: the connection carries on without it.
-                      // Tracking refused ends the streams of notices, as what's read isn't tracked any more
-                      def dropped(protocol: Protocol[RESP], reason: String): F[Unit] =
+                      // Tracking refused ends the streams of notices, as what's read isn't tracked any more. The log names the setting and
+                      // says what came back as the trace log does, never with the setting's arguments, as a name or a prefix, nor the
+                      // server's message, which can repeat them
+                      def dropped(protocol: Protocol[RESP], got: RESP, reason: String): F[Unit] =
                         log.error(
-                          s"Connection to $address refused to be set again with ${wordsOf(protocol).mkString(" ")}, which isn't sent again: $reason"
+                          s"Connection to $address refused to be set again with ${settingOf(protocol)}, which isn't sent again: got ${RedisChannel.impl.described(got)}"
                         ) >>
                           kept.update(_.without(protocol)) >>
                           notices.refused(TrackingRefused(address, reason)).whenA(tracking(protocol)) >> done
@@ -956,10 +966,10 @@ object RedisClient {
                           protocol,
                           {
                             case Right(Str("OK"))                             => done
-                            case Right(other)                                 => dropped(protocol, s"Expected OK but got: $other")
+                            case Right(other)                                 => dropped(protocol, other, s"Expected OK but got: $other")
                             case Left(refused: Err) if refusedForNow(refused) =>
                               Temporal[F].raiseError(ConnectionSetupRefused(address, refused))
-                            case Left(refused: Err) => dropped(protocol, refused.message)
+                            case Left(refused: Err) => dropped(protocol, refused, refused.message)
                             case Left(_)            => Temporal[F].unit
                           }
                         )

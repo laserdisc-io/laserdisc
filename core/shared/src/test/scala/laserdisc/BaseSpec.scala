@@ -146,6 +146,7 @@ abstract class BaseSpec extends ScalaCheckSuite with ScalaCheckSettings with Bas
     chooseNum(LongitudeMinValueWit.value, LongitudeMaxValueWit.value).filter(longitudeIsValid) :| "longitude"
   final val nodeIdGen: Gen[String]        = strOfNSameFreqGen(40, hexGen).filter(nodeIdIsValid) :| "node id"
   final val sha1Gen: Gen[String]          = strOfNSameFreqGen(40, hexGen).filter(sha1IsValid) :| "sha1"
+  final val finiteDoubleGen: Gen[Double]  = chooseNum(DMin, DMax) :| "finite double"
   final val nonNegDoubleGen: Gen[Double]  = chooseNum(0.0d, DMax).filter(nonNegDoubleIsValid) :| "double >= 0.0D"
   final val nonNegIntGen: Gen[Int]        = chooseNum(0, IMax).filter(nonNegIntIsValid) :| "int >= 0"
   final val nonNegLongGen: Gen[Long]      = chooseNum(0L, LMax).filter(nonNegLongIsValid) :| "long >= 0L"
@@ -177,6 +178,7 @@ abstract class BaseSpec extends ScalaCheckSuite with ScalaCheckSettings with Bas
   implicit final val nonNegDoubleArb: Arbitrary[NonNegDouble]   = Arbitrary(nonNegDoubleGen.map(NonNegDouble.unsafeFrom))
   implicit final val nonNegIntArb: Arbitrary[NonNegInt]         = Arbitrary(nonNegIntGen.map(NonNegInt.unsafeFrom))
   implicit final val nonNegLongArb: Arbitrary[NonNegLong]       = Arbitrary(nonNegLongGen.map(NonNegLong.unsafeFrom))
+  implicit final val finiteDoubleArb: Arbitrary[FiniteDouble]   = Arbitrary(finiteDoubleGen.map(FiniteDouble.unsafeFrom))
   implicit final val nonZeroDoubleArb: Arbitrary[NonZeroDouble] = Arbitrary(nonZeroDoubleGen.map(NonZeroDouble.unsafeFrom))
   implicit final val nonZeroIntArb: Arbitrary[NonZeroInt]       = Arbitrary(nonZeroIntGen.map(NonZeroInt.unsafeFrom))
   implicit final val nonZeroLongArb: Arbitrary[NonZeroLong]     = Arbitrary(nonZeroLongGen.map(NonZeroLong.unsafeFrom))

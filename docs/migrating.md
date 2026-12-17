@@ -18,6 +18,20 @@ scan(Cursor.start).flatMap(page => scan(page.cursor))
 To keep a cursor for later, store its `value`, and read it back with
 `Cursor.from`. The loops, like `scanAll`, don't change.
 
+### Decimal increments
+
+`incrbyfloat`, and `hincrby` and `increx` with a decimal increment, take a
+`FiniteDouble`, as every server refuses an infinite increment. They take 0
+too, which reads the value as a number:
+
+```scala
+// 0.8
+incrbyfloat("price", NonZeroDouble.unsafeFrom(change))
+
+// 0.9
+incrbyfloat("price", FiniteDouble.unsafeFrom(change))
+```
+
 ## From 0.7
 
 LaserDisc 0.8 needs Java 17 or newer.

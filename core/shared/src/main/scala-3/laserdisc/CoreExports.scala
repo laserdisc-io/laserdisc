@@ -41,6 +41,7 @@ trait CoreExports extends Literals {
     BlockingSeconds,
     ConnectionName,
     DbIndex,
+    FiniteDouble,
     GeoHash,
     GlobPattern,
     Host,

@@ -1006,11 +1006,11 @@ final class VersionImportsSpec extends BaseSpec {
 
     {
       import laserdisc.dragonfly_2_0.*
-      assertEquals(incrbyfloat(k, NonZeroDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
+      assertEquals(incrbyfloat(k, FiniteDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
     }
     {
       import laserdisc.redis_8_10.*
-      assertEquals(incrbyfloat(k, NonZeroDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
+      assertEquals(incrbyfloat(k, FiniteDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
     }
   }
 
@@ -1019,12 +1019,12 @@ final class VersionImportsSpec extends BaseSpec {
 
     {
       import laserdisc.dragonfly_2_0.*
-      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
-      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decodeRESP2(Bulk("1.5")), 1.5)
+      assertEquals(hincrby(k, f, FiniteDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
+      assertEquals(hincrby(k, f, FiniteDouble(0.5)).decodeRESP2(Bulk("1.5")), 1.5)
     }
     {
       import laserdisc.redis_8_10.*
-      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
+      assertEquals(hincrby(k, f, FiniteDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
     }
   }
 

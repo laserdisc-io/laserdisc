@@ -228,7 +228,7 @@ trait HashBaseP extends Features {
   final def hincrby(key: Key, field: Key, increment: NonZeroLong): Single[Long] =
     Protocol("HINCRBY", key *: field *: increment *: EmptyTuple).as[Num, Long]
   // Dragonfly replies with a double under RESP3
-  def hincrby(key: Key, field: Key, increment: NonZeroDouble): Single[Double] =
+  def hincrby(key: Key, field: Key, increment: FiniteDouble): Single[Double] =
     Protocol("HINCRBYFLOAT", key *: field *: increment *: EmptyTuple).as[Bulk, Double]
 
   final def hkeys(key: Key): Single[Seq[Key]] = Protocol("HKEYS", key).as[Arr.Of[Bulk], Seq[Key]]
@@ -563,7 +563,7 @@ trait HashSetExKeyConditionP extends Features {
 
 /** HINCRBYFLOAT as Dragonfly replies under RESP3, with a double, where the others reply with text */
 trait HashIncrByFloatDragonflyP extends HashBaseP {
-  override def hincrby(key: Key, field: Key, increment: NonZeroDouble): Single[Double] =
+  override def hincrby(key: Key, field: Key, increment: FiniteDouble): Single[Double] =
     Protocol("HINCRBYFLOAT", key *: field *: increment *: EmptyTuple).as[Bulk, Double].whenRESP3[Dbl]
 }
 

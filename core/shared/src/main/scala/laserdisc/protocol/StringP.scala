@@ -409,7 +409,7 @@ trait StringBaseP extends Features {
     Protocol("INCRBY", key *: increment *: EmptyTuple).as[Num, A]
 
   // Dragonfly replies with a double under RESP3
-  def incrbyfloat(key: Key, increment: NonZeroDouble): Single[Double] =
+  def incrbyfloat(key: Key, increment: FiniteDouble): Single[Double] =
     Protocol("INCRBYFLOAT", key *: increment *: EmptyTuple).as[Bulk, Double]
 
   /** The values of the keys, as a tuple of as many (a missing key is `None` where the tuple has an `Option`, and an error anywhere else),
@@ -478,7 +478,7 @@ trait StringBaseP extends Features {
 /** Redis 7.0 allowed NX and XX with GET */
 /** INCRBYFLOAT as Dragonfly replies under RESP3, with a double, where the others reply with text */
 trait StringIncrByFloatDragonflyP extends StringBaseP {
-  override def incrbyfloat(key: Key, increment: NonZeroDouble): Single[Double] =
+  override def incrbyfloat(key: Key, increment: FiniteDouble): Single[Double] =
     Protocol("INCRBYFLOAT", key *: increment *: EmptyTuple).as[Bulk, Double].whenRESP3[Dbl]
 }
 
@@ -658,9 +658,9 @@ trait StringIncrExP extends Features {
     Protocol("INCREX", key *: "BYINT" *: increment *: EmptyTuple).as(using longs)
   final def increx(key: Key, increment: Long, options: IncrExOptions[Long]): Single[Incremented[Long]] =
     Protocol("INCREX", key *: "BYINT" *: increment *: options.params *: EmptyTuple).as(using longs)
-  final def increx(key: Key, increment: ValidDouble): Single[Incremented[Double]] =
+  final def increx(key: Key, increment: FiniteDouble): Single[Incremented[Double]] =
     Protocol("INCREX", key *: "BYFLOAT" *: increment *: EmptyTuple).as(using doubles).whenRESP3(using doublesRESP3)
-  final def increx(key: Key, increment: ValidDouble, options: IncrExOptions[ValidDouble]): Single[Incremented[Double]] =
+  final def increx(key: Key, increment: FiniteDouble, options: IncrExOptions[ValidDouble]): Single[Incremented[Double]] =
     Protocol("INCREX", key *: "BYFLOAT" *: increment *: options.params *: EmptyTuple).as(using doubles).whenRESP3(using doublesRESP3)
 }
 

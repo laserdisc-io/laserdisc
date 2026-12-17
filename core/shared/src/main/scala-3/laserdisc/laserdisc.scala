@@ -108,6 +108,8 @@ final val GeoHashRegexWit        = new Witness("[a-z0-9]{11}")
   */
 final val AclCommandRegexWit = new Witness("""[!-?A-~][!-~]*""")
 
+final val FiniteDoubleMinValueWit     = new Witness(-1.7976931348623157e308d)
+final val FiniteDoubleMaxValueWit     = new Witness(1.7976931348623157e308d)
 final val LatitudeMinValueWit         = new Witness(-85.05112878d)
 final val LatitudeMaxValueWit         = new Witness(85.05112878d)
 final val LongitudeMinValueWit        = new Witness(-180.0d)
@@ -140,6 +142,7 @@ final type AccessFrequencyRef = Interval.Closed[0, AccessFrequencyMaxValueWit.T]
 final type BlockingSecondsRef  = ValidDoubleRef & Interval.Closed[BlockingSecondsMinValueWit.T, BlockingSecondsMaxValueWit.T]
 final type ConnectionNameRef   = Match[ConnectionNameRegexWit.T]
 final type DbIndexRef          = Interval.Closed[0, DbIndexMaxValueWit.T]
+final type FiniteDoubleRef     = Interval.Closed[FiniteDoubleMinValueWit.T, FiniteDoubleMaxValueWit.T]
 final type GeoHashRef          = Match[GeoHashRegexWit.T]
 final type GlobPatternRef      = ValidGlobPattern
 final type AclCommandRef       = Match[AclCommandRegexWit.T]
@@ -177,6 +180,7 @@ final type AccessFrequency       = AccessFrequency.T
 final type BlockingSeconds       = BlockingSeconds.T
 final type ConnectionName        = ConnectionName.T
 final type DbIndex               = DbIndex.T
+final type FiniteDouble          = FiniteDouble.T
 final type GeoHash               = GeoHash.T
 final type GlobPattern           = GlobPattern.T
 final type AclCommand            = AclCommand.T
@@ -225,6 +229,7 @@ object AccessFrequency       extends RefinedTypeOps[Int, AccessFrequencyRef]
 object BlockingSeconds       extends RefinedTypeOps[Double, BlockingSecondsRef]
 object ConnectionName        extends RefinedTypeOps[String, ConnectionNameRef]
 object DbIndex               extends RefinedTypeOps[Int, DbIndexRef]
+object FiniteDouble          extends RefinedTypeOps[Double, FiniteDoubleRef]
 object GeoHash               extends RefinedTypeOps[String, GeoHashRef]
 object GlobPattern           extends RefinedTypeOps[String, GlobPatternRef]
 object AclCommand            extends RefinedTypeOps[String, AclCommandRef]

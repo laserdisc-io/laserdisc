@@ -106,6 +106,7 @@ trait CoreExports extends Literals {
   final type IpAddress             = laserdisc.IpAddress
   final type Index                 = laserdisc.Index
   final type Key                   = laserdisc.Key
+  final type FiniteDouble          = laserdisc.FiniteDouble
   final type Latitude              = laserdisc.Latitude
   final type Longitude             = laserdisc.Longitude
   final type NodeId                = laserdisc.NodeId
@@ -146,6 +147,7 @@ trait CoreExports extends Literals {
   final val IpAddress: laserdisc.IpAddress.type                         = laserdisc.IpAddress
   final val Index: laserdisc.Index.type                                 = laserdisc.Index
   final val Key: laserdisc.Key.type                                     = laserdisc.Key
+  final val FiniteDouble: laserdisc.FiniteDouble.type                   = laserdisc.FiniteDouble
   final val Latitude: laserdisc.Latitude.type                           = laserdisc.Latitude
   final val Longitude: laserdisc.Longitude.type                         = laserdisc.Longitude
   final val NodeId: laserdisc.NodeId.type                               = laserdisc.NodeId

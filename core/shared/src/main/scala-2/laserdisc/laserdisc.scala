@@ -128,6 +128,8 @@ package object laserdisc {
     */
   final val AclCommandRegexWit = W("""[!-?A-~][!-~]*""")
 
+  final val FiniteDoubleMinValueWit     = W(-1.7976931348623157e308d)
+  final val FiniteDoubleMaxValueWit     = W(1.7976931348623157e308d)
   final val LatitudeMinValueWit         = W(-85.05112878d)
   final val LatitudeMaxValueWit         = W(85.05112878d)
   final val LongitudeMinValueWit        = W(-180.0d)
@@ -158,6 +160,7 @@ package object laserdisc {
   final type BlockingSecondsRef  = NonNaN And Interval.Closed[BlockingSecondsMinValueWit.T, BlockingSecondsMaxValueWit.T]
   final type ConnectionNameRef   = MatchesRegex[ConnectionNameRegexWit.T]
   final type DbIndexRef          = Interval.Closed[W.`0`.T, DbIndexMaxValueWit.T]
+  final type FiniteDoubleRef     = NonNaN And Interval.Closed[FiniteDoubleMinValueWit.T, FiniteDoubleMaxValueWit.T]
   final type GeoHashRef          = MatchesRegex[GeoHashRegexWit.T]
   final type GlobPatternRef      = ValidGlobPattern
   final type AclCommandRef       = MatchesRegex[AclCommandRegexWit.T]
@@ -196,6 +199,7 @@ package object laserdisc {
   final type BlockingSeconds       = Double Refined BlockingSecondsRef
   final type ConnectionName        = String Refined ConnectionNameRef
   final type DbIndex               = Int Refined DbIndexRef
+  final type FiniteDouble          = Double Refined FiniteDoubleRef
   final type GeoHash               = String Refined GeoHashRef
   final type GlobPattern           = String Refined GlobPatternRef
   final type AclCommand            = String Refined AclCommandRef
@@ -244,6 +248,7 @@ package object laserdisc {
   object BlockingSeconds       extends RefinedTypeOps[BlockingSeconds, Double]
   object ConnectionName        extends RefinedTypeOps[ConnectionName, String]
   object DbIndex               extends RefinedTypeOps.Numeric[DbIndex, Int]
+  object FiniteDouble          extends RefinedTypeOps.Numeric[FiniteDouble, Double]
   object GeoHash               extends RefinedTypeOps[GeoHash, String]
   object GlobPattern           extends RefinedTypeOps[GlobPattern, String]
   object AclCommand            extends RefinedTypeOps[AclCommand, String]

@@ -160,7 +160,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
   }
 
   property("The Hash protocol using hincrby roundtrips successfully given key, field and double increment") {
-    forAll { (k: Key, f: Key, nzd: NonZeroDouble, d: Double) =>
+    forAll { (k: Key, f: Key, nzd: FiniteDouble, d: Double) =>
       val protocol = hincrby(k, f, nzd)
       assertEquals(protocol.encode, Arr(Bulk("HINCRBYFLOAT"), Bulk(k), Bulk(f), Bulk(nzd)))
       assertEquals(protocol.decodeRESP2(Bulk(d)), d)

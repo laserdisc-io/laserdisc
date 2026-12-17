@@ -91,6 +91,7 @@ private[protocol] sealed trait ShowInstances {
   implicit final val connectionNameShow: Show[ConnectionName]   = Show.unsafeFromToString
   implicit final val cursorShow: Show[Cursor]                   = Show.instance(_.value)
   implicit final val dbIndexShow: Show[DbIndex]                 = Show.unsafeFromToString
+  implicit final val finiteDoubleShow: Show[FiniteDouble]       = Show.instance(d => Numbers.show(d.value))
   implicit final val globPatternShow: Show[GlobPattern]         = Show.unsafeFromToString
   implicit final val hostShow: Show[Host]                       = Show.unsafeFromToString
   implicit final val ipAddressShow: Show[IpAddress]             = Show.unsafeFromToString

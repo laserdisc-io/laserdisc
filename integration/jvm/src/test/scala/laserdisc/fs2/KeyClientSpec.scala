@@ -40,8 +40,8 @@ final class RedisKeyClientSpec extends KeyClientSpec(LiveServers.port(6379), "re
     assertEquals(send(typeof("k:a")), Some(KeyType.array))
     assertEquals(send(typeof("k:v")), Some(KeyType.other("vectorset")))
     assertEquals(send(typeof("k:none")), None)
-    assert(send(scan(0L, 10000, KeyType.array)).values.exists(_.contains(Key("k:a"))))
-    assert(send(scan(0L, 10000, KeyType.other("vectorset"))).values.exists(_.contains(Key("k:v"))))
+    assert(send(scan(Cursor.start, 10000, KeyType.array)).values.exists(_.contains(Key("k:a"))))
+    assert(send(scan(Cursor.start, 10000, KeyType.other("vectorset"))).values.exists(_.contains(Key("k:v"))))
     val _ = send(del("k:a", "k:v"))
   }
 }
@@ -153,8 +153,11 @@ abstract class KeyClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p)
     assert(!send(copy("k:l", "k:c")))
     assert(send(copy("k:l", "k:c", KeyReplace)))
     assertEquals(send(typeof("k:c")), Some(KeyType.list))
-    assert(send(scan(0L, 1000, KeyType.list)).values.exists(_.contains(Key("k:c"))))
-    assert(send(scan(0L, "k:*", 1000)).values.exists(_.contains(Key("k:c"))))
+    assert(send(scan(Cursor.start, 1000, KeyType.list)).values.exists(_.contains(Key("k:c"))))
+    assert(send(scan(Cursor.start, "k:*", 1000)).values.exists(_.contains(Key("k:c"))))
+    // a cursor above Long.MaxValue, which every server takes, as cursors are unsigned
+    val above = Cursor.from("9223372036854775808").fold(sys.error, identity)
+    send(scan(above, "k:*", 1))
     assertEquals(send(keys("k:[lc]")).toSet, Set(Key("k:l"), Key("k:c")))
 
     assertEquals(send(sort[Int]("k:l", KeySort.desc)), Seq(3, 2, 1))

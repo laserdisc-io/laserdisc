@@ -22,6 +22,8 @@
 package laserdisc
 package protocol
 
+import org.scalacheck.Prop.forAll
+
 final class ReadSpec extends BaseSpec {
   test("A Read can only be built with Read's own functions, not written by hand") {
     assertCompileErrorsContain(
@@ -50,6 +52,30 @@ final class ReadSpec extends BaseSpec {
         assert(message.length < 1100, message.length.toString)
       case other => fail(s"expected a read error, got $other")
     }
+  }
+
+  test("A cursor is read over the whole unsigned 64-bit range, and nothing else is") {
+    val read = Read[Bulk, Cursor]
+    assertEquals(read.read(Bulk("0")), Cursor.start)
+    assertEquals(read.read(Bulk("9223372036854775808")).map(_.value), "9223372036854775808")
+    assertEquals(read.read(Bulk("18446744073709551615")).map(_.value), "18446744073709551615")
+    List("18446744073709551616", "-1", "+1", "", " 1", "1a").foreach { text =>
+      assert(read.read(Bulk(text)).isLeft, text)
+      assert(Cursor.from(text).isLeft, text)
+    }
+  }
+
+  test("A cursor is shown and sent unsigned, and the same cursor is equal however it's written") {
+    val last = Cursor.from("18446744073709551615").fold(sys.error, identity)
+    assertEquals(last.toString, "Cursor(18446744073709551615)")
+    assertEquals(Bulk(last), Bulk("18446744073709551615"))
+    assertEquals(Cursor.from("007"), cursor(7L))
+    assert(Cursor.start.isStart)
+    assert(!last.isStart)
+  }
+
+  property("A cursor's value reads back as the same cursor") {
+    forAll((c: Cursor) => assertEquals(Cursor.from(c.value), c))
   }
 
   test("A name is read as a Key only when it's valid UTF-8, so that two names can't be read as the same Key") {

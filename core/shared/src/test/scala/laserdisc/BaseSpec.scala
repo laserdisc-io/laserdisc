@@ -35,6 +35,9 @@ abstract class BaseSpec extends ScalaCheckSuite with ScalaCheckSettings with Bas
   protected final type EmptyString = TestTypes.EmptyString
   protected final val EmptyString: EmptyString = TestTypes.EmptyString
 
+  // the cursor whose 64 bits are those of l, read as unsigned
+  protected final def cursor(l: Long): Cursor = Cursor.from(java.lang.Long.toUnsignedString(l)).fold(sys.error, identity)
+
   private final val dashChar: Char     = 0x002d.toChar
   private final val dashString: String = dashChar.toString
   private final val dotString: String  = 0x002e.toChar.toString
@@ -177,10 +180,12 @@ abstract class BaseSpec extends ScalaCheckSuite with ScalaCheckSettings with Bas
   implicit final val nonZeroDoubleArb: Arbitrary[NonZeroDouble] = Arbitrary(nonZeroDoubleGen.map(NonZeroDouble.unsafeFrom))
   implicit final val nonZeroIntArb: Arbitrary[NonZeroInt]       = Arbitrary(nonZeroIntGen.map(NonZeroInt.unsafeFrom))
   implicit final val nonZeroLongArb: Arbitrary[NonZeroLong]     = Arbitrary(nonZeroLongGen.map(NonZeroLong.unsafeFrom))
-  implicit final val scanKeyArb: Arbitrary[Scan[Key]]           =
-    Arbitrary(nonNegLongArb.arbitrary.flatMap(l => option(listOf(keyArb.arbitrary)).map(Scan(l, _))))
+  // any 64 bits, as a cursor is unsigned: half of them are above Long.MaxValue
+  implicit final val cursorArb: Arbitrary[Cursor]     = Arbitrary(Arbitrary.arbitrary[Long].map(cursor))
+  implicit final val scanKeyArb: Arbitrary[Scan[Key]] =
+    Arbitrary(cursorArb.arbitrary.flatMap(c => option(listOf(keyArb.arbitrary)).map(Scan(c, _))))
   implicit final val scanKVArb: Arbitrary[ScanKV] =
-    Arbitrary(nonNegLongArb.arbitrary.flatMap(l => option(listOf(kvArb[String].arbitrary)).map(ScanKV(l, _))))
+    Arbitrary(cursorArb.arbitrary.flatMap(c => option(listOf(kvArb[String].arbitrary)).map(ScanKV(c, _))))
   implicit final val slotArb: Arbitrary[Slot]                   = Arbitrary(slotGen)
   implicit final val twoOrMoreKeysArb: Arbitrary[TwoOrMoreKeys] = Arbitrary(twoOrMore(keyArb.arbitrary).map(TwoOrMoreKeys.unsafeFrom))
   implicit final val twoOrMoreWeightedKeysArb: Arbitrary[TwoOrMoreWeightedKeys] = Arbitrary(

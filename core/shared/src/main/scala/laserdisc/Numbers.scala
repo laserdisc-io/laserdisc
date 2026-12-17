@@ -43,6 +43,13 @@ private[laserdisc] object Numbers {
       try Some(j.Integer.parseInt(s))
       catch { case _: NumberFormatException => None }
 
+  // digits only, up to 18446744073709551615, as the bits of a Long
+  final def toUnsignedLong(s: String): Option[Long] =
+    if (!isInteger(s) || s.startsWith("-")) None
+    else
+      try Some(j.Long.parseUnsignedLong(s))
+      catch { case _: NumberFormatException => None }
+
   final def toLong(s: String): Option[Long] =
     if (!isInteger(s)) None
     else

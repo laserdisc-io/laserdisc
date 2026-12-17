@@ -401,20 +401,20 @@ trait KeyBaseP extends KeySortGetReplies {
   ): Single[OK] =
     Protocol("RESTORE", key *: ttl *: serializedValue *: mode.params *: eviction.params *: EmptyTuple).as[Str, OK]
 
-  final def scan(cursor: NonNegLong): Single[Scan[Key]]                       = Protocol("SCAN", cursor).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def scan(cursor: NonNegLong, pattern: GlobPattern): Single[Scan[Key]] =
+  final def scan(cursor: Cursor): Single[Scan[Key]]                       = Protocol("SCAN", cursor).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
+  final def scan(cursor: Cursor, pattern: GlobPattern): Single[Scan[Key]] =
     Protocol("SCAN", cursor *: "MATCH" *: pattern *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def scan(cursor: NonNegLong, count: PosInt): Single[Scan[Key]] =
+  final def scan(cursor: Cursor, count: PosInt): Single[Scan[Key]] =
     Protocol("SCAN", cursor *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def scan(cursor: NonNegLong, pattern: GlobPattern, count: PosInt): Single[Scan[Key]] =
+  final def scan(cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[Scan[Key]] =
     Protocol("SCAN", cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def scan(cursor: NonNegLong, keyType: KeyType): Single[Scan[Key]] =
+  final def scan(cursor: Cursor, keyType: KeyType): Single[Scan[Key]] =
     Protocol("SCAN", cursor *: "TYPE" *: keyType *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def scan(cursor: NonNegLong, pattern: GlobPattern, keyType: KeyType): Single[Scan[Key]] =
+  final def scan(cursor: Cursor, pattern: GlobPattern, keyType: KeyType): Single[Scan[Key]] =
     Protocol("SCAN", cursor *: "MATCH" *: pattern *: "TYPE" *: keyType *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def scan(cursor: NonNegLong, count: PosInt, keyType: KeyType): Single[Scan[Key]] =
+  final def scan(cursor: Cursor, count: PosInt, keyType: KeyType): Single[Scan[Key]] =
     Protocol("SCAN", cursor *: "COUNT" *: count *: "TYPE" *: keyType *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def scan(cursor: NonNegLong, pattern: GlobPattern, count: PosInt, keyType: KeyType): Single[Scan[Key]] =
+  final def scan(cursor: Cursor, pattern: GlobPattern, count: PosInt, keyType: KeyType): Single[Scan[Key]] =
     Protocol("SCAN", cursor *: "MATCH" *: pattern *: "COUNT" *: count *: "TYPE" *: keyType *: EmptyTuple)
       .as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
 

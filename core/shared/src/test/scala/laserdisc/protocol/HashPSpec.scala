@@ -224,7 +224,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
   }
 
   property("The Hash protocol using hscan roundtrips successfully given key and cursor") {
-    forAll { (k: Key, nnl: NonNegLong, skv: ScanKV) =>
+    forAll { (k: Key, nnl: Cursor, skv: ScanKV) =>
       val protocol = hscan(k, nnl)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl)))
       assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
@@ -232,7 +232,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
   }
 
   property("The Hash protocol using hscan roundtrips successfully given key, cursor and glob pattern") {
-    forAll { (k: Key, nnl: NonNegLong, g: GlobPattern, skv: ScanKV) =>
+    forAll { (k: Key, nnl: Cursor, g: GlobPattern, skv: ScanKV) =>
       val protocol = hscan(k, nnl, g)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl), Bulk("MATCH"), Bulk(g)))
       assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
@@ -240,7 +240,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
   }
 
   property("The Hash protocol using hscan roundtrips successfully given key, cursor and count") {
-    forAll { (k: Key, nnl: NonNegLong, pi: PosInt, skv: ScanKV) =>
+    forAll { (k: Key, nnl: Cursor, pi: PosInt, skv: ScanKV) =>
       val protocol = hscan(k, nnl, pi)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl), Bulk("COUNT"), Bulk(pi)))
       assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
@@ -248,7 +248,7 @@ abstract class HashPSpec extends BaseSpec with HashP {
   }
 
   property("The Hash protocol using hscan roundtrips successfully given key, cursor, glob pattern and count") {
-    forAll { (k: Key, nnl: NonNegLong, g: GlobPattern, pi: PosInt, skv: ScanKV) =>
+    forAll { (k: Key, nnl: Cursor, g: GlobPattern, pi: PosInt, skv: ScanKV) =>
       val protocol = hscan(k, nnl, g, pi)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl), Bulk("MATCH"), Bulk(g), Bulk("COUNT"), Bulk(pi)))
       assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
@@ -361,10 +361,10 @@ abstract class HashPSpec extends BaseSpec with HashP {
   }
 
   property("The Hash protocol using hscannovalues reads only fields") {
-    forAll { (k: Key, c: NonNegLong, fs: List[Key]) =>
+    forAll { (k: Key, c: Cursor, fs: List[Key]) =>
       val protocol = hscannovalues(k, c)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(c), Bulk("NOVALUES")))
-      assertEquals(protocol.decodeRESP2(Arr(Bulk(0L), Arr(fs.map(Bulk(_))))), Scan(NonNegLong(0L), Some(fs)))
+      assertEquals(protocol.decodeRESP2(Arr(Bulk(0L), Arr(fs.map(Bulk(_))))), Scan(Cursor.start, Some(fs)))
     }
   }
 
@@ -391,9 +391,9 @@ abstract class HashPSpec extends BaseSpec with HashP {
   }
 
   test("The Hash protocol using hscannovalues sends each of its options") {
-    val (k, c, g, n) = (Key("k"), NonNegLong(5L), GlobPattern("a*"), PosInt(2))
+    val (k, c, g, n) = (Key("k"), cursor(5L), GlobPattern("a*"), PosInt(2))
     val reply        = Arr(Bulk("0"), Arr(Bulk("a")))
-    val scan         = Scan(NonNegLong(0L), Some(Seq(Key("a"))))
+    val scan         = Scan(Cursor.start, Some(Seq(Key("a"))))
 
     assertEquals(hscannovalues(k, c, g).encode, bulks("HSCAN", "k", "5", "MATCH", "a*", "NOVALUES"))
     assertEquals(hscannovalues(k, c, n).encode, bulks("HSCAN", "k", "5", "COUNT", "2", "NOVALUES"))

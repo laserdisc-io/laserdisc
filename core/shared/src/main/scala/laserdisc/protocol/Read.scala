@@ -279,7 +279,10 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
   implicit final val bulk2ValidDoubleRead: Read[Bulk, ValidDouble] = instancePF("Bulk(ValidDouble)") {
     case Bulk(ToDouble(ValidDouble(d))) => d
   }
-  implicit final val bulk2NonNegIntRead: Read[Bulk, NonNegInt]   = instancePF("Bulk(NonNegInt)") { case Bulk(ToInt(NonNegInt(i))) => i }
+  implicit final val bulk2NonNegIntRead: Read[Bulk, NonNegInt] = instancePF("Bulk(NonNegInt)") { case Bulk(ToInt(NonNegInt(i))) => i }
+  implicit final val bulk2CursorRead: Read[Bulk, Cursor]       = instance { bulk =>
+    Cursor.from(bulk.value).leftMap(error => RESPDecErr(s"Read Error: $error"))
+  }
   implicit final val bulk2NonNegLongRead: Read[Bulk, NonNegLong] = instancePF("Bulk(NonNegLong)") { case Bulk(ToLong(NonNegLong(l))) => l }
   implicit final val bulk2NonNegDoubleRead: Read[Bulk, NonNegDouble] = instancePF("Bulk(NonNegDouble)") {
     case Bulk(ToDouble(NonNegDouble(d))) => d
@@ -348,7 +351,7 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
 
   // a cursor, then the values, if any
   implicit final def arrAsTuple2Scan[E, A](
-      implicit R: TupleRead[Bulk *: OrNilArr[E] *: EmptyTuple, NonNegLong *: Option[Seq[A]] *: EmptyTuple]
+      implicit R: TupleRead[Bulk *: OrNilArr[E] *: EmptyTuple, Cursor *: Option[Seq[A]] *: EmptyTuple]
   ): Read[Arr.AsTuple[Bulk *: OrNilArr[E] *: EmptyTuple], Scan[A]] = instance { arr =>
     TupleRead.read(R, "Arr.AsTuple")(arr.elements).map { case cursor *: values *: _ => Scan(cursor, values) }
   }

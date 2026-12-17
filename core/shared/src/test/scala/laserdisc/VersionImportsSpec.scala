@@ -189,17 +189,17 @@ final class VersionImportsSpec extends BaseSpec {
 
     {
       import laserdisc.valkey_8_0.*
-      assertEquals(zscannoscores[String]("a", 0L, 10).frames, frame("ZSCAN", "a", "0", "COUNT", "10", "NOSCORES"))
+      assertEquals(zscannoscores[String]("a", Cursor.start, 10).frames, frame("ZSCAN", "a", "0", "COUNT", "10", "NOSCORES"))
     }
     {
       import laserdisc.valkey_7_2.*
-      assertEquals(zscan[String]("a", 0L).frames, frame("ZSCAN", "a", "0"))
-      assert(compileErrors("""zscannoscores[String]("a", 0L)""").nonEmpty)
+      assertEquals(zscan[String]("a", Cursor.start).frames, frame("ZSCAN", "a", "0"))
+      assert(compileErrors("""zscannoscores[String]("a", Cursor.start)""").nonEmpty)
     }
     {
       import laserdisc.redis_8_10.*
-      assertEquals(zscan[String]("a", 0L).frames, frame("ZSCAN", "a", "0"))
-      assert(compileErrors("""zscannoscores[String]("a", 0L)""").nonEmpty)
+      assertEquals(zscan[String]("a", Cursor.start).frames, frame("ZSCAN", "a", "0"))
+      assert(compileErrors("""zscannoscores[String]("a", Cursor.start)""").nonEmpty)
     }
   }
 
@@ -208,7 +208,7 @@ final class VersionImportsSpec extends BaseSpec {
     import laserdisc.literals.*
 
     val a = OneOrMoreKeys.unsafeFrom(List(Key("a")))
-    assertEquals(valkey_9_1.zscannoscores[String]("a", 0L).frames, frame("ZSCAN", "a", "0", "NOSCORES"))
+    assertEquals(valkey_9_1.zscannoscores[String]("a", Cursor.start).frames, frame("ZSCAN", "a", "0", "NOSCORES"))
     assertEquals(zrevrankwithscore("a", "m").frames, frame("ZREVRANK", "a", "m", "WITHSCORE"))
     assertEquals(blocking.bzmpop[String](a, sortedsettypes.pop.min, 1.0).frames, frame("BZMPOP", "1", "1", "a", "MIN"))
     assertEquals(blocking.blpop[String](a, 1.0).frames, frame("BLPOP", "a", "1"))
@@ -374,7 +374,7 @@ final class VersionImportsSpec extends BaseSpec {
     import keytypes.*
 
     assertEquals(copy("a", "b", KeyReplace).frames, frame("COPY", "a", "b", "REPLACE"))
-    assertEquals(scan(0L, KeyType.zset).frames, frame("SCAN", "0", "TYPE", "zset"))
+    assertEquals(scan(Cursor.start, KeyType.zset).frames, frame("SCAN", "0", "TYPE", "zset"))
     assertEquals(sort[String]("a", KeySort.alpha, KeySortGet("#")).frames, frame("SORT", "a", "ALPHA", "GET", "#"))
     assert(compileErrors("""expire("a", 10, KeyExpireCondition.nx)""").nonEmpty)
     assert(compileErrors("""expiretime("a")""").nonEmpty)
@@ -407,7 +407,7 @@ final class VersionImportsSpec extends BaseSpec {
     assertEquals(hrandfields("a", 2).frames, frame("HRANDFIELD", "a", "2"))
     assertEquals(hset("a", OneOrMore.unsafeFrom(List(Key("f") -> 1))).frames, frame("HSET", "a", "f", "1"))
     assert(compileErrors("""httl("a", OneOrMoreKeys.unsafeFrom(List(Key("f"))))""").nonEmpty)
-    assert(compileErrors("""hscannovalues("a", 0L)""").nonEmpty)
+    assert(compileErrors("""hscannovalues("a", Cursor.start)""").nonEmpty)
   }
 
   test("redis_7_4 has field expiry and HSCAN with NOVALUES, but not HGETEX, HSETEX or HGETDEL") {
@@ -417,7 +417,7 @@ final class VersionImportsSpec extends BaseSpec {
 
     val fs = OneOrMoreKeys.unsafeFrom(List(Key("f")))
     assertEquals(hexpire("a", 10L, HashExpireCondition.nx, fs).frames, frame("HEXPIRE", "a", "10", "NX", "FIELDS", "1", "f"))
-    assertEquals(hscannovalues("a", 0L).frames, frame("HSCAN", "a", "0", "NOVALUES"))
+    assertEquals(hscannovalues("a", Cursor.start).frames, frame("HSCAN", "a", "0", "NOVALUES"))
     assert(compileErrors("""hgetex[Int]("a", fs)""").nonEmpty)
     assert(compileErrors("""hgetdel[Int]("a", fs)""").nonEmpty)
   }
@@ -1728,7 +1728,7 @@ final class VersionImportsSpec extends BaseSpec {
     val array = laserdisc.redis_8_8.keytypes.KeyType.array
     assertEquals(laserdisc.redis_6_2.typeof("k").decodeRESP2(Str("array")), Some(laserdisc.redis_6_2.keytypes.KeyType.other("array")))
     assertEquals(laserdisc.redis_8_8.typeof("k").decodeRESP2(Str("array")), Some(array))
-    assertEquals(laserdisc.redis_8_8.scan(0L, array).frames, frame("SCAN", "0", "TYPE", "array"))
+    assertEquals(laserdisc.redis_8_8.scan(Cursor.start, array).frames, frame("SCAN", "0", "TYPE", "array"))
     laserdisc.redis_6_2.typeof("k").decodeRESP2(Str("array")) match {
       case Right(Some(laserdisc.redis_6_2.keytypes.KeyType.other(name))) => assertEquals(name, Key("array"))
       case other                                                         => fail(s"expected other, was $other")

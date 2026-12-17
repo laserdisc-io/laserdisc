@@ -100,7 +100,7 @@ abstract class HashClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
     assert(send(hsetex("h:e", HashFieldsCondition.fxx, stringtypes.expiry.keepTtl, fvs)))
     assertEquals(send(hgetdel[Int]("h:e", OneOrMoreKeys.unsafeFrom(List(Key("a"), Key("zz"))))), Seq(Some(9), None))
     assertEquals(send(hlen("h:e")).value, 1)
-    assertEquals(send(hscannovalues("h:e", 0L)).values, Some(Seq(Key("b"))))
+    assertEquals(send(hscannovalues("h:e", Cursor.start)).values, Some(Seq(Key("b"))))
   }
 
   test(s"a $dest client sets several fields at once and picks random fields") {

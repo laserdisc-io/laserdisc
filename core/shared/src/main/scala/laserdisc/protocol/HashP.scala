@@ -257,13 +257,13 @@ trait HashBaseP extends Features {
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(Key, A)]]
       .whenRESP3[Arr.Of[Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]]]
 
-  final def hscan(key: Key, cursor: NonNegLong): Single[ScanKV] =
+  final def hscan(key: Key, cursor: Cursor): Single[ScanKV] =
     Protocol("HSCAN", key *: cursor *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
-  final def hscan(key: Key, cursor: NonNegLong, pattern: GlobPattern): Single[ScanKV] =
+  final def hscan(key: Key, cursor: Cursor, pattern: GlobPattern): Single[ScanKV] =
     Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
-  final def hscan(key: Key, cursor: NonNegLong, count: PosInt): Single[ScanKV] =
+  final def hscan(key: Key, cursor: Cursor, count: PosInt): Single[ScanKV] =
     Protocol("HSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
-  final def hscan(key: Key, cursor: NonNegLong, pattern: GlobPattern, count: PosInt): Single[ScanKV] =
+  final def hscan(key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[ScanKV] =
     Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
 
   /** HSCAN from cursor 0 until the server is done, as a [[Loop]]. A field may come more than once */
@@ -295,13 +295,13 @@ trait HashBaseP extends Features {
 trait HashScanNoValuesP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("HSCAN: NOVALUES")
 
-  final def hscannovalues(key: Key, cursor: NonNegLong): Single[Scan[Key]] =
+  final def hscannovalues(key: Key, cursor: Cursor): Single[Scan[Key]] =
     Protocol("HSCAN", key *: cursor *: "NOVALUES" *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def hscannovalues(key: Key, cursor: NonNegLong, pattern: GlobPattern): Single[Scan[Key]] =
+  final def hscannovalues(key: Key, cursor: Cursor, pattern: GlobPattern): Single[Scan[Key]] =
     Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: "NOVALUES" *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def hscannovalues(key: Key, cursor: NonNegLong, count: PosInt): Single[Scan[Key]] =
+  final def hscannovalues(key: Key, cursor: Cursor, count: PosInt): Single[Scan[Key]] =
     Protocol("HSCAN", key *: cursor *: "COUNT" *: count *: "NOVALUES" *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def hscannovalues(key: Key, cursor: NonNegLong, pattern: GlobPattern, count: PosInt): Single[Scan[Key]] =
+  final def hscannovalues(key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[Scan[Key]] =
     Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: "NOVALUES" *: EmptyTuple)
       .as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
 

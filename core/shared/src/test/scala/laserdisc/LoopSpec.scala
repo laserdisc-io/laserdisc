@@ -40,6 +40,12 @@ final class LoopSpec extends BaseSpec {
     assertEquals(client.timeouts, List(20.seconds, 20.seconds))
   }
 
+  test("A cursor loop goes on with a cursor above Long.MaxValue, as cursors are unsigned") {
+    val client = new Scripted(Arr(Bulk("18446744073709551615"), bulks("a")), Arr(Bulk("0"), bulks("b")))
+    assertEquals(client.stream(redis_8_10.scanAll), List(Key("a"), Key("b")) -> None)
+    assertEquals(client.commands, List(bulks("SCAN", "0"), bulks("SCAN", "18446744073709551615")))
+  }
+
   test("A loop stops at the first failed reply") {
     val client = new Scripted(Arr(Bulk("5"), bulks("a")), Err("ERR no"))
     assertEquals(client.stream(redis_8_10.scanAll), List(Key("a")) -> Some(Err("ERR no")))

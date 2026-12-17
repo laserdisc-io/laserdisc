@@ -81,6 +81,7 @@ trait CoreExports extends Literals {
   final type KV[A]             = laserdisc.KV[A]
   final type Scan[A]           = laserdisc.Scan[A]
   final type ScanKV            = laserdisc.ScanKV
+  final type Cursor            = laserdisc.Cursor
   final type Time              = laserdisc.Time
   final type Direction         = laserdisc.Direction
   final val Protocols: laserdisc.Protocols.type = laserdisc.Protocols
@@ -88,6 +89,7 @@ trait CoreExports extends Literals {
   final val KV: laserdisc.KV.type               = laserdisc.KV
   final val Scan: laserdisc.Scan.type           = laserdisc.Scan
   final val ScanKV: laserdisc.ScanKV.type       = laserdisc.ScanKV
+  final val Cursor: laserdisc.Cursor.type       = laserdisc.Cursor
   final val Time: laserdisc.Time.type           = laserdisc.Time
   final val Direction: laserdisc.Direction.type = laserdisc.Direction
 

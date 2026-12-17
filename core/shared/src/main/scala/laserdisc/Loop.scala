@@ -43,9 +43,9 @@ object Loop {
   }
 
   // SCAN and the like: from cursor 0 until the server replies with cursor 0 again
-  private[laserdisc] def cursor[A, R](command: NonNegLong => Protocol[R])(read: R => (NonNegLong, Seq[A])): Loop[A] =
-    Loop(NonNegLong.unsafeFrom(0L))(command) { (_, reply) =>
+  private[laserdisc] def cursor[A, R](command: Cursor => Protocol[R])(read: R => (Cursor, Seq[A])): Loop[A] =
+    Loop(Cursor.start)(command) { (_, reply) =>
       val (cursor, values) = read(reply)
-      values -> (if (cursor.value == 0L) None else Some(cursor))
+      values -> (if (cursor.isStart) None else Some(cursor))
     }
 }

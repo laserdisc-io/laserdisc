@@ -1,8 +1,28 @@
-# Upgrading from 0.7
+# Upgrading
+
+## From 0.8
+
+### Scan cursors
+
+`SCAN`, `HSCAN`, `SSCAN`, `ZSCAN` and Dragonfly's `RM` take and give a
+`Cursor`, as cursors go up to 18446744073709551615, past a `Long`:
+
+```scala
+// 0.8
+scan(0L).flatMap(page => scan(page.cursor))
+
+// 0.9
+scan(Cursor.start).flatMap(page => scan(page.cursor))
+```
+
+To keep a cursor for later, store its `value`, and read it back with
+`Cursor.from`. The loops, like `scanAll`, don't change.
+
+## From 0.7
 
 LaserDisc 0.8 needs Java 17 or newer.
 
-## Imports
+### Imports
 
 One import now gives the commands, their types, checked literals and the
 client. Pick your server's version, or the oldest one you run:
@@ -38,7 +58,7 @@ too:
 Using only `laserdisc-core`? The version imports come with `laserdisc-fs2`.
 Make your own as shown in [Getting started](getting-started.md).
 
-## Commands
+### Commands
 
 Most commands are unchanged. These differ:
 
@@ -61,14 +81,14 @@ Most commands are unchanged. These differ:
 - In `Protocol(...)`, `asC`, `opt` and `using` are gone. Use `as`, as in
   [Commands of your own](commands.md#commands-of-your-own).
 
-## Types
+### Types
 
 - `Port` is now 1 to 65535, and `DbIndex` any number from 0.
 - `ConnectionName` takes printable ASCII only.
 - The aliases `|`, `==>` and `Protocol.Aux` are gone: use `Either`, `Read` and
   `Protocol`.
 
-## The client
+### The client
 
 `RedisClient[IO].to(host, port)` works as before.
 
@@ -87,7 +107,7 @@ Errors you may match on:
 
 See [Errors](client.md#errors) for the rest.
 
-## circe
+### circe
 
 Types with an `Encoder` and a `Decoder` are no longer stored as JSON on their
 own. Store a `Json`, or choose the types to store as JSON:
@@ -99,7 +119,7 @@ implicit val userRead: Read[Bulk, User] = readAsJson[User]
 
 See [JSON with circe](circe.md).
 
-## The command line
+### The command line
 
 The prompt takes Redis commands, as `redis-cli` does, instead of Scala code.
 See [Command line](cli.md).

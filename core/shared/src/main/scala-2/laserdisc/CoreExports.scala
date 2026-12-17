@@ -98,6 +98,7 @@ trait CoreExports extends Literals {
   final type BlockingSeconds       = laserdisc.BlockingSeconds
   final type ConnectionName        = laserdisc.ConnectionName
   final type DbIndex               = laserdisc.DbIndex
+  final type Decrement             = laserdisc.Decrement
   final type GeoHash               = laserdisc.GeoHash
   final type GlobPattern           = laserdisc.GlobPattern
   final type AclCommand            = laserdisc.AclCommand
@@ -139,6 +140,7 @@ trait CoreExports extends Literals {
   final val BlockingSeconds: laserdisc.BlockingSeconds.type             = laserdisc.BlockingSeconds
   final val ConnectionName: laserdisc.ConnectionName.type               = laserdisc.ConnectionName
   final val DbIndex: laserdisc.DbIndex.type                             = laserdisc.DbIndex
+  final val Decrement: laserdisc.Decrement.type                         = laserdisc.Decrement
   final val GeoHash: laserdisc.GeoHash.type                             = laserdisc.GeoHash
   final val GlobPattern: laserdisc.GlobPattern.type                     = laserdisc.GlobPattern
   final val AclCommand: laserdisc.AclCommand.type                       = laserdisc.AclCommand

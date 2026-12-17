@@ -101,6 +101,8 @@ final val BlockingSecondsMaxValueWit = new Witness(4294967.0d)
 /** A connection's name, or its library's name or version: printable ASCII without spaces, as the server refuses anything else */
 final val ConnectionNameRegexWit = new Witness("[!-~]+")
 final val DbIndexMaxValueWit     = new Witness(2147483647)
+final val DecrementMinValueWit   = new Witness(-9223372036854775807L)
+final val DecrementMaxValueWit   = new Witness(9223372036854775807L)
 final val GeoHashRegexWit        = new Witness("[a-z0-9]{11}")
 
 /** A command for the ACL rules that allow or deny one: a name like `get`, or `client|kill` for a subcommand, in printable ASCII without
@@ -139,9 +141,12 @@ final type AccessFrequencyRef = Interval.Closed[0, AccessFrequencyMaxValueWit.T]
 /** Seconds a blocking command waits, never forever, as 0 would. Not below 2ms, as KeyDB and Dragonfly wait forever on less, nor above what
   * Dragonfly takes
   */
-final type BlockingSecondsRef  = ValidDoubleRef & Interval.Closed[BlockingSecondsMinValueWit.T, BlockingSecondsMaxValueWit.T]
-final type ConnectionNameRef   = Match[ConnectionNameRegexWit.T]
-final type DbIndexRef          = Interval.Closed[0, DbIndexMaxValueWit.T]
+final type BlockingSecondsRef = ValidDoubleRef & Interval.Closed[BlockingSecondsMinValueWit.T, BlockingSecondsMaxValueWit.T]
+final type ConnectionNameRef  = Match[ConnectionNameRegexWit.T]
+final type DbIndexRef         = Interval.Closed[0, DbIndexMaxValueWit.T]
+
+/** What DECRBY subtracts: any Long but Long.MinValue, whose negation overflows, which servers refuse, or KeyDB gets wrong */
+final type DecrementRef        = Interval.Closed[DecrementMinValueWit.T, DecrementMaxValueWit.T]
 final type FiniteDoubleRef     = Interval.Closed[FiniteDoubleMinValueWit.T, FiniteDoubleMaxValueWit.T]
 final type GeoHashRef          = Match[GeoHashRegexWit.T]
 final type GlobPatternRef      = ValidGlobPattern
@@ -180,6 +185,7 @@ final type AccessFrequency       = AccessFrequency.T
 final type BlockingSeconds       = BlockingSeconds.T
 final type ConnectionName        = ConnectionName.T
 final type DbIndex               = DbIndex.T
+final type Decrement             = Decrement.T
 final type FiniteDouble          = FiniteDouble.T
 final type GeoHash               = GeoHash.T
 final type GlobPattern           = GlobPattern.T
@@ -229,6 +235,7 @@ object AccessFrequency       extends RefinedTypeOps[Int, AccessFrequencyRef]
 object BlockingSeconds       extends RefinedTypeOps[Double, BlockingSecondsRef]
 object ConnectionName        extends RefinedTypeOps[String, ConnectionNameRef]
 object DbIndex               extends RefinedTypeOps[Int, DbIndexRef]
+object Decrement             extends RefinedTypeOps[Long, DecrementRef]
 object FiniteDouble          extends RefinedTypeOps[Double, FiniteDoubleRef]
 object GeoHash               extends RefinedTypeOps[String, GeoHashRef]
 object GlobPattern           extends RefinedTypeOps[String, GlobPatternRef]

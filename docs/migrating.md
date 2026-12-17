@@ -32,6 +32,22 @@ incrbyfloat("price", NonZeroDouble.unsafeFrom(change))
 incrbyfloat("price", FiniteDouble.unsafeFrom(change))
 ```
 
+### Whole-number increments
+
+`incrby`, and `hincrby` with a whole number, take any `Long`, negatives and 0
+included. `decrby` takes a `Decrement`: any `Long` but `Long.MinValue`, which
+can't be subtracted without overflowing.
+
+```scala
+// 0.8
+incrby[Long]("stock", PosLong.unsafeFrom(n))
+decrby[Long]("stock", PosLong.unsafeFrom(n))
+
+// 0.9
+incrby[Long]("stock", n)
+decrby[Long]("stock", Decrement.unsafeFrom(n))
+```
+
 ## From 0.7
 
 LaserDisc 0.8 needs Java 17 or newer.

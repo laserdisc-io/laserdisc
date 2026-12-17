@@ -379,8 +379,7 @@ trait StringBaseP extends Features {
 
   final def decr[A: Read[Num, _]](key: Key): Single[A] = Protocol("DECR", key).as[Num, A]
 
-  // TODO verify ok to limit DECRBY to only positive values, REDIS happily accepts 0 and negatives and x + (-decrement)
-  final def decrby[A: Read[Num, _]](key: Key, decrement: PosLong): Single[A] =
+  final def decrby[A: Read[Num, _]](key: Key, decrement: Decrement): Single[A] =
     Protocol("DECRBY", key *: decrement *: EmptyTuple).as[Num, A]
 
   final def get[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
@@ -404,8 +403,7 @@ trait StringBaseP extends Features {
 
   final def incr[A: Read[Num, _]](key: Key): Single[A] = Protocol("INCR", key).as[Num, A]
 
-  // TODO verify ok to limit INCRBY to only positive values, REDIS happily accepts 0 and negatives
-  final def incrby[A: Read[Num, _]](key: Key, increment: PosLong): Single[A] =
+  final def incrby[A: Read[Num, _]](key: Key, increment: Long): Single[A] =
     Protocol("INCRBY", key *: increment *: EmptyTuple).as[Num, A]
 
   // Dragonfly replies with a double under RESP3

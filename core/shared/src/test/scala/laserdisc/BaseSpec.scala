@@ -178,6 +178,7 @@ abstract class BaseSpec extends ScalaCheckSuite with ScalaCheckSettings with Bas
   implicit final val nonNegDoubleArb: Arbitrary[NonNegDouble]   = Arbitrary(nonNegDoubleGen.map(NonNegDouble.unsafeFrom))
   implicit final val nonNegIntArb: Arbitrary[NonNegInt]         = Arbitrary(nonNegIntGen.map(NonNegInt.unsafeFrom))
   implicit final val nonNegLongArb: Arbitrary[NonNegLong]       = Arbitrary(nonNegLongGen.map(NonNegLong.unsafeFrom))
+  implicit final val decrementArb: Arbitrary[Decrement]         = Arbitrary(chooseNum(LMin + 1L, LMax).map(Decrement.unsafeFrom))
   implicit final val finiteDoubleArb: Arbitrary[FiniteDouble]   = Arbitrary(finiteDoubleGen.map(FiniteDouble.unsafeFrom))
   implicit final val nonZeroDoubleArb: Arbitrary[NonZeroDouble] = Arbitrary(nonZeroDoubleGen.map(NonZeroDouble.unsafeFrom))
   implicit final val nonZeroIntArb: Arbitrary[NonZeroInt]       = Arbitrary(nonZeroIntGen.map(NonZeroInt.unsafeFrom))

@@ -225,7 +225,7 @@ trait HashBaseP extends Features {
   final def hgetall[A: Read[Arr.OfPairs[Bulk, Bulk], _]: Read[Dict.Of[Bulk, Bulk], _]](key: Key): Single[A] =
     Protocol("HGETALL", key).as[Arr.OfPairs[Bulk, Bulk], A].whenRESP3[Dict.Of[Bulk, Bulk]]
 
-  final def hincrby(key: Key, field: Key, increment: NonZeroLong): Single[Long] =
+  final def hincrby(key: Key, field: Key, increment: Long): Single[Long] =
     Protocol("HINCRBY", key *: field *: increment *: EmptyTuple).as[Num, Long]
   // Dragonfly replies with a double under RESP3
   def hincrby(key: Key, field: Key, increment: FiniteDouble): Single[Double] =

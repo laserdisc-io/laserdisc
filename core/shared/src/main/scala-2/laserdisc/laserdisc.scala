@@ -121,6 +121,8 @@ package object laserdisc {
   /** A connection's name, or its library's name or version: printable ASCII without spaces, as the server refuses anything else */
   final val ConnectionNameRegexWit = W("[!-~]+")
   final val DbIndexMaxValueWit     = W(2147483647)
+  final val DecrementMinValueWit   = W(-9223372036854775807L)
+  final val DecrementMaxValueWit   = W(9223372036854775807L)
   final val GeoHashRegexWit        = W("[a-z0-9]{11}")
 
   /** A command for the ACL rules that allow or deny one: a name like `get`, or `client|kill` for a subcommand, in printable ASCII without
@@ -157,9 +159,12 @@ package object laserdisc {
   /** Seconds a blocking command waits, never forever, as 0 would. Not below 2ms, as KeyDB and Dragonfly wait forever on less, nor above
     * what Dragonfly takes
     */
-  final type BlockingSecondsRef  = NonNaN And Interval.Closed[BlockingSecondsMinValueWit.T, BlockingSecondsMaxValueWit.T]
-  final type ConnectionNameRef   = MatchesRegex[ConnectionNameRegexWit.T]
-  final type DbIndexRef          = Interval.Closed[W.`0`.T, DbIndexMaxValueWit.T]
+  final type BlockingSecondsRef = NonNaN And Interval.Closed[BlockingSecondsMinValueWit.T, BlockingSecondsMaxValueWit.T]
+  final type ConnectionNameRef  = MatchesRegex[ConnectionNameRegexWit.T]
+  final type DbIndexRef         = Interval.Closed[W.`0`.T, DbIndexMaxValueWit.T]
+
+  /** What DECRBY subtracts: any Long but Long.MinValue, whose negation overflows, which servers refuse, or KeyDB gets wrong */
+  final type DecrementRef        = Interval.Closed[DecrementMinValueWit.T, DecrementMaxValueWit.T]
   final type FiniteDoubleRef     = NonNaN And Interval.Closed[FiniteDoubleMinValueWit.T, FiniteDoubleMaxValueWit.T]
   final type GeoHashRef          = MatchesRegex[GeoHashRegexWit.T]
   final type GlobPatternRef      = ValidGlobPattern
@@ -199,6 +204,7 @@ package object laserdisc {
   final type BlockingSeconds       = Double Refined BlockingSecondsRef
   final type ConnectionName        = String Refined ConnectionNameRef
   final type DbIndex               = Int Refined DbIndexRef
+  final type Decrement             = Long Refined DecrementRef
   final type FiniteDouble          = Double Refined FiniteDoubleRef
   final type GeoHash               = String Refined GeoHashRef
   final type GlobPattern           = String Refined GlobPatternRef
@@ -248,6 +254,7 @@ package object laserdisc {
   object BlockingSeconds       extends RefinedTypeOps[BlockingSeconds, Double]
   object ConnectionName        extends RefinedTypeOps[ConnectionName, String]
   object DbIndex               extends RefinedTypeOps.Numeric[DbIndex, Int]
+  object Decrement             extends RefinedTypeOps.Numeric[Decrement, Long]
   object FiniteDouble          extends RefinedTypeOps.Numeric[FiniteDouble, Double]
   object GeoHash               extends RefinedTypeOps[GeoHash, String]
   object GlobPattern           extends RefinedTypeOps[GlobPattern, String]

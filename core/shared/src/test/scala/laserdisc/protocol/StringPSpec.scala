@@ -76,11 +76,11 @@ final class StringPSpec extends BaseSpec with StringP {
   }
 
   property("The String protocol using decr, decrby and incrby reads the new number") {
-    forAll { (k: Key, by: PosLong, n: Long) =>
+    forAll { (k: Key, by: Long, down: Decrement, n: Long) =>
       assertEquals(decr[Long](k).encode, Arr(Bulk("DECR"), Bulk(k)))
       assertEquals(decr[Long](k).decodeRESP2(Num(n)), n)
-      assertEquals(decrby[Long](k, by).encode, Arr(Bulk("DECRBY"), Bulk(k), Bulk(by)))
-      assertEquals(decrby[Long](k, by).decodeRESP2(Num(n)), n)
+      assertEquals(decrby[Long](k, down).encode, Arr(Bulk("DECRBY"), Bulk(k), Bulk(down)))
+      assertEquals(decrby[Long](k, down).decodeRESP2(Num(n)), n)
       assertEquals(incrby[Long](k, by).encode, Arr(Bulk("INCRBY"), Bulk(k), Bulk(by)))
       assertEquals(incrby[Long](k, by).decodeRESP2(Num(n)), n)
     }

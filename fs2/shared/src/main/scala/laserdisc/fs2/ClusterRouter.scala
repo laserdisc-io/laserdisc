@@ -1142,11 +1142,13 @@ private[fs2] object ClusterRouter {
 
     // a redirected request is sent on in the order the replies came, which a connection answers one by one, so that a send's commands
     // reach the node they're redirected to in the send's order: each waits, along with the others, for what it waits for itself, as the
-    // slots read again or TRYAGAIN's moment, then for the request redirected before it to be on its way, before it goes
-    private def inTurn[A](request: Request[F], waiting: F[A])(sending: A => F[Unit]): F[Unit] =
+    // slots read again or TRYAGAIN's moment, then for the request redirected before it to be on its way, before it goes. No connection
+    // keeps the send's time meanwhile, so the wait does: once it's up, the send expires, as on a connection, and isn't sent on
+    private def inTurn[A](request: Request[F], batch: Batch[F], waiting: F[A])(sending: A => F[Unit]): F[Unit] =
       Deferred[F, Unit].flatMap { mine =>
         lastRedirected.getAndSet(mine).flatMap { before =>
-          val sent = waiting.flatMap(ready => before.get >> sending(ready)).handleErrorWith(e => request.callback(Left(e)))
+          val going = waiting.flatMap(ready => before.get >> sending(ready)).handleErrorWith(e => request.callback(Left(e)))
+          val sent  = RedisClient.impl.until(going, batch.due, batch.expire)
           // the turn is passed on however it ends, even when the supervisor, as the client is released, no longer starts it
           supervisor.supervise(sent.guarantee(mine.complete(()).void)).void.onError { case _ => mine.complete(()).void }
         }
@@ -1169,7 +1171,7 @@ private[fs2] object ClusterRouter {
       def cachedAgain = cached.toVector.map(Request.answering(_)(_ => F.unit))
       Request.answering(request) {
         case Left(unavailable: ServerUnavailable) if redirections < MaxRedirections =>
-          inTurn(request, servedAfterRefresh(slot, at)) {
+          inTurn(request, batch, servedAfterRefresh(slot, at)) {
             case Some(to) =>
               send(Some(to), cachedAgain ++ Vector(redirecting(request, Some(to), slot, redirections + 1, batch, cached)), batch)
             case None => request.callback(Left(unavailable))
@@ -1185,7 +1187,7 @@ private[fs2] object ClusterRouter {
                   case Some(sent) => send(to, asked +: sent, batch)
                   case None       => request.callback(Left(error))
                 }
-            inTurn(request, F.sleep(after).whenA(after > Duration.Zero))(_ => sending)
+            inTurn(request, batch, F.sleep(after).whenA(after > Duration.Zero))(_ => sending)
           }
           // what goes after ASKING, which lets in only the command after it: the command alone, or with the CLIENT CACHING before it, both
           // in a transaction, as CLIENT CACHING too applies only to the command after it, and a transaction keeps both until EXEC. EXEC ends

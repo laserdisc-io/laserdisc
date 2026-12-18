@@ -997,6 +997,26 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("a send whose primary can't be reached times out at its deadline while the slots are read again, and isn't sent on once they are") {
+    (IO.ref(false), IO.deferred[Unit]).flatMapN { (failed, gate) =>
+      // once the second fails, CLUSTER SLOTS is answered only once the gate opens
+      val slotsNow: (Port, Port) => IO[String] =
+        (a, b) => failed.get.flatMap(f => if (f) gate.get.as(onlyFirst(a)) else IO.pure(slots(a, b)))
+      failing((_, _, _) => named("first"), (_, _, _) => named("second"), slotsNow).use { case (port, _, gotA, _, stopSecond, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client.send(get[String]("b")) >> failed.set(true) >> stopSecond >> IO.monotonic.flatMap { start =>
+            client.send(get[String]("foo"), 300.millis).attempt.flatMap { reply =>
+              IO.monotonic.map { now =>
+                assert(reply.left.exists(_.isInstanceOf[RequestTimedOut[?]]), reply)
+                assert(now - start < 2.seconds, now - start)
+              }
+            }
+          } >> gate.complete(()) >> eventually(slotsAsked(gotA).map(_ >= 2), "read the slots again") >> IO.sleep(500.millis)
+        } >> commands(gotA).map(sent => assertEquals(sent, Vector("GET b")))
+      }
+    }
+  }
+
   test("a command sent to a primary that then fails isn't sent again, as it may have run, and the slots are read again") {
     IO.ref(false).flatMap { failed =>
       val slotsNow: (Port, Port) => IO[String] = (a, b) => failed.get.map(f => if (f) onlyFirst(a) else slots(a, b))

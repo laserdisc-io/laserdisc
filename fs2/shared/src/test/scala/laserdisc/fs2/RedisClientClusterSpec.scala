@@ -228,14 +228,13 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     case other                      => keyed(name)(other)
   }
 
-  test("a CLIENT CACHING before a command sent acrossSlots goes before each part, on the part's primary, as it applies only to the next") {
+  test("a cached command sent acrossSlots has CLIENT CACHING before each part, on the part's primary, as it applies only to the next") {
     cluster((_, _, _) => cachingKeyed("first"), (_, _, _) => cachingKeyed("second")).use { case (port, gotA, gotB) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use(_.send(redis_6_2.client.caching(true), mget[String, String]("b", "foo").acrossSlots))
-        .flatMap { case (cached, got) =>
+        .use(_.send(mget[String, String]("b", "foo").acrossSlots.cached(true)))
+        .flatMap { got =>
           (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
-            assertEquals(cached, Right(OK))
             assertEquals(got, Right(("b first", "foo second")))
             assertEquals(a, Vector("CLIENT CACHING YES", "MGET b"))
             assertEquals(b, Vector("CLIENT CACHING YES", "MGET foo"))
@@ -244,15 +243,12 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("a CLIENT CACHING before a command sent acrossSlots says when a part's primary refused it, as that part isn't tracked") {
+  test("a cached command sent acrossSlots fails with the slot of a part whose primary refused CLIENT CACHING, as that part isn't tracked") {
     cluster((_, _, _) => cachingKeyed("first"), (_, _, _) => cachingKeyed("second", "-ERR no\r\n")).use { case (port, _, _) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use(_.send(redis_6_2.client.caching(true), mget[String, String]("b", "foo").acrossSlots))
-        .map { case (cached, got) =>
-          assertEquals(cached, Left(Err("ERR no")))
-          assertEquals(got, Right(("b first", "foo second")))
-        }
+        .use(_.send(mget[String, String]("b", "foo").acrossSlots.cached(true)))
+        .map(got => assertEquals(got, Left(AcrossSlotsFailed("MGET", 12182, Err("ERR no")))))
     }
   }
 
@@ -564,16 +560,26 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     case _                          => IO.pure(bulk(name))
   }
 
-  test("CLIENT CACHING goes with the command after it, to that command's node") {
+  test("a cached command refused before it's sent sends nothing, so its CLIENT CACHING doesn't apply to the next command") {
     cluster((_, _, _) => cachingOk("first"), (_, _, _) => cachingOk("second")).use { case (port, gotA, gotB) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
         .use { client =>
-          client.send(redis_6_2.client.caching(true), get[String]("foo"))
-        }
-        .flatMap { case (cached, got) =>
+          client.send(mget[String, String]("b", "foo").cached(false)).flatMap { got =>
+            assert(got.left.exists(_.isInstanceOf[CrossSlotRefused]), got)
+            client.send(get[String]("b")).map(after => assertEquals(after, Right(Some("first"))))
+          }
+        } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("GET b"), Vector.empty[String])))
+    }
+  }
+
+  test("a cached command goes with its CLIENT CACHING to the command's node") {
+    cluster((_, _, _) => cachingOk("first"), (_, _, _) => cachingOk("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(_.send(get[String]("foo").cached(true)))
+        .flatMap { got =>
           (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
-            assertEquals(cached, Right(OK))
             assertEquals(got, Right(Some("second")))
             assertEquals(onA, Vector.empty[String])
             assertEquals(onB, Vector("CLIENT CACHING YES", "GET foo"))
@@ -582,7 +588,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("CLIENT CACHING is sent on again with the command after it, when a MOVED sends that command elsewhere") {
+  test("a cached command is sent on with its CLIENT CACHING, when a MOVED sends it elsewhere") {
     val movingFoo: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
       case List("GET", "foo") => IO.pure(s"-MOVED 12182 127.0.0.1:${a.value}\r\n")
       case other              => cachingOk("second")(other)
@@ -590,12 +596,9 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     cluster((_, _, _) => cachingOk("first"), movingFoo).use { case (port, gotA, gotB) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use { client =>
-          client.send(redis_6_2.client.caching(true), get[String]("foo"))
-        }
-        .flatMap { case (cached, got) =>
+        .use(_.send(get[String]("foo").cached(true)))
+        .flatMap { got =>
           (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
-            assertEquals(cached, Right(OK))
             assertEquals(got, Right(Some("first")))
             assertEquals(onA, Vector("CLIENT CACHING YES", "GET foo"))
             assertEquals(onB, Vector("CLIENT CACHING YES", "GET foo"))
@@ -617,14 +620,13 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     case _                              => IO.pure("+QUEUED\r\n")
   }
 
-  test("after an ASK, CLIENT CACHING and the command after it are sent on in a transaction after ASKING, as each applies only to the next") {
+  test("after an ASK, a cached command is sent on with its CLIENT CACHING in a transaction after ASKING, as each applies only to the next") {
     cluster((_, _, _) => transacting, (a, _, _) => askingFoo(a)).use { case (port, gotA, _) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use(_.send(redis_6_2.client.caching(true), get[String]("foo")))
-        .flatMap { case (cached, got) =>
+        .use(_.send(get[String]("foo").cached(true)))
+        .flatMap { got =>
           commands(gotA).map { onA =>
-            assertEquals(cached, Right(OK))
             assertEquals(got, Right(Some("first")))
             assertEquals(onA, Vector("ASKING", "MULTI", "CLIENT CACHING YES", "GET foo", "EXEC"))
           }
@@ -632,14 +634,13 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("after an ASK, with keys watched, the command after CLIENT CACHING fails with the ASK, as a transaction would end the watch") {
+  test("after an ASK, with keys watched, a cached command fails with the ASK, as a transaction would end the watch") {
     cluster((_, _, _) => transacting, (a, _, _) => askingFoo(a)).use { case (port, gotA, _) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use(client => client.send(watch("foo")) >> client.send(redis_6_2.client.caching(true), get[String]("foo")))
-        .flatMap { case (cached, got) =>
+        .use(client => client.send(watch("foo")) >> client.send(get[String]("foo").cached(true)))
+        .flatMap { got =>
           commands(gotA).map { onA =>
-            assertEquals(cached, Right(OK))
             assert(got.left.exists(_.getMessage.startsWith("ASK 12182")), s"$got")
             assertEquals(onA, Vector.empty[String])
           }

@@ -93,6 +93,7 @@ abstract class RedisSubscriberSpec(p: Port, dest: String, connection: protocol.C
   }
 
   protected final def tracking(c: laserdisc.protocol.ClientCommands): Unit = {
+    import laserdisc.redis_6_2.CachedOps
     val options = laserdisc.redis_6_2.servertypes.trackingOptions
     val checked = RedisSubscriber[IO].identified("127.0.0.1", p, c.invalidations).use { case (id, notices) =>
       LiveServers.connector.to("127.0.0.1", p).use { own =>
@@ -108,7 +109,7 @@ abstract class RedisSubscriberSpec(p: Port, dest: String, connection: protocol.C
           _     <- ok(c.trackingoff)
           off   <- ok(c.getredir)
           _     <- ok(c.tracking(options.redirect(id).optin))
-          _     <- own.send(c.caching(true), publisher.get[String](Key("sub:t")))
+          _     <- own.send(publisher.get[String](Key("sub:t")).cached(true))
           _     <- IO(send(publisher.set(Key("sub:t"), "3")))
           next  <- notices.take(1).compile.toList
           _     <- ok(c.trackingoff)

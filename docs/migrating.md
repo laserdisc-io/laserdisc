@@ -119,6 +119,21 @@ georadius("k", at, NonNegDouble.unsafeFrom(r), GeoUnit.kilometers)
 georadius("k", at, PosDouble.unsafeFrom(r), GeoUnit.kilometers)
 ```
 
+### Caching with tracking
+
+`client.caching` is gone: `cached` sends it with the command it applies to, so
+nothing can come in between.
+
+```scala
+// 0.8
+redisClient.send(client.caching(true), get[String]("key"))
+
+// 0.9
+redisClient.send(get[String]("key").cached(true))
+```
+
+When the server refuses `CLIENT CACHING`, the command fails with its error.
+
 ## From 0.7
 
 LaserDisc 0.8 needs Java 17 or newer.

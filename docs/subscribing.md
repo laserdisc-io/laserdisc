@@ -176,13 +176,14 @@ Each notice is `Right(Invalidation.Keys(keys))`, or
 - **Start the stream before reading the keys you cache.** It only gets the
   notices that come once it's started. Each stream from `invalidations` gets
   every notice.
-- **`caching` only applies to the next command**, so send them together:
-  `redisClient.send(client.caching(true), get[String]("key"))`. On a cluster,
-  both go to the node of the command's keys. A command sent `acrossSlots` gets
-  a `caching` before each part, on its node. While a slot moves, the node it
-  moves to gets them in a transaction. If keys are watched then, the command
-  fails with the server's `ASK` error instead, as the transaction would end
-  the watch: send it again.
+- **With `optin` or `optout`, use `cached`** to say whether a command's keys
+  are tracked: `redisClient.send(get[String]("key").cached(true))`. It sends
+  `CLIENT CACHING` and the command together, as `CLIENT CACHING` only applies
+  to the next command. On a cluster, both go to the node of the command's
+  keys, and a command sent `acrossSlots` gets one before each part. While a
+  slot moves, the node it moves to gets them in a transaction. If keys are
+  watched then, the command fails with the server's `ASK` error instead, as
+  the transaction would end the watch: send it again.
 - **Tracking covers the whole client.** Everything any part of your program
   reads on it is tracked. To track only some reads, use a client of their own.
 - **On Dragonfly**, `trackingOptions.here` takes only `optin`, `optout` and

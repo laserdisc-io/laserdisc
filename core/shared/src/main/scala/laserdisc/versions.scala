@@ -272,7 +272,7 @@ trait BlockingValkey8_0 extends Blocking7_2 {
   override val forever: ForeverValkey8_0 = new ForeverValkey8_0 {}
 }
 
-trait Server6_2 extends ServerBaseP
+trait Server6_2 extends ServerBaseP with CachedP
 trait Server7_0 extends Server6_2 with ServerShutdownAndInfoP {
   override lazy val client: Client7_0   = new Client7_0 {}
   override lazy val config: Config7_0   = new Config7_0 {}
@@ -535,7 +535,12 @@ trait ClientDragonfly2_0
     with ClientInfoDragonflyCommands
 trait LatencyDragonfly2_0 extends LatencyLatestCommands with LatencyHistogramDragonflyCommands
 
-trait ServerDragonfly2_0 extends ServerCoreP with ServerShutdownDragonflyP with ServerInfoManyP with ServerTimeDragonflyP {
+trait ServerDragonfly2_0
+    extends ServerCoreP
+    with ServerShutdownDragonflyP
+    with ServerInfoManyP
+    with ServerTimeDragonflyP
+    with CachedDragonflyP {
   override val servertypes: ServerTypesDragonfly2_0 = new ServerTypesDragonfly2_0 {}
 
   override private[laserdisc] def supported: List[String] =

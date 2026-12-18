@@ -726,6 +726,16 @@ final class VersionImportsSpec extends BaseSpec {
       assertEquals(hello.frames, frame("HELLO", "2"))
       assertEquals(client.trackingoff.frames, frame("CLIENT", "TRACKING", "OFF"))
       assertEquals(client.invalidations.confirmations, Set("__redis__:invalidate"))
+      assertEquals(get[String](Key("k")).cached(false).frames, frame("CLIENT", "CACHING", "NO") ++ frame("GET", "k"))
+      // a command that only works under RESP3 stays so once cached, and another doesn't need it
+      val here: Protocol[OK] { type Needs = RESPVersion.RESP3 } = client.tracking(servertypes.trackingOptions.here).cached(true)
+      assertEquals(here.frames.size, 2)
+      assert(
+        compileErrors(
+          """val both: Protocol[Option[String]] { type Needs = RESPVersion.RESP3 } = get[String](Key("k")).cached(true)"""
+        ).nonEmpty
+      )
+      assert(compileErrors("""client.caching(true)""").nonEmpty)
     }
     {
       import laserdisc.valkey_9_1.*
@@ -739,7 +749,10 @@ final class VersionImportsSpec extends BaseSpec {
         client.tracking(servertypes.trackingOptions.here.optin.noloop).frames,
         frame("CLIENT", "TRACKING", "ON", "OPTIN", "NOLOOP")
       )
-      assertEquals(client.caching(true).frames, frame("CLIENT", "CACHING", "YES"))
+      // cached needs RESP3 on Dragonfly, as CLIENT CACHING does
+      val cached: Protocol[Option[String]] { type Needs = RESPVersion.RESP3 } = get[String](Key("k")).cached(true)
+      assertEquals(cached.frames, frame("CLIENT", "CACHING", "YES") ++ frame("GET", "k"))
+      assert(compileErrors("""client.caching(true)""").nonEmpty)
       // Dragonfly has no REDIRECT, so no notices for a subscriber, and no BCAST
       assert(compileErrors("""client.invalidations""").nonEmpty)
       assert(compileErrors("""servertypes.trackingOptions.redirect(NonNegLong(1L))""").nonEmpty)

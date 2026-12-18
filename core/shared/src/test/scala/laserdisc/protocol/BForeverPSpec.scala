@@ -102,6 +102,36 @@ final class BForeverPSpec extends BaseSpec with Forever8_10 with ExtPArguments {
     )
   }
 
+  // the words a forever command sends
+  private def words(forever: Forever[Any]): List[String] = forever.protocol.encode match {
+    case Arr(elements) => elements.collect { case Bulk(word) => word }
+    case other         => fail(s"not a command: $other")
+  }
+
+  test("Every forever XREADGROUP, with CLAIM or without, can be made, and sends BLOCK 0") {
+    val idle                    = NonNegLong(50L)
+    val five                    = PosLong(5L)
+    val all: List[Forever[Any]] = List(
+      xreadgroup[Int](a, b, group),
+      xreadgroup[Int](a, b, group, five),
+      xreadgroup[Int](a, b, group, NoAck),
+      xreadgroup[Int](a, b, group, five, NoAck),
+      xreadgroup[Int](a, b, group, limits),
+      xreadgroup[Int](a, b, group, five, limits),
+      xreadgroup[Int](a, b, group, limits, NoAck),
+      xreadgroup[Int](a, b, group, five, limits, NoAck),
+      xreadgroupclaim[Int](a, b, keys, idle),
+      xreadgroupclaim[Int](a, b, keys, idle, five),
+      xreadgroupclaim[Int](a, b, keys, idle, NoAck),
+      xreadgroupclaim[Int](a, b, keys, idle, five, NoAck),
+      xreadgroupclaim[Int](a, b, keys, idle, limits),
+      xreadgroupclaim[Int](a, b, keys, idle, five, limits),
+      xreadgroupclaim[Int](a, b, keys, idle, limits, NoAck),
+      xreadgroupclaim[Int](a, b, keys, idle, five, limits, NoAck)
+    )
+    all.foreach(forever => assert(words(forever).sliding(2).contains(List("BLOCK", "0")), words(forever)))
+  }
+
   test("A group or consumer named BLOCK doesn't move where the forever stream commands send their wait") {
     val block = Key("BLOCK")
     assertEquals(
@@ -174,4 +204,15 @@ final class BForeverPSpec extends BaseSpec with Forever8_10 with ExtPArguments {
     assertEquals(brpop[String](k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k20, k21, k22).protocol.encode, frame("BRPOP", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15", "k16", "k17", "k18", "k19", "k20", "k21", "k22", "0"))
   }
   //format: on
+}
+
+final class ForeverValkeySpec extends BaseSpec with ForeverValkey8_0 {
+  test("Every forever CLUSTER SETSLOT can be made, and sends TIMEOUT 0") {
+    val node = NodeId("ce876dfaff2bd8f5e0bb0492031638025a16d583")
+    assertEquals(setslot(Slot(5)).protocol.encode, Arr(List("CLUSTER", "SETSLOT", "5", "STABLE", "TIMEOUT", "0").map(Bulk(_))))
+    assertEquals(
+      setslot(Slot(5), ClusterP.SetSlotMode.node, node).protocol.encode,
+      Arr(List("CLUSTER", "SETSLOT", "5", "NODE", node.value, "TIMEOUT", "0").map(Bulk(_)))
+    )
+  }
 }

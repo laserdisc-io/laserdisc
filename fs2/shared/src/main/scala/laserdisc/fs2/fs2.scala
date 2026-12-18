@@ -182,7 +182,8 @@ package fs2 {
 
     /** A client of the node at `address` alone, as one of the cluster's primaries, or a replica: what's sent to it goes to that node, as it
       * is, without being routed or sent on where the cluster says, as for a command meant for every node. It's connected to the node when
-      * first used, with the same credentials, database and TLS, and released with this client
+      * first used, with the same credentials, database and TLS, and released with this client. Of a dedicated client, it sends one command
+      * at a time with it
       */
     def node(address: RedisAddress)(implicit F: Concurrent[F]): RedisClient[F] { type Speaks = V } =
       NodesClientOps.node[F, V](client, address)
@@ -202,7 +203,14 @@ package fs2 {
     ): RedisClient[F] { type Speaks = V } =
       client match {
         case routed: RedisClient.impl.Routed[F @unchecked] =>
-          RedisClient.impl.client[F, V](routed.released, routed.nodes, routed.nodes.node(address), Stream.empty, Stream.empty)
+          RedisClient.impl.client[F, V](
+            routed.released,
+            routed.nodes,
+            routed.nodes.node(address),
+            routed.turns,
+            Stream.empty,
+            Stream.empty
+          )
         case _ => client
       }
   }

@@ -324,7 +324,8 @@ def keysOnEachPrimary(client: RedisClient[IO]): IO[List[Maybe[NonNegLong]]] =
 
 `primaries` gives the nodes that serve the slots. `node(address)` gives a
 client of that node alone: what you send goes there as it is. It can be a
-replica.
+replica. A dedicated client's `node(address)` sends one command at a time with
+it.
 
 `CLIENT SETNAME`, `CLIENT TRACKING` and `READONLY` set the connection to every
 node. If a node refuses, the send fails with its error, and the nodes that

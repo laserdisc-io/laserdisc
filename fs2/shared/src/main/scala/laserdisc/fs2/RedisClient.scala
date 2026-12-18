@@ -271,10 +271,23 @@ object RedisClient {
       def trackingStopsHere: Stream[F, TrackingRefused]
     }
 
-    // what a client is built with, for its primaries and a client of one node, which is released with it
+    // what a client is built with, for its primaries and a client of one node, which is released with it and takes turns with it
     private[fs2] trait Routed[F[_]] {
       def nodes: ClusterRouter.Nodes[F]
       def released: Ref[F, Boolean]
+      def turns: Turns[F]
+    }
+
+    // how a client's sends take their turn: a shared client's at once, a dedicated client's one at a time. send is given what to offer
+    // the send's batch to, which goes on to offer once it's the send's turn, and keeps its time
+    private[fs2] trait Turns[F[_]] {
+      def apply[A](offer: TimedOffer[F])(send: TimedOffer[F] => F[A]): F[A]
+    }
+
+    private[fs2] object Turns {
+      def atOnce[F[_]]: Turns[F] = new Turns[F] {
+        override def apply[A](offer: TimedOffer[F])(send: TimedOffer[F] => F[A]): F[A] = send(offer)
+      }
     }
 
     // once released, the client refuses new commands. One made of a connection alone, as for a test, has no nodes but that one
@@ -296,13 +309,16 @@ object RedisClient {
         invalidations: Stream[F, Either[Unreadable, Invalidation]],
         stops: Stream[F, TrackingRefused] = Stream.empty
     ): Resource[F, RedisClient[F] { type Speaks = V }] =
-      Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map(client[F, V](_, nodes, nodes.offer, invalidations, stops))
+      Resource
+        .make(Ref.of[F, Boolean](false))(_.set(true))
+        .map(client[F, V](_, nodes, nodes.offer, Turns.atOnce[F], invalidations, stops))
 
-    // a client of the batches offer takes, until released: of every node, or of one, which has no invalidations
+    // a client of the batches offer takes, in turns, until released: of every node, or of one, which has no invalidations
     private[fs2] def client[F[_]: Concurrent, V <: RESPVersion](
         releasedWith: Ref[F, Boolean],
         routed: ClusterRouter.Nodes[F],
         offer: Batch[F] => F[Unit],
+        turnsOf: Turns[F],
         invalidations: Stream[F, Either[Unreadable, Invalidation]],
         stops: Stream[F, TrackingRefused]
     ): RedisClient[F] { type Speaks = V } =
@@ -310,14 +326,15 @@ object RedisClient {
         override type Speaks = V
         override final def nodes: ClusterRouter.Nodes[F]                                  = routed
         override final def released: Ref[F, Boolean]                                      = releasedWith
-        private val timedOffer: Batch[F] => F[Unit]                                       = new TimedOffer(offer)
+        override final def turns: Turns[F]                                                = turnsOf
+        private val timedOffer: TimedOffer[F]                                             = new TimedOffer(offer)
         override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = invalidations
         override final def trackingStopsHere: Stream[F, TrackingRefused]                  = stops
         override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
             implicit @nowarn ev0: Supported[V, In],
             ev1: Handler.Aux[F, Env[F], In, Out]
         ): F[Out] =
-          released.get.ifM(Concurrent[F].raiseError(ClientTerminated), ev1(timedOffer -> timeout, in))
+          released.get.ifM(Concurrent[F].raiseError(ClientTerminated), turns(timedOffer)(timed => ev1(timed -> timeout, in)))
       }
 
     // a dedicated client takes one command at a time, so a command waiting on the server holds up only its own caller's next one
@@ -326,8 +343,8 @@ object RedisClient {
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
       mkDedicatedOf[F, V](alone(establishedConn), establishedConn.invalidations, establishedConn.trackingStops)
 
-    // a dedicated client whose commands go through nodes, one at a time. Waiting for its turn counts towards a command's timeout: one whose
-    // time is up before its turn is never sent, and times out
+    // a dedicated client whose commands go through nodes, one at a time, with those of its clients of one node. Waiting for its turn counts
+    // towards a command's timeout: one whose time is up before its turn is never sent, and times out
     def mkDedicatedOf[F[_]: Temporal, V <: RESPVersion](
         routed: ClusterRouter.Nodes[F],
         notices: Stream[F, Either[Unreadable, Invalidation]],
@@ -341,24 +358,28 @@ object RedisClient {
             override final def released: Ref[F, Boolean]                                      = releasedWith
             override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = notices
             override final def trackingStopsHere: Stream[F, TrackingRefused]                  = stops
+            private val timedOffer: TimedOffer[F]                                             = new TimedOffer(routed.offer)
             override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
                 implicit @nowarn ev0: Supported[V, In],
                 ev1: Handler.Aux[F, Env[F], In, Out]
             ): F[Out] =
-              releasedWith.get.ifM(
-                Concurrent[F].raiseError(ClientTerminated),
+              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), turns(timedOffer)(timed => ev1(timed -> timeout, in)))
+
+            // a send takes the lock before its batch goes, and gives it back once it has returned
+            override final val turns: Turns[F] = new Turns[F] {
+              override def apply[A](offer: TimedOffer[F])(send: TimedOffer[F] => F[A]): F[A] =
                 Ref.of[F, F[Unit]](Concurrent[F].unit).flatMap { held =>
                   // the batch goes once it's the send's turn, unless it's due first, and is then expired, which times the send out
                   val inTurn: Batch[F] => F[Unit] = batch =>
                     Concurrent[F].uncancelable { poll =>
                       lockUntil(batch.due, poll).flatMap {
-                        case Some(unlock) => held.set(unlock) >> poll(routed.offer(batch))
+                        case Some(unlock) => held.set(unlock) >> poll(offer(batch))
                         case None         => batch.expire
                       }
                     }
-                  ev1(new TimedOffer(inTurn) -> timeout, in).guarantee(held.get.flatten)
+                  send(new TimedOffer(inTurn)).guarantee(held.get.flatten)
                 }
-              )
+            }
 
             // the lock, and what gives it back, once it's free, or none once due has passed. A lock taken as the wait stops is given back
             private def lockUntil(due: FiniteDuration, poll: Poll[F]): F[Option[F[Unit]]] =

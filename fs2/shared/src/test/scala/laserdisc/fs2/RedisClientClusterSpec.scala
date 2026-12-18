@@ -302,6 +302,35 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  // the values of a send's SET b commands, and those a primary got, in the order it got them
+  private val sets                                            = (1 to 10).toList.map(_.toString)
+  private def setsGot(received: Received): IO[Vector[String]] =
+    commands(received).map(_.filter(_.startsWith("SET b ")).map(_.stripPrefix("SET b ")))
+
+  test("a send's commands redirected by MOVED, ASK or TRYAGAIN reach the node they're redirected to in the send's order") {
+    val second: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => _ => IO.pure("+OK\r\n")
+    // the first primary redirects each SET as the reply says, and answers it when it's sent again, after a TRYAGAIN
+    def redirected(reply: Port => String): (Port, Port, Received) => List[String] => IO[String] = (_, b, got) => {
+      case "SET" :: "b" :: value :: Nil =>
+        got.get.map(all => if (all.count(_ == List("SET", "b", value)) > 1) "+OK\r\n" else reply(b))
+      case _ => IO.pure(bulk("first"))
+    }
+    val replies = List(
+      "MOVED"    -> ((b: Port) => s"-MOVED 3300 127.0.0.1:${b.value}\r\n"),
+      "ASK"      -> ((b: Port) => s"-ASK 3300 127.0.0.1:${b.value}\r\n"),
+      "TRYAGAIN" -> ((_: Port) => "-TRYAGAIN Multiple keys request during rehashing of slot\r\n")
+    )
+    replies.traverse_ { case (name, reply) =>
+      val once = cluster(redirected(reply), second).use { case (port, gotA, gotB) =>
+        RedisClient[IO].to("127.0.0.1", port).use(_.send(Protocols.traverse(sets)(value => Protocols(set("b", value))))).map { sent =>
+          assertEquals(sent, sets.map(_ => Right(OK)), name)
+        } >> (if (name == "TRYAGAIN") setsGot(gotA).map(_.drop(sets.size)) else setsGot(gotB))
+      }
+      // as often as it takes for a race to show
+      once.replicateA(10).map(_.foreach(order => assertEquals(order, sets.toVector, name)))
+    }
+  }
+
   test("a command a primary says ASK for goes to the node it names after ASKING, and the slot's next command still to the primary") {
     IO.ref(0).flatMap { asked =>
       val first: (Port, Port, Received) => List[String] => IO[String] = (_, b, _) => {

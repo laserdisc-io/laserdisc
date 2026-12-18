@@ -132,7 +132,9 @@ redisClient.send(client.caching(true), get[String]("key"))
 redisClient.send(get[String]("key").cached(true))
 ```
 
-When the server refuses `CLIENT CACHING`, the command fails with its error.
+When the server refuses `CLIENT CACHING`, the command fails with its error. A
+`CLIENT CACHING` sent alone, as with `Protocol(...)`, fails with
+`CachingCommandRefused` and isn't sent.
 
 ## From 0.7
 

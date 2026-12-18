@@ -69,6 +69,39 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     }
   }
 
+  test("CLIENT CACHING alone fails without being sent, as it would apply to the next command, but goes in a transaction typed") {
+    IO.ref(Vector.empty[List[String]]).flatMap { received =>
+      val server = FakeRedisServer { (_, requests) =>
+        requests.evalMap {
+          case Arr(words) =>
+            val typed = words.collect { case Bulk(w) => w }
+            received.update(_ :+ typed).as(if (typed.head == "MULTI" || typed.head == "EXEC") "+OK\r\n" else "+QUEUED\r\n")
+          case other => IO.raiseError(new Exception(s"unexpected command $other"))
+        }
+      }
+      def typed(words: String*) = Protocol(words.head, words.tail.toList).as(using protocol.RESPRead.raw)
+      server.use { port =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+          for {
+            alone      <- client.send(typed("CLIENT", "CACHING", "YES"))
+            lowerCase  <- client.send(typed("client", "caching", "no"))
+            _          <- client.send(typed("MULTI"))
+            inMulti    <- client.send(typed("CLIENT", "CACHING", "YES"))
+            _          <- client.send(typed("EXEC"))
+            afterwards <- client.send(typed("CLIENT", "CACHING", "YES"))
+            sent       <- received.get
+          } yield {
+            assertEquals(alone, Left(CachingCommandRefused))
+            assertEquals(lowerCase, Left(CachingCommandRefused))
+            assertEquals(inMulti, Right(Str("QUEUED")))
+            assertEquals(afterwards, Left(CachingCommandRefused))
+            assertEquals(sent, Vector(List("MULTI"), List("CLIENT", "CACHING", "YES"), List("EXEC")))
+          }
+        }
+      }
+    }
+  }
+
   test("a reply that isn't RESP2 fails the commands waiting for it with UnreadableReply, saying why") {
     // the first isn't a reply, and the second is one that can't be read
     List("?not RESP2\r\n", ":not a number\r\n").traverse_ { reply =>

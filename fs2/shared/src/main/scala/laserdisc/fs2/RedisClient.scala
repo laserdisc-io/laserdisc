@@ -371,7 +371,7 @@ object RedisClient {
               }
 
             override final def send[A](forever: Forever[A]): F[Maybe[A]] =
-              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(routed.forever(forever.protocol)))
+              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(routed.forever(forever.sent)))
           }
         }
       }
@@ -679,12 +679,17 @@ object RedisClient {
                 // a transaction typed as plain commands, as at the CLI, is on the connection its MULTI was sent on: once that one's gone, the
                 // server has dropped it, so what's typed until EXEC or DISCARD ends it fails without being sent, instead of running outside
                 // it. A MULTI typed after a WATCH on a connection that's gone fails too, as its transaction would run without the watch. A
-                // command that starts a feed of messages isn't sent either, as its messages would be taken for the replies of others. Most
-                // of the time there's no such transaction and none of these commands, and the requests go as they are
+                // command that starts a feed of messages isn't sent either, as its messages would be taken for the replies of others, nor is
+                // CLIENT CACHING alone, as it would apply to another's command, unless in such a transaction, which queues it to run right
+                // before the next command typed in it. Most of the time there's no such transaction and none of these commands, and the
+                // requests go as they are
                 def guarded(address: RedisAddress, connection: Long, requests: List[Request[F]]): F[List[Request[F]]] =
                   typedMulti.get.flatMap { multi =>
                     val asTheyAre = multi.forall(_ == connection) &&
-                      requests.forall(_.special.forall(name => !Request.FeedCommands(name) && name != "MULTI"))
+                      requests.forall(
+                        _.special
+                          .forall(name => !Request.FeedCommands(name) && name != "MULTI" && (name != Request.Caching || multi.isDefined))
+                      )
                     if (asTheyAre) requests.pure[F] else guardedEach(address, connection, requests)
                   }
 
@@ -701,6 +706,8 @@ object RedisClient {
                             val ends = name.exists(n => n == "EXEC" || n == "DISCARD")
                             (typedMulti.set(None) >> watchedOn.set(None)).whenA(ends) >>
                               request.callback(Left(TransactionLost(address))).as(Option.empty[Request[F]])
+                          case None if name.contains(Request.Caching) =>
+                            request.callback(Left(CachingCommandRefused)).as(Option.empty[Request[F]])
                           case _ if name.contains("MULTI") && watched.exists(_ != connection) =>
                             watchedOn.set(None) >> typedMulti.set(Some(LostBeforeItBegan)) >>
                               request.callback(Left(WatchLost(address))).as(Option.empty[Request[F]])

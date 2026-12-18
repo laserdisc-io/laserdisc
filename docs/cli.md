@@ -121,3 +121,13 @@ localhost:6379>
 ```
 
 `invalidate: everything` means any key you read may have changed.
+
+`CLIENT CACHING YES` or `NO` is sent with the next command you type, as it
+applies to that command only. In a transaction, it's sent as you type it.
+
+```
+localhost:6379> CLIENT CACHING YES
+(sent with the next command)
+localhost:6379> GET greeting
+<<< "hello world" - [0.42ms]
+```

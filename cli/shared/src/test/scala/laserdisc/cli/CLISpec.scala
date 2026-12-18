@@ -403,6 +403,84 @@ final class CLISpec extends CatsEffectSuite {
     }
   }
 
+  // replies as a server tracking keys does, keeping what it got
+  private def caching(sent: cats.effect.Ref[IO, List[String]], inMulti: Boolean = false) = FakeRedisServer { (_, commands) =>
+    commands.evalMap {
+      case Arr(words) =>
+        val typed = words.collect { case Bulk(w) => w }
+        sent
+          .update(_ :+ typed.mkString(" "))
+          .as(typed.head match {
+            case "MULTI"      => "+OK\r\n"
+            case "EXEC"       => s"*2\r\n+OK\r\n${bulk("value")}"
+            case _ if inMulti => "+QUEUED\r\n"
+            case "CLIENT"     => "+OK\r\n"
+            case "BLPOP"      => s"*2\r\n${bulk("a")}${bulk("v")}"
+            case _            => bulk("value")
+          })
+      case other => IO.raiseError(new Exception(s"unexpected command $other"))
+    }
+  }
+
+  test("CLIENT CACHING is sent with the command typed after it, as it applies to that command only, and one typed last isn't sent") {
+    IO.ref(List.empty[String]).flatMap { sent =>
+      caching(sent).use { port =>
+        val lines = List(
+          "CLIENT CACHING YES",
+          "client caching no",
+          "MULTI",
+          "GET a",
+          "CLIENT CACHING maybe",
+          "CLIENT CACHING YES",
+          "BLPOP a 0",
+          "CLIENT CACHING NO"
+        )
+        session(List("127.0.0.1", port.value.toString), lines*).flatMap { case (code, screen) =>
+          val prompt = s"127.0.0.1:${port.value}> "
+          assertEquals(code, ExitCode.Success)
+          assertEquals(
+            afterLogo(screen),
+            s"""$prompt(sent with the next command)
+               |$prompt(sent with the next command, instead of the CLIENT CACHING before)
+               |$prompt(error) MULTI isn't supported here after CLIENT CACHING, which is sent with the command after it
+               |$prompt<<< "value" - []
+               |$prompt(error) CLIENT CACHING maybe isn't supported here, as CLIENT CACHING takes YES or NO
+               |$prompt(sent with the next command)
+               |$prompt<<< 1) "a"
+               |    2) "v" - []
+               |$prompt(sent with the next command)
+               |$prompt
+               |(the last CLIENT CACHING wasn't sent, as no command came after it)
+               |""".stripMargin
+          )
+          sent.get.assertEquals(List("CLIENT CACHING NO", "GET a", "CLIENT CACHING YES", "BLPOP a 0"))
+        }
+      }
+    }
+  }
+
+  test("CLIENT CACHING typed in a transaction is sent as typed, as the server queues it right before the command after it") {
+    IO.ref(List.empty[String]).flatMap { sent =>
+      caching(sent, inMulti = true).use { port =>
+        session(List("127.0.0.1", port.value.toString), "MULTI", "CLIENT CACHING YES", "GET a", "EXEC").flatMap { case (code, screen) =>
+          val prompt = s"127.0.0.1:${port.value}> "
+          assertEquals(code, ExitCode.Success)
+          assertEquals(
+            afterLogo(screen),
+            s"""$prompt<<< OK - []
+               |$prompt<<< QUEUED - []
+               |$prompt<<< QUEUED - []
+               |$prompt<<< 1) OK
+               |    2) "value" - []
+               |$prompt
+""".stripMargin
+          )
+          sent.get.assertEquals(List("MULTI", "CLIENT CACHING YES", "GET a", "EXEC"))
+        }
+      }
+    }
+  }
+
   private val helloReply = "%1\r\n+proto\r\n:3\r\n"
 
   private def notice(key: String): String = s">2\r\n$$10\r\ninvalidate\r\n*1\r\n${bulk(key)}"

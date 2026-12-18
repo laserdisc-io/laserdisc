@@ -78,6 +78,7 @@ trait ClientExports extends ClientInstances {
   final val WatchCleanupRefused: laserdisc.fs2.WatchCleanupRefused.type               = laserdisc.fs2.WatchCleanupRefused
   final val ConnectionSetupRefused: laserdisc.fs2.ConnectionSetupRefused.type         = laserdisc.fs2.ConnectionSetupRefused
   final val FeedCommandRefused: laserdisc.fs2.FeedCommandRefused.type                 = laserdisc.fs2.FeedCommandRefused
+  final val CachingCommandRefused: laserdisc.fs2.CachingCommandRefused.type           = laserdisc.fs2.CachingCommandRefused
   final val ServerUnavailable: laserdisc.fs2.ServerUnavailable.type                   = laserdisc.fs2.ServerUnavailable
   final val CrossSlotRefused: laserdisc.fs2.CrossSlotRefused.type                     = laserdisc.fs2.CrossSlotRefused
   final val AcrossSlotsFailed: laserdisc.fs2.AcrossSlotsFailed.type                   = laserdisc.fs2.AcrossSlotsFailed

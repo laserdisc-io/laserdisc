@@ -105,6 +105,17 @@ final case class ConnectionSetupRefused(redisAddress: RedisAddress, reason: Thro
 final case class FeedCommandRefused(command: String)
     extends RuntimeException(s"$command isn't sent on a client: use RedisSubscriber", null, true, false)
 
+/** CLIENT CACHING applies to the next command on its connection, which can be another send's, so it wasn't sent alone: send the command
+  * it's for `cached`, which sends both together
+  */
+object CachingCommandRefused
+    extends RuntimeException(
+      "CLIENT CACHING isn't sent alone, as it applies to the next command on the connection: send that command cached",
+      null,
+      true,
+      false
+    )
+
 /** No server could be reached, or each closed the connection before answering: `cause` is why the last attempt failed */
 final case class ServerUnavailable(cause: Throwable)
     extends RuntimeException(s"No server available: ${Reason.of(cause)}", cause, true, false)

@@ -573,6 +573,20 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("CLIENT CACHING alone fails without being sent, as it would apply to the next command on the node it went to") {
+    cluster((_, _, _) => cachingOk("first"), (_, _, _) => cachingOk("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(_.send(Protocol("CLIENT", List("CACHING", "YES")).as(using protocol.RESPRead.raw)))
+        .flatMap { got =>
+          (commands(gotA), commands(gotB)).tupled.map { sent =>
+            assertEquals(got, Left(CachingCommandRefused))
+            assertEquals(sent, (Vector.empty[String], Vector.empty[String]))
+          }
+        }
+    }
+  }
+
   test("a cached command goes with its CLIENT CACHING to the command's node") {
     cluster((_, _, _) => cachingOk("first"), (_, _, _) => cachingOk("second")).use { case (port, gotA, gotB) =>
       RedisClient[IO]

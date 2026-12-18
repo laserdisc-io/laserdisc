@@ -33,7 +33,7 @@ sealed trait Request[F[_]] {
   def callback: Maybe[A] => F[Unit]
 
   // the command's name, upper-cased, when it's one the client looks out for, found once for the request: none for any other command, and
-  // for a transaction
+  // for a transaction. CLIENT CACHING is named with its subcommand
   private[fs2] def special: Option[String]
 }
 
@@ -61,11 +61,17 @@ object Request {
   // those that can set what a new connection is set to again
   private[fs2] final val KeptCommands: Set[String] = Set("CLIENT", "READONLY", "READWRITE", "HELLO")
 
+  // CLIENT CACHING sent alone, which isn't sent, as it would apply to whatever goes next on the connection
+  private[fs2] final val Caching: String = "CLIENT CACHING"
+
   private final val Special: Set[String] = FeedCommands ++ TransactionCommands ++ KeptCommands
 
   private def special(protocol: Protocol[?]): Option[String] = protocol match {
-    case single: Protocol.Single[?] => Special.find(_.equalsIgnoreCase(single.command))
-    case _                          => None
+    case single: Protocol.Single[?] =>
+      Special.find(_.equalsIgnoreCase(single.command)).map { name =>
+        if (name == "CLIENT" && single.parameters.headOption.exists(_.value.equalsIgnoreCase("CACHING"))) Caching else name
+      }
+    case _ => None
   }
 }
 

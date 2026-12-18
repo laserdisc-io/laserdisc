@@ -32,12 +32,25 @@ trait HyperLogLogBaseP extends Features {
       "PFMERGE"
     )
 
-  final def pfadd(key: Key, elements: OneOrMoreKeys): Single[Boolean] = Protocol("PFADD", key :: elements.value).as[Num, Boolean]
+  /** Adds the elements, any values, as text or bytes, and replies whether the estimate changed */
+  final def pfadd[A: Show](key: Key, elements: OneOrMore[A]): Single[Boolean] =
+    Protocol("PFADD", key *: elements.value *: EmptyTuple).as[Num, Boolean]
 
   final def pfcount(keys: OneOrMoreKeys): Single[NonNegLong] = Protocol("PFCOUNT", keys.value).as[Num, NonNegLong]
 
-  final def pfmerge(sourceKeys: TwoOrMoreKeys, destinationKey: Key): Single[OK] =
+  /** Merges the sources into the destination, which is one of them if it exists */
+  final def pfmerge(sourceKeys: OneOrMoreKeys, destinationKey: Key): Single[OK] =
     Protocol("PFMERGE", destinationKey :: sourceKeys.value).as[Str, OK]
+
+  /** Merges no source, which creates the destination, empty, if it doesn't exist */
+  final def pfmerge(destinationKey: Key): Single[OK] = Protocol("PFMERGE", destinationKey).as[Str, OK]
+}
+
+/** PFADD with no elements, which creates the key, empty, if it doesn't exist: Dragonfly refuses it */
+trait HyperLogLogCreateP extends Features { this: HyperLogLogBaseP =>
+
+  /** Creates the key, empty, if it doesn't exist, and replies whether it did */
+  final def pfadd(key: Key): Single[Boolean] = Protocol("PFADD", key).as[Num, Boolean]
 }
 
 trait HyperLogLogSelfTestP extends Features {
@@ -47,4 +60,4 @@ trait HyperLogLogSelfTestP extends Features {
   final val pfselftest: Single[OK] = Protocol("PFSELFTEST", EmptyTuple).as[Str, OK]
 }
 
-trait HyperLogLogP extends HyperLogLogBaseP with HyperLogLogExtP with HyperLogLogSelfTestP
+trait HyperLogLogP extends HyperLogLogBaseP with HyperLogLogCreateP with HyperLogLogExtP with HyperLogLogSelfTestP

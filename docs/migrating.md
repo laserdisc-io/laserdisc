@@ -32,6 +32,23 @@ hscan("h", cursor).map(_.maybeValues)
 hscan[String]("h", cursor).map(_.values)
 ```
 
+### HyperLogLog
+
+`pfadd` takes any values, like `sadd`, an empty one or a `Bulk` of bytes
+included, and `pfmerge` takes one source or more, or none. Code passing keys
+still compiles, but for `pfmerge`'s sources:
+
+```scala
+// 0.8
+pfmerge(TwoOrMoreKeys.unsafeFrom(sources), "all")
+
+// 0.9
+pfmerge(OneOrMoreKeys.unsafeFrom(sources), "all")
+```
+
+`pfadd(key)`, with no elements, creates an empty one. `dragonfly_2_0` doesn't
+have it, as Dragonfly refuses it.
+
 ### Decimal increments
 
 `incrbyfloat`, and `hincrby` and `increx` with a decimal increment, take a

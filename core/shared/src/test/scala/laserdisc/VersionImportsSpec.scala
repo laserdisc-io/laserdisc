@@ -918,6 +918,16 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
+  test("only dragonfly_2_0 lacks PFADD with no elements, which Dragonfly refuses") {
+    import laserdisc.literals.*
+
+    assertEquals(laserdisc.redis_6_2.pfadd("k").frames, frame("PFADD", "k"))
+    assertEquals(laserdisc.valkey_9_1.pfadd("k").frames, frame("PFADD", "k"))
+    assertEquals(laserdisc.dragonfly_2_0.pfadd("k", "a").frames, frame("PFADD", "k", "a"))
+    assertEquals(laserdisc.dragonfly_2_0.pfmerge("d").frames, frame("PFMERGE", "d"))
+    assert(compileErrors("""laserdisc.dragonfly_2_0.pfadd("k")""").nonEmpty)
+  }
+
   test("dragonfly_2_0 takes a radius, width and height above 0, as Dragonfly refuses 0, where the others take 0") {
     import laserdisc.literals.*
 

@@ -355,10 +355,11 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
   ): Read[Arr.AsTuple[Bulk *: OrNilArr[E] *: EmptyTuple], Scan[A]] = instance { arr =>
     TupleRead.read(R, "Arr.AsTuple")(arr.elements).map { case cursor *: values *: _ => Scan(cursor, values) }
   }
-  implicit final val arrAsTuple2ScanKV: Read[Arr.AsTuple[Bulk *: OrNilArr[Arr.OfPairs[Bulk, Bulk]] *: EmptyTuple], ScanKV] =
-    Read[Arr.AsTuple[Bulk *: OrNilArr[Arr.OfPairs[Bulk, Bulk]] *: EmptyTuple], Scan[(Key, String)]].map { scan =>
-      ScanKV(scan.cursor, scan.values.map(_.map { case (k, v) => KV(k, v) }))
-    }
+  // a cursor, then the fields and their values, if any, as HSCAN replies
+  implicit final def arrAsTuple2ScanKV[A](
+      implicit R: Read[Arr.AsTuple[Bulk *: OrNilArr[Arr.OfPairs[Bulk, Bulk]] *: EmptyTuple], Scan[(Key, A)]]
+  ): Read[Arr.AsTuple[Bulk *: OrNilArr[Arr.OfPairs[Bulk, Bulk]] *: EmptyTuple], Scan[KV[A]]] =
+    R.map(scan => Scan(scan.cursor, scan.values.map(_.map { case (k, v) => KV(k, v) })))
 
   // a key, and what's under it
   implicit final def arrAsTuple2KV[E, A](

@@ -55,7 +55,7 @@ final class LoopSpec extends BaseSpec {
     val replies = List(Arr(Bulk("3"), bulks("f", "1")), Arr(Bulk("0"), NilArr))
 
     val hashes = new Scripted(replies*)
-    assertEquals(hashes.stream(redis_8_10.hscanAll(Key("h"), PosInt(2))), List(KV(Key("f"), "1")) -> None)
+    assertEquals(hashes.stream(redis_8_10.hscanAll[String](Key("h"), PosInt(2))), List(KV(Key("f"), "1")) -> None)
     assertEquals(hashes.commands, List(bulks("HSCAN", "h", "0", "COUNT", "2"), bulks("HSCAN", "h", "3", "COUNT", "2")))
 
     val sets = new Scripted(replies*)

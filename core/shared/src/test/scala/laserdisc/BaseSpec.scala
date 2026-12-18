@@ -187,8 +187,8 @@ abstract class BaseSpec extends ScalaCheckSuite with ScalaCheckSettings with Bas
   implicit final val cursorArb: Arbitrary[Cursor]     = Arbitrary(Arbitrary.arbitrary[Long].map(cursor))
   implicit final val scanKeyArb: Arbitrary[Scan[Key]] =
     Arbitrary(cursorArb.arbitrary.flatMap(c => option(listOf(keyArb.arbitrary)).map(Scan(c, _))))
-  implicit final val scanKVArb: Arbitrary[ScanKV] =
-    Arbitrary(cursorArb.arbitrary.flatMap(c => option(listOf(kvArb[String].arbitrary)).map(ScanKV(c, _))))
+  implicit final val scanKVArb: Arbitrary[Scan[KV[String]]] =
+    Arbitrary(cursorArb.arbitrary.flatMap(c => option(listOf(kvArb[String].arbitrary)).map(Scan(c, _))))
   implicit final val slotArb: Arbitrary[Slot]                   = Arbitrary(slotGen)
   implicit final val twoOrMoreKeysArb: Arbitrary[TwoOrMoreKeys] = Arbitrary(twoOrMore(keyArb.arbitrary).map(TwoOrMoreKeys.unsafeFrom))
   implicit final val twoOrMoreWeightedKeysArb: Arbitrary[TwoOrMoreWeightedKeys] = Arbitrary(

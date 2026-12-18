@@ -22,7 +22,6 @@
 package laserdisc
 
 final case class KV[A](key: Key, value: A)
-final case class ScanKV(cursor: Cursor, maybeValues: Option[Seq[KV[String]]])
 final case class Scan[A](cursor: Cursor, values: Option[Seq[A]])
 
 /** Where a scan, as SCAN, HSCAN, SSCAN or ZSCAN, is up to: an unsigned 64-bit number, which the server gives with each page. Start with

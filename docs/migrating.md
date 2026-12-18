@@ -18,6 +18,20 @@ scan(Cursor.start).flatMap(page => scan(page.cursor))
 To keep a cursor for later, store its `value`, and read it back with
 `Cursor.from`. The loops, like `scanAll`, don't change.
 
+### Hash scans
+
+`hscan` and `hscanAll` read the values as the type you ask for, as `sscan`
+does, and `hscan` gives a `Scan[KV[A]]` instead of a `ScanKV`. Ask for `Bulk`
+to get the values as their bytes:
+
+```scala
+// 0.8
+hscan("h", cursor).map(_.maybeValues)
+
+// 0.9
+hscan[String]("h", cursor).map(_.values)
+```
+
 ### Decimal increments
 
 `incrbyfloat`, and `hincrby` and `increx` with a decimal increment, take a

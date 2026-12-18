@@ -115,6 +115,19 @@ abstract class HashClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
     assertEquals(send(hrandfields("h:none", 2)), Seq.empty)
   }
 
+  test(s"a $dest client scans a hash's values as their bytes, even ones that aren't UTF-8") {
+    import commandsOf.redis_6_2.*
+    val binary = Bulk(scodec.bits.ByteVector(0xff, 0x80, 0x00))
+
+    send(del("h:bin"))
+    send(hset("h:bin", "f", binary))
+    assertEquals(
+      send(hscan[Bulk]("h:bin", Cursor.start)).values.toList.flatten.map(kv => kv.key -> kv.value.bytes),
+      List(Key("f") -> binary.bytes)
+    )
+    send(del("h:bin"))
+  }
+
   test(s"a $dest client reads every value of a hash, however many it has") {
     import commandsOf.redis_6_2.*
 

@@ -34,8 +34,7 @@ package object protocol extends protocol.EitherSyntax {
   private[protocol] final type ScanOf[E] = Arr.AsTuple[Bulk *: OrNilArr[E] *: EmptyTuple]
 
   // a SCAN reply's cursor and values, for Loop.cursor
-  private[protocol] final def scanned[A](scan: Scan[A]): (Cursor, Seq[A])        = scan.cursor -> scan.values.getOrElse(Nil)
-  private[protocol] final def scannedKV(scan: ScanKV): (Cursor, Seq[KV[String]]) = scan.cursor -> scan.maybeValues.getOrElse(Nil)
+  private[protocol] final def scanned[A](scan: Scan[A]): (Cursor, Seq[A]) = scan.cursor -> scan.values.getOrElse(Nil)
 
   // the key ends at the first colon, so values may have colons
   private[protocol] final val KVPairRegex = "([^:]*):(.*)".r

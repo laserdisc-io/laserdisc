@@ -31,7 +31,7 @@ trait CoreExports extends Literals {
   export laserdisc.{Forever, NullReply, OneOf, OrNilArr, OrNull, OrNullBulk, Protocol, RESP, Read, Show}
 
   // commands built from others, and replies that several commands give
-  export laserdisc.{Cursor, Direction, KV, Loop, Protocols, Scan, ScanKV, Time}
+  export laserdisc.{Cursor, Direction, KV, Loop, Protocols, Scan, Time}
 
   // values that are checked, and the replies that are always the same
   export laserdisc.{

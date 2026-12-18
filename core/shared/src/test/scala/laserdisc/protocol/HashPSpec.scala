@@ -27,11 +27,11 @@ import org.scalacheck.Prop.forAll
 final case class HashPSpecUser(name: String, age: Int, email: Option[String])
 
 abstract class HashPSpec extends BaseSpec with HashP {
-  private def bulks(ss: String*): Arr          = Arr(ss.map(Bulk(_)).toList)
-  private final val scanKVToArr: ScanKV => Arr = scanKV =>
+  private def bulks(ss: String*): Arr                    = Arr(ss.map(Bulk(_)).toList)
+  private final val scanKVToArr: Scan[KV[String]] => Arr = scan =>
     Arr(
-      Bulk(scanKV.cursor.value),
-      scanKV.maybeValues.fold(NilArr: GenArr)(kvs => Arr(kvs.flatMap { case KV(k, v) => List(Bulk(k.value), Bulk(v)) }.toList))
+      Bulk(scan.cursor.value),
+      scan.values.fold(NilArr: GenArr)(kvs => Arr(kvs.flatMap { case KV(k, v) => List(Bulk(k.value), Bulk(v)) }.toList))
     )
 
   property("The Hash protocol using hdel roundtrips successfully given key and fields") {
@@ -224,35 +224,49 @@ abstract class HashPSpec extends BaseSpec with HashP {
   }
 
   property("The Hash protocol using hscan roundtrips successfully given key and cursor") {
-    forAll { (k: Key, nnl: Cursor, skv: ScanKV) =>
-      val protocol = hscan(k, nnl)
+    forAll { (k: Key, nnl: Cursor, skv: Scan[KV[String]]) =>
+      val protocol = hscan[String](k, nnl)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl)))
       assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
     }
   }
 
   property("The Hash protocol using hscan roundtrips successfully given key, cursor and glob pattern") {
-    forAll { (k: Key, nnl: Cursor, g: GlobPattern, skv: ScanKV) =>
-      val protocol = hscan(k, nnl, g)
+    forAll { (k: Key, nnl: Cursor, g: GlobPattern, skv: Scan[KV[String]]) =>
+      val protocol = hscan[String](k, nnl, g)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl), Bulk("MATCH"), Bulk(g)))
       assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
     }
   }
 
   property("The Hash protocol using hscan roundtrips successfully given key, cursor and count") {
-    forAll { (k: Key, nnl: Cursor, pi: PosInt, skv: ScanKV) =>
-      val protocol = hscan(k, nnl, pi)
+    forAll { (k: Key, nnl: Cursor, pi: PosInt, skv: Scan[KV[String]]) =>
+      val protocol = hscan[String](k, nnl, pi)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl), Bulk("COUNT"), Bulk(pi)))
       assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
     }
   }
 
   property("The Hash protocol using hscan roundtrips successfully given key, cursor, glob pattern and count") {
-    forAll { (k: Key, nnl: Cursor, g: GlobPattern, pi: PosInt, skv: ScanKV) =>
-      val protocol = hscan(k, nnl, g, pi)
+    forAll { (k: Key, nnl: Cursor, g: GlobPattern, pi: PosInt, skv: Scan[KV[String]]) =>
+      val protocol = hscan[String](k, nnl, g, pi)
       assertEquals(protocol.encode, Arr(Bulk("HSCAN"), Bulk(k), Bulk(nnl), Bulk("MATCH"), Bulk(g), Bulk("COUNT"), Bulk(pi)))
       assertEquals(protocol.decodeRESP2(scanKVToArr(skv)), skv)
     }
+  }
+
+  test("The Hash protocol using hscan reads values as the type asked for, keeping bytes that aren't UTF-8 as a Bulk") {
+    val binary = Bulk(scodec.bits.ByteVector(0xff, 0x80, 0x00))
+    val reply  = Arr(Bulk("0"), Arr(Bulk("f"), binary, Bulk("n"), Bulk("7")))
+    assertEquals(
+      hscan[Bulk](Key("h"), Cursor.start).decodeRESP2(reply).map(_.values.toList.flatten.map(kv => kv.key -> kv.value.bytes)),
+      List(Key("f") -> binary.bytes, Key("n") -> Bulk("7").bytes)
+    )
+    assert(hscan[Int](Key("h"), Cursor.start).decodeRESP2(reply).isLeft)
+    assertEquals(
+      hscan[Int](Key("h"), Cursor.start).decodeRESP2(Arr(Bulk("0"), Arr(Bulk("n"), Bulk("7")))),
+      Scan(Cursor.start, Some(Seq(KV(Key("n"), 7))))
+    )
   }
 
   property("The Hash protocol using hset roundtrips successfully given key, field and value") {

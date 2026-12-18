@@ -257,21 +257,23 @@ trait HashBaseP extends Features {
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(Key, A)]]
       .whenRESP3[Arr.Of[Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]]]
 
-  final def hscan(key: Key, cursor: Cursor): Single[ScanKV] =
-    Protocol("HSCAN", key *: cursor *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
-  final def hscan(key: Key, cursor: Cursor, pattern: GlobPattern): Single[ScanKV] =
-    Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
-  final def hscan(key: Key, cursor: Cursor, count: PosInt): Single[ScanKV] =
-    Protocol("HSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
-  final def hscan(key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[ScanKV] =
-    Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
+  /** HSCAN: the fields and their values, read as `A`: `hscan[String]` for text, `hscan[Bulk]` for the bytes as they are */
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor): Single[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern): Single[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, count: PosInt): Single[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple)
+      .as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
 
-  /** HSCAN from cursor 0 until the server is done, as a [[Loop]]. A field may come more than once */
-  final def hscanAll(key: Key): Loop[KV[String]]                                      = Loop.cursor(hscan(key, _))(scannedKV)
-  final def hscanAll(key: Key, pattern: GlobPattern): Loop[KV[String]]                = Loop.cursor(hscan(key, _, pattern))(scannedKV)
-  final def hscanAll(key: Key, count: PosInt): Loop[KV[String]]                       = Loop.cursor(hscan(key, _, count))(scannedKV)
-  final def hscanAll(key: Key, pattern: GlobPattern, count: PosInt): Loop[KV[String]] =
-    Loop.cursor(hscan(key, _, pattern, count))(scannedKV)
+  /** HSCAN from cursor 0 until the server is done, as a [[Loop]], with the values read as `A`. A field may come more than once */
+  final def hscanAll[A: Read[Bulk, _]](key: Key): Loop[KV[A]]                       = Loop.cursor(hscan[A](key, _))(scanned)
+  final def hscanAll[A: Read[Bulk, _]](key: Key, pattern: GlobPattern): Loop[KV[A]] = Loop.cursor(hscan[A](key, _, pattern))(scanned)
+  final def hscanAll[A: Read[Bulk, _]](key: Key, count: PosInt): Loop[KV[A]]        = Loop.cursor(hscan[A](key, _, count))(scanned)
+  final def hscanAll[A: Read[Bulk, _]](key: Key, pattern: GlobPattern, count: PosInt): Loop[KV[A]] =
+    Loop.cursor(hscan[A](key, _, pattern, count))(scanned)
 
   final def hset[A: Show](key: Key, field: Key, value: A): Single[Boolean] =
     Protocol("HSET", key *: field *: value *: EmptyTuple).as[Num, Boolean]

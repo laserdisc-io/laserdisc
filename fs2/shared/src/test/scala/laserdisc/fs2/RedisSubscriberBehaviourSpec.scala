@@ -367,7 +367,7 @@ final class RedisSubscriberBehaviourSpec extends CatsEffectSuite {
   test("a subscriber resubscribing gives up once the time it was given has passed, failing the stream with the last error") {
     resubscribable(n => if (n == 1) Some(confirmed -> false) else None).use { port =>
       RedisSubscriber[IO]
-        .resubscribing(1.second)
+        .resubscribing(PosDuration.unsafeFrom(1.second))
         .to("127.0.0.1", port, feed)
         .use(_.compile.toList.attempt.timeout(10.seconds))
         .map { outcome =>

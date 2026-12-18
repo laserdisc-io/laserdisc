@@ -129,7 +129,8 @@ val listening: IO[Unit] =
 - **It tries until a server takes the subscription**, waiting 100
   milliseconds at first, then twice as long each time, up to 5 seconds. After
   60 seconds, it gives up and the stream fails with the last error. To give it
-  more or less time, pass it: `resubscribing(2.minutes)`.
+  more or less time, pass it:
+  `resubscribing(PosDuration.unsafeFrom(2.minutes))`.
 - **In a cluster, a failed primary's replica takes over** once the cluster
   notices, by default after 15 seconds. The subscription goes on there.
 - **Opening still fails if the server can't be reached** the first time.

@@ -49,6 +49,21 @@ pfmerge(OneOrMoreKeys.unsafeFrom(sources), "all")
 `pfadd(key)`, with no elements, creates an empty one. `dragonfly_2_0` doesn't
 have it, as Dragonfly refuses it.
 
+### Reconnecting and resubscribing
+
+`Reconnect` and the time `resubscribing` gives up after are checked like other
+values: `from` gives a `Left` for one that can't be, and `unsafeFrom` throws.
+
+```scala
+// 0.8
+RedisClient[IO].to("localhost", 6379, reconnect = Reconnect(500.millis, 30.seconds))
+RedisSubscriber[IO].resubscribing(2.minutes)
+
+// 0.9
+RedisClient[IO].to("localhost", 6379, reconnect = Reconnect.unsafeFrom(500.millis, 30.seconds))
+RedisSubscriber[IO].resubscribing(PosDuration.unsafeFrom(2.minutes))
+```
+
 ### Decimal increments
 
 `incrbyfloat`, and `hincrby` and `increx` with a decimal increment, take a

@@ -377,8 +377,12 @@ import scala.concurrent.duration.*
 import laserdisc.redis_8_10.*
 
 val patient: Resource[IO, RedisClient[IO]] =
-  RedisClient[IO].to("localhost", 6379, reconnect = Reconnect(500.millis, 30.seconds))
+  RedisClient[IO].to("localhost", 6379, reconnect = Reconnect.unsafeFrom(500.millis, 30.seconds))
 ```
+
+The first wait must be more than 0, and the longest at least the first.
+`unsafeFrom` throws for waits that aren't, and `Reconnect.from` gives a `Left`
+instead.
 
 The client also reconnects when the server stops replying for longer than a
 `send`'s timeout.

@@ -73,13 +73,11 @@ object RedisSubscriber {
       * in place of the messages that may have been lost. A subscription opened with `identified` isn't kept going, as a new connection has
       * another id
       */
-    final def resubscribing: RedisSubscriberConnector[F] = resubscribing(60.seconds)
+    final def resubscribing: RedisSubscriberConnector[F] = new RedisSubscriberConnector[F](keepAlive, tls, Some(60.seconds), maxReplySize)
 
     /** As `resubscribing`, giving up after `giveUpAfter` instead of 60 seconds */
-    final def resubscribing(giveUpAfter: FiniteDuration): RedisSubscriberConnector[F] = {
-      require(giveUpAfter > Duration.Zero, s"giveUpAfter must be more than 0, but is $giveUpAfter")
-      new RedisSubscriberConnector[F](keepAlive, tls, Some(giveUpAfter), maxReplySize)
-    }
+    final def resubscribing(giveUpAfter: PosDuration): RedisSubscriberConnector[F] =
+      new RedisSubscriberConnector[F](keepAlive, tls, Some(giveUpAfter.value), maxReplySize)
 
     /** Closes the connection on a reply bigger than `maxReplySize` bytes, which can be up to about 2 GiB, instead of 512 MiB, failing with
       * [[ReplyTooBig]]

@@ -31,6 +31,7 @@ trait ClientExports extends ClientInstances {
   final type ClusterMode           = laserdisc.fs2.ClusterMode
   final type ReadFrom              = laserdisc.fs2.ReadFrom
   final type Reconnect             = laserdisc.fs2.Reconnect
+  final type PosDuration           = laserdisc.fs2.PosDuration
   final type RedisAddress          = laserdisc.fs2.RedisAddress
   final type Tls[F[_]]             = laserdisc.fs2.Tls[F]
   final type DedicatedClient[F[_]] = laserdisc.fs2.DedicatedClient[F]
@@ -40,6 +41,7 @@ trait ClientExports extends ClientInstances {
   final val ClusterMode: laserdisc.fs2.ClusterMode.type         = laserdisc.fs2.ClusterMode
   final val ReadFrom: laserdisc.fs2.ReadFrom.type               = laserdisc.fs2.ReadFrom
   final val Reconnect: laserdisc.fs2.Reconnect.type             = laserdisc.fs2.Reconnect
+  final val PosDuration: laserdisc.fs2.PosDuration.type         = laserdisc.fs2.PosDuration
   final val RedisAddress: laserdisc.fs2.RedisAddress.type       = laserdisc.fs2.RedisAddress
   final val Tls: laserdisc.fs2.Tls.type                         = laserdisc.fs2.Tls
 

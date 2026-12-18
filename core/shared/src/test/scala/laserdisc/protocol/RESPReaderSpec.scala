@@ -127,6 +127,17 @@ final class RESPReaderSpec extends BaseSpec {
     }
   }
 
+  property("any replies written in pieces, of any size, are the same bytes as written in one") {
+    forAll(chooseNum(0, 10).flatMap(listOfN(_, respGen(0))), chooseNum(20, 64)) { (all: List[RESP], size: Int) =>
+      val once   = RESPWriter(all.iterator)
+      val pieces = RESPWriter(all.iterator, size)
+      val parts  = pieces.full :+ (pieces.array -> pieces.length)
+      assert(parts.forall { case (_, length) => length <= size })
+      assert(pieces.full.forall { case (_, length) => length > 0 })
+      assertEquals(parts.flatMap { case (array, length) => array.take(length).toList }, once.array.take(once.length).toList)
+    }
+  }
+
   property("the bytes given aren't kept once read, as they can be used again for the next ones") {
     forAll(chooseNum(1, 8)) { (size: Int) =>
       val reader  = new RESPReader

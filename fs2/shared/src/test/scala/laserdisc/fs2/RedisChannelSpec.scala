@@ -58,6 +58,24 @@ final class RedisChannelSpec extends CatsEffectSuite {
     received("$5\r\nhe", "llo", "\r\n").assertEquals(List(Bulk("hello")))
   }
 
+  test("what's sent goes in as many writes as it has pieces, the same bytes as in one") {
+    val commands                                   = Chunk[RESP](Arr(Bulk("SET"), Bulk("k"), Bulk("a" * 50)), Arr(Bulk("GET"), Bulk("k")))
+    def writes(pieceSize: Int): IO[Vector[String]] =
+      IO.ref(Vector.empty[String]).flatMap { done =>
+        val write = (bytes: Chunk[Byte]) => done.update(_ :+ new String(bytes.toArray, UTF_8))
+        RedisChannel.impl.writeInPieces[IO](write, pieceSize)(commands) >> done.get
+      }
+    for {
+      once   <- writes(protocol.RESPWriter.PieceSize)
+      pieces <- writes(20)
+    } yield {
+      assertEquals(once, Vector(s"*3\r\n$$3\r\nSET\r\n$$1\r\nk\r\n$$50\r\n${"a" * 50}\r\n*2\r\n$$3\r\nGET\r\n$$1\r\nk\r\n"))
+      assert(pieces.size > 1, pieces)
+      assert(pieces.forall(piece => piece.nonEmpty && piece.length <= 20), pieces)
+      assertEquals(pieces.mkString, once.mkString)
+    }
+  }
+
   test("the trace log says what's sent and received, never the values") {
     IO.ref(Vector.empty[String]).flatMap { logged =>
       implicit val logWriter: LogWriter[IO] = new LogWriter[IO] {

@@ -64,6 +64,18 @@ RedisClient[IO].to("localhost", 6379, reconnect = Reconnect.unsafeFrom(500.milli
 RedisSubscriber[IO].resubscribing(PosDuration.unsafeFrom(2.minutes))
 ```
 
+### Memory stats
+
+`memory.stats` gives each database's figures by `DbIndex` instead of `Int`:
+
+```scala
+// 0.8
+stats.databases.get(0)
+
+// 0.9
+stats.databases.get(DbIndex(0))
+```
+
 ### Decimal increments
 
 `incrbyfloat`, and `hincrby` and `increx` with a decimal increment, take a

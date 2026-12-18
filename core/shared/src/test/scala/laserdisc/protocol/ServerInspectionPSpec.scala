@@ -89,7 +89,7 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
     )
     memory.stats.decodeRESP2(stats).onRight { case MemoryStats(values, databases) =>
       values == Map("peak.allocated" -> "5418656", "dataset.percentage" -> "98.03681182861328") &&
-      databases == Map(0 -> Map("overhead.hashtable.main" -> "1896", "overhead.hashtable.expires" -> "328"))
+      databases == Map(DbIndex(0) -> Map("overhead.hashtable.main" -> "1896", "overhead.hashtable.expires" -> "328"))
     }
     // under RESP3, the stats and each database's figures are maps, and a percentage is a double
     val stats3 = Dict(
@@ -101,11 +101,25 @@ final class ServerInspectionPSpec extends BaseSpec with ServerP {
     )
     memory.stats.decode(stats3, RESPVersion.RESP3).onRight { case MemoryStats(values, databases) =>
       values == Map("peak.allocated" -> "5418656", "dataset.percentage" -> "98.5") &&
-      databases == Map(0 -> Map("overhead.hashtable.main" -> "1896"))
+      databases == Map(DbIndex(0) -> Map("overhead.hashtable.main" -> "1896"))
     }
     // each protocol's shapes only
     assert(memory.stats.decodeRESP2(stats3).isLeft)
     assert(memory.stats.decode(stats, RESPVersion.RESP3).isLeft)
+  }
+
+  test("The Server protocol using memory stats fails a database whose number isn't a database index, instead of throwing") {
+    List("db.99999999999", "db.2147483648").foreach { name =>
+      val stats   = Arr(Bulk(name), Arr(Bulk("overhead.hashtable.main"), Num(1L)))
+      val stats3  = Dict(List(Bulk(name) -> Dict(List(Bulk("overhead.hashtable.main") -> Num(1L)))))
+      val refused = memory.stats.decodeRESP2(stats).left.map(_.getMessage)
+      assert(refused.left.exists(_.contains(s"field $name: ${name.drop(3)} isn't a database index")), refused)
+      assert(memory.stats.decode(stats3, RESPVersion.RESP3).isLeft, name)
+    }
+    assertEquals(
+      memory.stats.decodeRESP2(Arr(Bulk("db.2147483647"), Arr(Bulk("keys"), Num(1L)))).map(_.databases.keySet),
+      Set(DbIndex(2147483647))
+    )
   }
 
   test("The Server protocol using command reads the information of commands, as Redis 6.2 and Redis 7.0 send it") {

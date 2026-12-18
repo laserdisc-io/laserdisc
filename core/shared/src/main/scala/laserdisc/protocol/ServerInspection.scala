@@ -141,7 +141,7 @@ object ServerInspection {
     Read[Dict.Of[Bulk, Record3], Map[String, LatencyHistogram]]
 
   /** MEMORY STATS: the figures for the whole server, and those of each database, as text since they mix whole and decimal numbers */
-  final case class MemoryStats(values: Map[String, String], databases: Map[Int, Map[String, String]])
+  final case class MemoryStats(values: Map[String, String], databases: Map[DbIndex, Map[String, String]])
   private[protocol] final val memoryStats: RecordRead[MemoryStats] = {
     // a figure is a number, or a percentage as text, which RESP3 sends as a double; a database's figures, an array of names and figures,
     // which RESP3 sends as a map
@@ -161,11 +161,13 @@ object ServerInspection {
     }
     Read.record("memory stats") { f =>
       f.others(Set.empty).foldLeft[Either[RESPDecErr, MemoryStats]](Right(MemoryStats(Map.empty, Map.empty))) {
+        // a database's number is read as a DbIndex, so that one too big for it fails the reply instead of throwing
         case (Right(stats), (k @ Db(n), fs)) if database(f.isRESP3, fs).isDefined =>
-          database(f.isRESP3, fs) match {
-            case Some(Right(d)) => Right(stats.copy(databases = stats.databases + (n.toInt -> d)))
-            case Some(Left(e))  => Left(RESPDecErr(s"field $k: ${e.message}"))
-            case None           => Right(stats)
+          (n, database(f.isRESP3, fs)) match {
+            case (ToInt(DbIndex(db)), Some(Right(d))) => Right(stats.copy(databases = stats.databases + (db -> d)))
+            case (_, Some(Left(e)))                   => Left(RESPDecErr(s"field $k: ${e.message}"))
+            case (_, Some(Right(_)))                  => Left(RESPDecErr(s"field $k: $n isn't a database index"))
+            case (_, None)                            => Right(stats)
           }
         case (Right(stats), (k, v)) =>
           value(f.isRESP3).read(v) match {

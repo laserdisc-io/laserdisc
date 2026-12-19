@@ -24,12 +24,18 @@ package protocol
 
 import java.nio.charset.StandardCharsets.UTF_8
 
+import scala.concurrent.duration.*
+
 import org.scalacheck.Arbitrary.arbitrary
 import org.scalacheck.Gen
 import org.scalacheck.Gen.*
 import org.scalacheck.Prop.forAll
 
 final class RESPReaderSpec extends BaseSpec {
+  // the tests of how the time grows with the size check a ratio, which a slow machine doesn't change, so they get the time one needs: Native
+  // on Scala 2.12 took over 30 seconds on CI
+  override val munitTimeout: FiniteDuration = 90.seconds
+
   private def bytes(s: String): Array[Byte] = s.getBytes(UTF_8)
 
   // the replies read from bytes arriving in chunks of a size, and the error after them, if any
@@ -215,22 +221,23 @@ final class RESPReaderSpec extends BaseSpec {
     assertEquals(read("$1000000\r\nabc")._2, None)
   }
 
-  // how long reading in chunks of 8 KB takes, at best of three runs, for a reply of one size and one of four times as much, after reading
-  // the first once: a reader keeping up takes about four times as long for the second, one looking back over what it read for each chunk at
+  // how long reading in chunks of 8 KB takes, at best of three runs, for a reply of one size and one of four times as much: a reader keeping up takes about four times as long for the second, one looking back over what it read for each chunk at
   // least sixteen times. A busy machine slows both runs alike, so the ratio holds where a limit in seconds wouldn't. A pause, as for the
-  // garbage collector, is taken off by the best of three, and by allowing 50 ms more, as a run on the JVM takes a few
+  // garbage collector, is taken off by the best of three, and by allowing 50 ms more, as a run on the JVM takes a few. Each reply is made
+  // once, and what the first runs read is checked, which slows only them
   private def scaling(reply: Int => Array[Byte], gives: Int => RESP): (Long, Long) = {
-    def once(times: Int): Long = {
-      val all           = reply(times)
-      val start         = System.nanoTime()
-      val (gave, error) = read(all, 8192)
-      val taken         = System.nanoTime() - start
-      assertEquals(error, None)
-      assertEquals(gave, Vector(gives(times)))
-      taken
+    val one                                                            = reply(1)
+    val four                                                           = reply(4)
+    def once(all: Array[Byte]): (Long, (Vector[RESP], Option[String])) = {
+      val start = System.nanoTime()
+      val got   = read(all, 8192)
+      System.nanoTime() - start -> got
     }
-    once(1)
-    val runs = List.fill(3)(once(1) -> once(4))
+    val (firstOne, readOne)    = once(one)
+    val (firstFour, readFour)  = once(four)
+    assertEquals(readOne, Vector(gives(1))  -> None)
+    assertEquals(readFour, Vector(gives(4)) -> None)
+    val runs                   = (firstOne -> firstFour) :: List.fill(2)(once(one)._1 -> once(four)._1)
     runs.map(_._1).min -> runs.map(_._2).min
   }
 
@@ -244,10 +251,22 @@ final class RESPReaderSpec extends BaseSpec {
     assert(four < one * 8 + 50000000L, s"one took ${one / 1000000} ms, four times as much ${four / 1000000} ms")
   }
 
-  // looking for the end of the line again from its start for each chunk took seconds for a fraction of this size
+  // looking for the end of the line again from its start for each chunk took seconds for a fraction of this size. The line is made a String
+  // at once, which takes over ten times as long for four times the size on Scala.js, so the time that takes for the bigger line is allowed
   test("a status line of 512 KB, or 2 MB, arriving in chunks of 8 KB is read in time in proportion to its size") {
     val (one, four) = scaling(times => bytes(s"+${"x" * (512 * 1024 * times)}\r\n"), times => Str("x" * (512 * 1024 * times)))
-    assert(four < one * 8 + 50000000L, s"one took ${one / 1000000} ms, four times as much ${four / 1000000} ms")
+    val line        = bytes("x" * (2 * 1024 * 1024))
+    val decoding    = List
+      .fill(3) {
+        val start = System.nanoTime()
+        assertEquals(new String(line, UTF_8).length, line.length)
+        System.nanoTime() - start
+      }
+      .min
+    assert(
+      four < one * 8 + decoding + 50000000L,
+      s"one took ${one / 1000000} ms, four times as much ${four / 1000000} ms, making a String of it ${decoding / 1000000} ms"
+    )
   }
 
   // a big bulk string is given the bytes the reader gathered it in, so what the reader reads after it mustn't go there

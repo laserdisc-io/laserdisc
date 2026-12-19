@@ -64,7 +64,7 @@ final class InvalidationsSpec extends CatsEffectSuite {
   test(
     "once closed, each stream gets Everything and fails with ClientTerminated, and so does one started after, though tracking is restored"
   ) {
-    Invalidations[IO].flatMap { notices =>
+    (Invalidations[IO], IO.unique).flatMapN { (notices, connection) =>
       (notices.stream.attempt.compile.toList.start, notices.stream.attempt.compile.toList.start).tupled.flatMap { case (first, second) =>
         for {
           _       <- IO.sleep(100.millis)
@@ -72,8 +72,8 @@ final class InvalidationsSpec extends CatsEffectSuite {
           _       <- notices.close
           one     <- first.joinWithNever.timeout(2.seconds)
           other   <- second.joinWithNever.timeout(2.seconds)
-          _       <- notices.restored
-          _       <- notices.refused(new RuntimeException("refused"))
+          _       <- notices.restored(connection)
+          _       <- notices.refused(connection, new RuntimeException("refused"))
           started <- notices.stream.attempt.compile.toList.timeout(2.seconds)
         } yield {
           // a notice not taken yet may be left for Everything, which covers it
@@ -82,6 +82,30 @@ final class InvalidationsSpec extends CatsEffectSuite {
           assertEquals(other.takeRight(2), ending)
           assertEquals(started, List(Left(ClientTerminated)))
         }
+      }
+    }
+  }
+
+  test("tracking refused on one connection fails the streams started after until it's turned on again on that one, or it's closed") {
+    (Invalidations[IO], IO.unique, IO.unique).flatMapN { (notices, refusing, other) =>
+      val refusal = TrackingRefused(RedisAddress("127.0.0.1", 7102), "NOPERM")
+      // whether a stream started now fails with the refusal, or else waits for notices
+      val fails = notices.stream.compile.drain.attempt.timeout(300.millis).attempt.map(_ == Right(Left(refusal)))
+      for {
+        _             <- notices.refused(refusing, refusal)
+        refused       <- fails
+        _             <- notices.restored(other)
+        elsewhere     <- fails
+        _             <- notices.restored(refusing)
+        there         <- fails
+        _             <- notices.refused(refusing, refusal)
+        _             <- notices.forget(refusing)
+        closedForGood <- fails
+      } yield {
+        assert(refused, "a stream started after the refusal didn't fail")
+        assert(elsewhere, "tracking turned on on another connection let a stream start")
+        assert(!there, "tracking turned on again on the connection that refused it didn't let a stream start")
+        assert(!closedForGood, "the connection that refused it, closed for good, still failed a stream")
       }
     }
   }

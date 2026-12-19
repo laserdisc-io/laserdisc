@@ -511,9 +511,12 @@ object RedisClient {
     )(implicit logSelector: LogSelector[F]): Resource[F, Connection[F]] =
       Resource.eval((Deferred[F, Either[Throwable, Unit]], Random.scalaUtilRandom[F]).tupled).flatMap { case (termSignal, random) =>
         // the tracking notices go to those of the client's other connections, for a cluster's, and what a client set its other
-        // connections to is what this one is set to first
-        val ownNotices = sharedNotices.fold(Invalidations.resource[F])(Resource.pure(_))
-        (Resource.eval(Waiting[F](1024)), ownNotices).tupled.flatMap { case (queue, notices) =>
+        // connections to is what this one is set to first. The connection says for itself whether tracking was refused on it, and once
+        // it's closed for good, a refusal on it is forgotten
+        val ownNotices = sharedNotices
+          .fold(Invalidations.resource[F])(Resource.pure(_))
+          .flatMap(notices => Resource.make(Async[F].unique)(notices.forget).tupleLeft(notices))
+        (Resource.eval(Waiting[F](1024)), ownNotices).tupled.flatMap { case (queue, (notices, tracked)) =>
           // the requests sent and waiting for their replies, those of a batch the connection went before sending, the address to try
           // next, the number of the current connection, the number of the connection a WATCH last succeeded on, until a transaction or
           // UNWATCH ends it, what each new connection is set to again, and the connection a MULTI typed as a plain command was sent on,
@@ -819,7 +822,7 @@ object RedisClient {
                 def keep(request: Request[F], replies: Vector[RESP]): F[Unit] = {
                   val turnedOn = tracking(request.protocol) && wordsOf(request.protocol).lift(2).exists(Ascii.upper(_) == "ON")
                   (kept.update(Kept.after(wordsOf(request.protocol), replies.headOption)) >>
-                    notices.restored.whenA(turnedOn && replies.headOption.contains(Str("OK"))))
+                    notices.restored(tracked).whenA(turnedOn && replies.headOption.contains(Str("OK"))))
                     .whenA(request.special.exists(Request.KeptCommands))
                 }
 
@@ -988,7 +991,7 @@ object RedisClient {
                           s"Connection to $address refused to be set again with ${settingOf(protocol)}, which isn't sent again: got ${RedisChannel.impl.described(got)}"
                         ) >>
                           kept.update(_.without(protocol)) >>
-                          notices.refused(TrackingRefused(address, reason)).whenA(tracking(protocol)) >> done
+                          notices.refused(tracked, TrackingRefused(address, reason)).whenA(tracking(protocol)) >> done
                       val settingAgain = again.map { protocol =>
                         Request[F, RESP](
                           protocol,

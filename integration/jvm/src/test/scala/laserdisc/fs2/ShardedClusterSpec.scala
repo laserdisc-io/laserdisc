@@ -299,6 +299,44 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assert(read.left.exists(_.getMessage.contains("CLIENT CACHING")), s"$read")
   }
 
+  test("tracking refused on one node's new connection keeps failing new streams when it's turned on again on another node") {
+    ready
+    val denying              = Protocol("ACL", "SETUSER" :: "default" :: "-client|tracking" :: Nil).as[Str, OK]
+    val allowing             = Protocol("ACL", "SETUSER" :: "default" :: "+client|tracking" :: Nil).as[Str, OK]
+    def kill(id: NonNegLong) = Protocol("CLIENT", "KILL" :: "ID" :: id.value.toString :: Nil).as[Num, Long]
+    val third                = RedisAddress("127.0.0.1", ports(2))
+    // KeyDB can't deny a subcommand
+    val denied = at(ports(2))(denying)
+    assume(denied == Right(OK), s"the server can't deny CLIENT TRACKING alone: $denied")
+    at(ports(2))(allowing)
+    val seen = RedisClient
+      .resp3[IO]
+      .to("127.0.0.1", p)
+      .use { own =>
+        for {
+          _     <- own.send(server.client.tracking(server.servertypes.trackingOptions.here)).flatMap(IO.fromEither)
+          _     <- own.send(get[String]("foo")).flatMap(IO.fromEither)
+          id    <- own.node(third).send(server.client.id).flatMap(IO.fromEither)
+          first <- own.invalidations.compile.drain.attempt.start
+          // foo's primary refuses to turn tracking on again on the new connection
+          _     <- IO(at(ports(2))(denying)) >> IO(at(ports(2))(kill(id)))
+          _     <- own.send(get[String]("foo")).flatMap(IO.fromEither)
+          ended <- first.joinWithNever.timeout(10.seconds)
+          // tracking turned on again through another primary
+          again   <- own.node(RedisAddress("127.0.0.1", ports(0))).send(server.client.tracking(server.servertypes.trackingOptions.here))
+          started <- own.invalidations.compile.drain.attempt.timeout(2.seconds).attempt
+        } yield (ended, again, started)
+      }
+      .guarantee(IO(at(ports(2))(allowing)).void)
+      .unsafeRunSync()(using runtime)
+    seen match {
+      case (ended, again, started) =>
+        assert(ended.left.exists(_.isInstanceOf[TrackingRefused]), s"$ended")
+        assertEquals(again, Right(OK))
+        assert(started.exists(_.left.exists(_.isInstanceOf[TrackingRefused])), s"$started")
+    }
+  }
+
   test("keys read across slots with tracking opted in are tracked on the primary of each slot") {
     ready
     val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>

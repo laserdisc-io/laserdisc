@@ -251,10 +251,22 @@ final class RESPReaderSpec extends BaseSpec {
     assert(four < one * 8 + 50000000L, s"one took ${one / 1000000} ms, four times as much ${four / 1000000} ms")
   }
 
-  // looking for the end of the line again from its start for each chunk took seconds for a fraction of this size
+  // looking for the end of the line again from its start for each chunk took seconds for a fraction of this size. The line is made a String
+  // at once, which takes over ten times as long for four times the size on Scala.js, so the time that takes for the bigger line is allowed
   test("a status line of 512 KB, or 2 MB, arriving in chunks of 8 KB is read in time in proportion to its size") {
     val (one, four) = scaling(times => bytes(s"+${"x" * (512 * 1024 * times)}\r\n"), times => Str("x" * (512 * 1024 * times)))
-    assert(four < one * 8 + 50000000L, s"one took ${one / 1000000} ms, four times as much ${four / 1000000} ms")
+    val line        = bytes("x" * (2 * 1024 * 1024))
+    val decoding    = List
+      .fill(3) {
+        val start = System.nanoTime()
+        assertEquals(new String(line, UTF_8).length, line.length)
+        System.nanoTime() - start
+      }
+      .min
+    assert(
+      four < one * 8 + decoding + 50000000L,
+      s"one took ${one / 1000000} ms, four times as much ${four / 1000000} ms, making a String of it ${decoding / 1000000} ms"
+    )
   }
 
   // a big bulk string is given the bytes the reader gathered it in, so what the reader reads after it mustn't go there

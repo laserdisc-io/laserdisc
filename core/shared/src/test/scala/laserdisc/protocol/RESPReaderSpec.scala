@@ -215,35 +215,39 @@ final class RESPReaderSpec extends BaseSpec {
     assertEquals(read("$1000000\r\nabc")._2, None)
   }
 
-  // looking at all of it again for each chunk took minutes for a fraction of this size
-  test("a reply of 20 MB arriving in chunks of 8 KB is read in much less time than the default timeout of a command") {
-    val element       = s"$$200\r\n${"x" * 200}\r\n"
-    val reply         = bytes(s"*100000\r\n${element * 100000}")
-    val start         = System.nanoTime()
-    val (gave, error) = read(reply, 8192)
-    val taken         = (System.nanoTime() - start) / 1000000L
-    assertEquals(error, None)
-    val sizes = gave.map {
-      case Arr(elements) => elements.size
-      case _             => -1
+  // how long reading in chunks of 8 KB takes, at best of three runs, for a reply of one size and one of four times as much, after reading
+  // the first once: a reader keeping up takes about four times as long for the second, one looking back over what it read for each chunk at
+  // least sixteen times. A busy machine slows both runs alike, so the ratio holds where a limit in seconds wouldn't. A pause, as for the
+  // garbage collector, is taken off by the best of three, and by allowing 50 ms more, as a run on the JVM takes a few
+  private def scaling(reply: Int => Array[Byte], gives: Int => RESP): (Long, Long) = {
+    def once(times: Int): Long = {
+      val all           = reply(times)
+      val start         = System.nanoTime()
+      val (gave, error) = read(all, 8192)
+      val taken         = System.nanoTime() - start
+      assertEquals(error, None)
+      assertEquals(gave, Vector(gives(times)))
+      taken
     }
-    assertEquals(sizes, Vector(100000))
-    assert(taken < 10000L, s"took $taken ms")
+    once(1)
+    val runs = List.fill(3)(once(1) -> once(4))
+    runs.map(_._1).min -> runs.map(_._2).min
+  }
+
+  // looking at all of it again for each chunk took minutes for a fraction of this size
+  test("a reply of 5 MB, or 20 MB, arriving in chunks of 8 KB is read in time in proportion to its size") {
+    val element     = s"$$200\r\n${"x" * 200}\r\n"
+    val (one, four) = scaling(
+      times => bytes(s"*${25000 * times}\r\n${element * (25000 * times)}"),
+      times => Arr(List.fill(25000 * times)(Bulk("x" * 200)))
+    )
+    assert(four < one * 8 + 50000000L, s"one took ${one / 1000000} ms, four times as much ${four / 1000000} ms")
   }
 
   // looking for the end of the line again from its start for each chunk took seconds for a fraction of this size
-  test("a status line of 8 MB arriving in chunks of 8 KB is read in much less time than the default timeout of a command") {
-    val line          = bytes(s"+${"x" * (8 * 1024 * 1024)}\r\n")
-    val start         = System.nanoTime()
-    val (gave, error) = read(line, 8192)
-    val taken         = (System.nanoTime() - start) / 1000000L
-    assertEquals(error, None)
-    val lengths = gave.map {
-      case Str(s) => s.length
-      case _      => -1
-    }
-    assertEquals(lengths, Vector(8 * 1024 * 1024))
-    assert(taken < 10000L, s"took $taken ms")
+  test("a status line of 2 MB, or 8 MB, arriving in chunks of 8 KB is read in time in proportion to its size") {
+    val (one, four) = scaling(times => bytes(s"+${"x" * (2 * 1024 * 1024 * times)}\r\n"), times => Str("x" * (2 * 1024 * 1024 * times)))
+    assert(four < one * 8 + 50000000L, s"one took ${one / 1000000} ms, four times as much ${four / 1000000} ms")
   }
 
   // a big bulk string is given the bytes the reader gathered it in, so what the reader reads after it mustn't go there

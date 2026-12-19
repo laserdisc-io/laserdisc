@@ -26,7 +26,7 @@ import _root_.fs2.{Chunk, Pull, Stream}
 import _root_.fs2.io.net.{Network, Socket}
 import cats.effect.std.{Mutex, Queue as CatsQueue}
 import cats.effect.syntax.all.*
-import cats.effect.{Async, Deferred, Ref, Resource}
+import cats.effect.{Async, Deferred, Ref, Resource, Temporal}
 import cats.syntax.all.*
 import laserdisc.protocol.{Err, Feed, NullReply, RESP}
 import laserdisc.protocol.Feed.Unreadable
@@ -39,12 +39,29 @@ import scala.concurrent.duration.*
   * Each message comes as a `Right`, or as a `Left` of [[protocol.Feed.Unreadable]] when it can't be read as asked, and the stream goes on.
   * The stream fails if the connection drops: messages published in the meantime are lost, so whether to open another one is up to you,
   * unless the subscriber was opened with `resubscribing`, which does. It also fails if the server says nothing for 30 seconds after being
-  * pinged, except for `monitor`, whose connection isn't pinged, and if the server replies with an error
+  * pinged, or doesn't take the ping in that time, except for `monitor`, whose connection isn't pinged, and if the server replies with an
+  * error. Messages the stream hasn't taken yet wait in a queue. While the queue is full, the subscriber stops reading from the server, so
+  * it doesn't count that time: the 30 seconds start again once the stream takes a message
   */
 object RedisSubscriber {
 
   /** Where opening a subscription starts, as in `RedisSubscriber[IO].to("localhost", 6379, subscribe[String](channels))` */
   @inline final def apply[F[_]: Async: Network: LogSelector]: RedisSubscriberConnector[F] = new RedisSubscriberConnector[F](30.seconds)
+
+  // pings each round, until nothing was heard for a whole round, with nothing holding up reading, or a ping couldn't be written in one,
+  // as the server isn't reading: then the server is gone, even if the connection isn't closed
+  private[fs2] def keptAlive[F[_]: Temporal](
+      ping: F[Unit],
+      heard: Ref[F, Boolean],
+      blocked: Ref[F, Boolean],
+      round: FiniteDuration
+  ): F[Unit] = {
+    val period = round min RedisClient.impl.longestTimer
+    (heard.set(false) >> Temporal[F].both(ping.as(true).timeoutTo(period, Temporal[F].pure(false)), Temporal[F].sleep(period)))
+      .flatMap { case (written, _) => (heard.get, blocked.get).mapN((wasHeard, wasBlocked) => written && (wasHeard || wasBlocked)) }
+      .iterateWhile(identity)
+      .void
+  }
 
   private final val receiveBufferSizeBytes = 8 * 1024 * 1024
   private final val confirmationTimeout    = 30.seconds
@@ -262,9 +279,13 @@ object RedisSubscriber {
         heard         <- Resource.eval(Ref.of[F, Boolean](true))
         blocked       <- Resource.eval(Ref.of[F, Boolean](false))
         // what one read brings is queued together. A full queue holds up reading, so while it's full the server isn't expected to be heard
-        // the socket failing, as when the server resets the connection, ends it as the server closing it does
+        // the socket failing, as when the server resets the connection, ends it as the server closing it does. The server is heard as soon
+        // as anything comes, as a message can take longer than a round of pings to arrive
         _ <- (RedisChannel.impl
           .reads(socket)
+          .chunks
+          .evalTap(_ => heard.set(true))
+          .unchunks
           .through(RedisChannel.impl.receiveRespUpTo(maxReplySize.value))
           .chunks
           .attempt
@@ -328,12 +349,8 @@ object RedisSubscriber {
               Async[F].raiseError[(Vector[RESP], Vector[Either[Unreadable, A]])](ServerNotResponding(address))
             )
         )
-        // nothing heard for a whole round, with nothing holding up reading, means the server is gone, even if the connection isn't closed
-        pinging = (heard.set(false) >> write(List(Feed.ping)) >> Async[F]
-          .sleep(keepAlive min RedisClient.impl.longestTimer) >> (heard.get, blocked.get).tupled)
-          .iterateWhile { case (wasHeard, wasBlocked) =>
-            wasHeard || wasBlocked
-          } >> replies.offer(Left(ServerNotResponding(address)))
+        pinging = RedisSubscriber.keptAlive(write(List(Feed.ping)), heard, blocked, keepAlive) >>
+          replies.offer(Left(ServerNotResponding(address)))
         _     <- (if (feed.keptAlive) pinging else Async[F].unit).background
         early <- Resource.eval(Ref.of[F, Vector[Either[Unreadable, A]]](confirmed._2))
         ended <- Resource.eval(Deferred[F, Throwable])

@@ -313,6 +313,32 @@ final class RedisSubscriberBehaviourSpec extends CatsEffectSuite {
     }
   }
 
+  test("a message that takes longer than a round of pings to arrive isn't taken for a server that's gone") {
+    val big = message("a", "x" * 15000)
+    // the message comes a piece at a time over 1.5 seconds, and the answers to the pings only after it, as a real server sends them
+    val slowly = Stream.emits(big.grouped(1000).toList).covary[IO].metered(100.millis)
+    FakeRedisServer((_, in) => in.take(1).as(confirmed) ++ slowly ++ in.as(pong)).use { port =>
+      keptAliveEvery(200.millis)
+        .to("127.0.0.1", port, feed)
+        .use(_.take(1).compile.toList)
+        .map(read => assertEquals(read.map(_.map(_.value.length)), List(Right(15000))))
+    }
+  }
+
+  test("the rounds of pings end when a ping can't be written in one, as the server isn't reading, even while it's heard") {
+    (IO.ref(true), IO.ref(false)).tupled.flatMap { case (heard, blocked) =>
+      val talking = (heard.set(true) >> IO.sleep(10.millis)).foreverM
+      val rounds  = (ping: IO[Unit]) => RedisSubscriber.keptAlive(ping, heard, blocked, 100.millis).race(talking).void
+      for {
+        stuck   <- rounds(IO.never).timeout(2.seconds).attempt
+        writing <- rounds(IO.unit).timeout(1.second).attempt
+      } yield {
+        assertEquals(stuck, Right(()))
+        assert(writing.left.exists(_.isInstanceOf[TimeoutException]), writing.toString)
+      }
+    }
+  }
+
   private val notACluster = "-ERR This instance has cluster support disabled\r\n"
 
   // a server whose n-th connection is closed at once with None, or else answers CLUSTER SLOTS as a server that isn't a cluster's node does

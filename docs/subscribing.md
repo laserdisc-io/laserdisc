@@ -59,7 +59,10 @@ use it for debugging.
 - **The stream fails if the connection drops**, or, except for `monitor`, if
   the server stops answering for 30 seconds. Messages published meanwhile are
   lost. Open a new subscription to carry on, or [keep it
-  going](#keeping-a-subscription-going).
+  going](#keeping-a-subscription-going). Messages your stream hasn't taken yet
+  wait in a queue. While the queue is full, the subscriber stops reading from
+  the server, so it doesn't count that time: the 30 seconds start again once
+  your stream takes a message.
 - **Anyone can publish anything.** To get any message as raw bytes, ask for
   `Bulk`. A message on a channel whose name isn't a valid `Key`, like the empty
   one, always comes as `Unreadable`.

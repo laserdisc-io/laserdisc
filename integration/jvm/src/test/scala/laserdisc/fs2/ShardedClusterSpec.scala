@@ -79,6 +79,9 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
       .map(_.flatten)
       .unsafeRunSync()(using runtime)
 
+  // the id of the node at port, as CLUSTER SETSLOT names it
+  private def idOf(port: Port) = at(port)(cluster.myid).fold(e => fail(e.getMessage), identity)
+
   @tailrec private def until(what: String, attempts: Int = 300)(check: =>Boolean): Unit =
     if (!check)
       if (attempts == 0) fail(s"never $what")
@@ -212,7 +215,8 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
 
   test("a watch whose slot is moving fails with the ASK, instead of watching on another node than the transaction goes to") {
     ready
-    val List(from, to) = ports.take(2).map(port => at(port)(cluster.myid).fold(e => fail(e.getMessage), identity))
+    val from                                           = idOf(ports(0))
+    val to                                             = idOf(ports(1))
     def setslot(port: Port, step: Protocol.Single[OK]) = assertEquals(at(port)(step), Right(OK))
     send(del("b"))
     // b's slot, 3300, moving from the first primary to the second: the first sends a key it doesn't have on with ASK
@@ -243,8 +247,9 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
 
   test("a key read with tracking opted in, sent on with ASK to the primary its slot is moving to, is tracked there") {
     ready
-    val asking         = Protocol("ASKING", EmptyTuple).as[Str, OK]
-    val List(from, to) = ports.take(2).map(port => at(port)(cluster.myid).fold(e => fail(e.getMessage), identity))
+    val asking                                         = Protocol("ASKING", EmptyTuple).as[Str, OK]
+    val from                                           = idOf(ports(0))
+    val to                                             = idOf(ports(1))
     def setslot(port: Port, step: Protocol.Single[OK]) = assertEquals(at(port)(step), Right(OK))
     send(del("b"))
     // b's slot, 3300, moving from the first primary to the second: the first sends a key it doesn't have on with ASK

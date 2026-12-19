@@ -128,10 +128,12 @@ final class InvalidationsSpec extends CatsEffectSuite {
             got     <- taken.get
           } yield {
             assertEquals(stopped, Right(()))
-            // the first ones, at least the 16 its queue holds, then the one after it took them. How many more depends on when it takes them,
-            // as it can take those queued while they're published, before the one it's held at: none, or all of them
+            // in order, from the first, at least the 16 its queue holds, then the one after it took them. Which others it gets depends on
+            // when it takes them: it can take those queued while they're published, which makes room for later ones after some were dropped
             val first = got.dropRight(1)
-            assertEquals(first, stops.take(first.size))
+            assertEquals(first.headOption, stops.headOption)
+            assertEquals(first, stops.filter(first.contains))
+            assertEquals(first.distinct, first)
             assert(first.size >= 16, s"got ${first.size}")
             assertEquals(got.lastOption, Some(late))
           }

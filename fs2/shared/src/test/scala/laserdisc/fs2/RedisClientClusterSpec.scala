@@ -74,18 +74,18 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
   private type Received = Ref[IO, Vector[List[String]]]
 
   // a fake primary: what it got, in order, and how it answers each command but those every primary answers alike. With `described`, it
-  // replies to COMMAND INFO with it
+  // replies to COMMAND INFO with what it gives
   private def primary(
       slotsReply: IO[String],
       received: Received,
-      described: Option[String] = None
+      described: Option[IO[String]] = None
   )(answer: List[String] => IO[String]): (Int, Stream[IO, RESP]) => Stream[IO, String] =
     (_, requests) =>
       requests.map(words).evalMap { ws =>
         received.update(_ :+ ws) >> (ws match {
           case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
           case "COMMAND" :: "INFO" :: names =>
-            IO.pure(described.getOrElse(s"*${names.size}\r\n" + names.map(n => infos.getOrElse(n, "$-1\r\n")).mkString))
+            described.getOrElse(IO.pure(s"*${names.size}\r\n" + names.map(n => infos.getOrElse(n, "$-1\r\n")).mkString))
           // EVAL script numkeys key...
           case "COMMAND" :: "GETKEYS" :: _ :: _ :: count :: rest =>
             val keys = rest.take(count.toInt)
@@ -101,7 +101,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
       first: (Port, Port, Received) => List[String] => IO[String],
       second: (Port, Port, Received) => List[String] => IO[String],
       slotsReply: (Port, Port) => IO[String] = (a, b) => IO.pure(slots(a, b)),
-      described: Option[String] = None
+      described: Option[IO[String]] = None
   ): Resource[IO, (Port, Received, Received)] =
     (toldLater, toldLater, Resource.eval(IO.ref(Vector.empty[List[String]])), Resource.eval(IO.ref(Vector.empty[List[String]]))).tupled
       .evalMap { case ((a, answerA), (b, answerB), gotA, gotB) =>
@@ -222,6 +222,36 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  // OK to CLIENT CACHING, or what's given, and as keyed to anything else
+  private def cachingKeyed(name: String, cached: String = "+OK\r\n"): List[String] => IO[String] = {
+    case "CLIENT" :: "CACHING" :: _ => IO.pure(cached)
+    case other                      => keyed(name)(other)
+  }
+
+  test("a cached command sent acrossSlots has CLIENT CACHING before each part, on the part's primary, as it applies only to the next") {
+    cluster((_, _, _) => cachingKeyed("first"), (_, _, _) => cachingKeyed("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(_.send(mget[String, String]("b", "foo").acrossSlots.cached))
+        .flatMap { got =>
+          (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
+            assertEquals(got, Right(("b first", "foo second")))
+            assertEquals(a, Vector("CLIENT CACHING YES", "MGET b"))
+            assertEquals(b, Vector("CLIENT CACHING YES", "MGET foo"))
+          }
+        }
+    }
+  }
+
+  test("a cached command sent acrossSlots fails with the slot of a part whose primary refused CLIENT CACHING, as that part isn't tracked") {
+    cluster((_, _, _) => cachingKeyed("first"), (_, _, _) => cachingKeyed("second", "-ERR no\r\n")).use { case (port, _, _) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(_.send(mget[String, String]("b", "foo").acrossSlots.cached))
+        .map(got => assertEquals(got, Left(AcrossSlotsFailed("MGET", 12182, Err("ERR no")))))
+    }
+  }
+
   test("a command sent acrossSlots fails with the slot of a part that failed, and a plain one whose keys are in different slots says to") {
     val failing: List[String] => IO[String] = {
       case "MGET" :: _ => IO.pure("-ERR no\r\n")
@@ -265,6 +295,35 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
           .map(replies => assertEquals(replies, (Right(Some("second")), Right(Some("second"))))) >>
           (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("GET b"), Vector("GET b", "GET b"))))
       }
+    }
+  }
+
+  // the values of a send's SET b commands, and those a primary got, in the order it got them
+  private val sets                                            = (1 to 10).toList.map(_.toString)
+  private def setsGot(received: Received): IO[Vector[String]] =
+    commands(received).map(_.filter(_.startsWith("SET b ")).map(_.stripPrefix("SET b ")))
+
+  test("a send's commands redirected by MOVED, ASK or TRYAGAIN reach the node they're redirected to in the send's order") {
+    val second: (Port, Port, Received) => List[String] => IO[String] = (_, _, _) => _ => IO.pure("+OK\r\n")
+    // the first primary redirects each SET as the reply says, and answers it when it's sent again, after a TRYAGAIN
+    def redirected(reply: Port => String): (Port, Port, Received) => List[String] => IO[String] = (_, b, got) => {
+      case "SET" :: "b" :: value :: Nil =>
+        got.get.map(all => if (all.count(_ == List("SET", "b", value)) > 1) "+OK\r\n" else reply(b))
+      case _ => IO.pure(bulk("first"))
+    }
+    val replies = List(
+      "MOVED"    -> ((b: Port) => s"-MOVED 3300 127.0.0.1:${b.value}\r\n"),
+      "ASK"      -> ((b: Port) => s"-ASK 3300 127.0.0.1:${b.value}\r\n"),
+      "TRYAGAIN" -> ((_: Port) => "-TRYAGAIN Multiple keys request during rehashing of slot\r\n")
+    )
+    replies.traverse_ { case (name, reply) =>
+      val once = cluster(redirected(reply), second).use { case (port, gotA, gotB) =>
+        RedisClient[IO].to("127.0.0.1", port).use(_.send(Protocols.traverse(sets)(value => Protocols(set("b", value))))).map { sent =>
+          assertEquals(sent, sets.map(_ => Right(OK)), name)
+        } >> (if (name == "TRYAGAIN") setsGot(gotA).map(_.drop(sets.size)) else setsGot(gotB))
+      }
+      // as often as it takes for a race to show
+      once.replicateA(10).map(_.foreach(order => assertEquals(order, sets.toVector, name)))
     }
   }
 
@@ -501,16 +560,64 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     case _                          => IO.pure(bulk(name))
   }
 
-  test("CLIENT CACHING goes with the command after it, to that command's node") {
+  test("a cached command refused before it's sent sends nothing, so its CLIENT CACHING doesn't apply to the next command") {
     cluster((_, _, _) => cachingOk("first"), (_, _, _) => cachingOk("second")).use { case (port, gotA, gotB) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
         .use { client =>
-          client.send(redis_6_2.client.caching(true), get[String]("foo"))
+          client.send(mget[String, String]("b", "foo").notCached).flatMap { got =>
+            assert(got.left.exists(_.isInstanceOf[CrossSlotRefused]), got)
+            client.send(get[String]("b")).map(after => assertEquals(after, Right(Some("first"))))
+          }
+        } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("GET b"), Vector.empty[String])))
+    }
+  }
+
+  test("CLIENT CACHING alone fails without being sent, as it would apply to the next command on the node it went to") {
+    cluster((_, _, _) => cachingOk("first"), (_, _, _) => cachingOk("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(_.send(Protocol("CLIENT", List("CACHING", "YES")).as(using protocol.RESPRead.raw)))
+        .flatMap { got =>
+          (commands(gotA), commands(gotB)).tupled.map { sent =>
+            assertEquals(got, Left(CachingCommandRefused))
+            assertEquals(sent, (Vector.empty[String], Vector.empty[String]))
+          }
         }
-        .flatMap { case (cached, got) =>
+    }
+  }
+
+  test("a watch sent cached fails without being sent or watching, so a transaction after it in another slot isn't refused for it") {
+    // a transaction of one command
+    val one: List[String] => IO[String] = {
+      case List("EXEC") => IO.pure("*1\r\n+OK\r\n")
+      case other        => transacting(other)
+    }
+    cluster((_, _, _) => one, (_, _, _) => one).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { client =>
+          val watching = Protocol.cachedNeeding[OK, RESPVersion](on0 = true, watch("foo"))
+          (client.send(watching), client.send(multi(set("b", "x")))).tupled
+        }
+        .flatMap { case (watched, ran) =>
           (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
-            assertEquals(cached, Right(OK))
+            assertEquals(watched, Left(CachedCommandRefused("WATCH")))
+            assertEquals(ran, Right(Some(Right(OK))))
+            assertEquals(onA, Vector("MULTI", "SET b x", "EXEC"))
+            assertEquals(onB, Vector.empty[String])
+          }
+        }
+    }
+  }
+
+  test("a cached command goes with its CLIENT CACHING to the command's node") {
+    cluster((_, _, _) => cachingOk("first"), (_, _, _) => cachingOk("second")).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(_.send(get[String]("foo").cached))
+        .flatMap { got =>
+          (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
             assertEquals(got, Right(Some("second")))
             assertEquals(onA, Vector.empty[String])
             assertEquals(onB, Vector("CLIENT CACHING YES", "GET foo"))
@@ -519,7 +626,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("CLIENT CACHING is sent on again with the command after it, when a MOVED sends that command elsewhere") {
+  test("a cached command is sent on with its CLIENT CACHING, when a MOVED sends it elsewhere") {
     val movingFoo: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
       case List("GET", "foo") => IO.pure(s"-MOVED 12182 127.0.0.1:${a.value}\r\n")
       case other              => cachingOk("second")(other)
@@ -527,15 +634,88 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     cluster((_, _, _) => cachingOk("first"), movingFoo).use { case (port, gotA, gotB) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use { client =>
-          client.send(redis_6_2.client.caching(true), get[String]("foo"))
-        }
-        .flatMap { case (cached, got) =>
+        .use(_.send(get[String]("foo").cached))
+        .flatMap { got =>
           (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
-            assertEquals(cached, Right(OK))
             assertEquals(got, Right(Some("first")))
             assertEquals(onA, Vector("CLIENT CACHING YES", "GET foo"))
             assertEquals(onB, Vector("CLIENT CACHING YES", "GET foo"))
+          }
+        }
+    }
+  }
+
+  // the second node sends GET foo on to the first with ASK, as when foo's slot is moving there, and says OK to WATCH; the first runs a
+  // transaction as a server does, with "first" as GET's result
+  private def askingFoo(first: Port): List[String] => IO[String] = {
+    case List("GET", "foo") => IO.pure(s"-ASK 12182 127.0.0.1:${first.value}\r\n")
+    case "WATCH" :: _       => IO.pure("+OK\r\n")
+    case other              => cachingOk("second")(other)
+  }
+  private val transacting: List[String] => IO[String] = {
+    case List("ASKING") | List("MULTI") => IO.pure("+OK\r\n")
+    case List("EXEC")                   => IO.pure(s"*2\r\n+OK\r\n${bulk("first")}")
+    case _                              => IO.pure("+QUEUED\r\n")
+  }
+
+  test("after an ASK, a cached command is sent on with its CLIENT CACHING in a transaction after ASKING, as each applies only to the next") {
+    cluster((_, _, _) => transacting, (a, _, _) => askingFoo(a)).use { case (port, gotA, _) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(_.send(get[String]("foo").cached))
+        .flatMap { got =>
+          commands(gotA).map { onA =>
+            assertEquals(got, Right(Some("first")))
+            assertEquals(onA, Vector("ASKING", "MULTI", "CLIENT CACHING YES", "GET foo", "EXEC"))
+          }
+        }
+    }
+  }
+
+  test("after an ASK, a cached command fails with CLIENT CACHING's refusal, which comes only once EXEC runs it, not with the read") {
+    val refusing: List[String] => IO[String] = {
+      case List("EXEC") => IO.pure(s"*2\r\n-ERR CLIENT CACHING can be called only when the client is in tracking mode\r\n${bulk("first")}")
+      case other        => transacting(other)
+    }
+    cluster((_, _, _) => refusing, (a, _, _) => askingFoo(a)).use { case (port, _, _) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(_.send(get[String]("foo").cached))
+        .map(got => assert(got.left.exists(_.getMessage.contains("CLIENT CACHING")), s"$got"))
+    }
+  }
+
+  test("after an ASK, with keys watched, a cached command fails with the ASK, as a transaction would end the watch") {
+    cluster((_, _, _) => transacting, (a, _, _) => askingFoo(a)).use { case (port, gotA, _) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(client => client.send(watch("foo")) >> client.send(get[String]("foo").cached))
+        .flatMap { got =>
+          commands(gotA).map { onA =>
+            assert(got.left.exists(_.getMessage.startsWith("ASK 12182")), s"$got")
+            assertEquals(onA, Vector.empty[String])
+          }
+        }
+    }
+  }
+
+  test("a watch answered with ASK fails with it, and isn't sent on, so the transaction after it goes where the slot is served, unwatched") {
+    val askingWatch: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
+      case "WATCH" :: _  => IO.pure(s"-ASK 12182 127.0.0.1:${a.value}\r\n")
+      case List("MULTI") => IO.pure("+OK\r\n")
+      case List("EXEC")  => IO.pure("*1\r\n+OK\r\n")
+      case _             => IO.pure("+QUEUED\r\n")
+    }
+    cluster((_, _, _) => transacting, askingWatch).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(client => (client.send(watch("foo")), client.send(multi(set("foo", "x")))).tupled)
+        .flatMap { case (watching, ran) =>
+          (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
+            assert(watching.left.exists(_.getMessage.startsWith("ASK 12182")), s"$watching")
+            assertEquals(ran, Right(Some(Right(OK))))
+            assertEquals(onA, Vector.empty[String])
+            assertEquals(onB, Vector("WATCH foo", "MULTI", "SET foo x", "EXEC"))
           }
         }
     }
@@ -556,9 +736,10 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
             received
               .update(all => all.updated(at, all.getOrElse(at, Vector.empty) :+ ws.mkString(" ")))
               .as(ws match {
-                case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
-                case "CLIENT" :: _               => Str("OK")
-                case _                           => Bulk(at.port.value.toString)
+                case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
+                case "COMMAND" :: "INFO" :: names => decoded(s"*${names.size}\r\n" + names.map(infos.getOrElse(_, "$-1\r\n")).mkString)
+                case "CLIENT" :: _                => Str("OK")
+                case _                            => Bulk(at.port.value.toString)
               })
           }
       val wire = RedisClient.impl.piped(server)
@@ -604,9 +785,10 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
             received
               .update(all => all.updated(at, all.getOrElse(at, Vector.empty) :+ ws.mkString(" ")))
               .as(ws match {
-                case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
-                case "CLIENT" :: _               => Str("OK")
-                case _                           => Bulk(at.port.value.toString)
+                case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
+                case "COMMAND" :: "INFO" :: names => decoded(s"*${names.size}\r\n" + names.map(infos.getOrElse(_, "$-1\r\n")).mkString)
+                case "CLIENT" :: _                => Str("OK")
+                case _                            => Bulk(at.port.value.toString)
               })
           }
       val wire = RedisClient.impl.piped(server)
@@ -689,8 +871,9 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
         commands =>
           Stream.exec(onConnected) ++ commands.map(command =>
             words(command) match {
-              case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
-              case _                           => Bulk(at.port.value.toString)
+              case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
+              case "COMMAND" :: "INFO" :: names => decoded(s"*${names.size}\r\n" + names.map(infos.getOrElse(_, "$-1\r\n")).mkString)
+              case _                            => Bulk(at.port.value.toString)
             }
           )
       val wire = RedisClient.impl.piped(server)
@@ -731,8 +914,9 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
       commands =>
         Stream.exec(onConnected) ++ commands.map(command =>
           words(command) match {
-            case "CLUSTER" :: "SLOTS" :: Nil => slotsReply
-            case _                           => Bulk(at.port.value.toString)
+            case "CLUSTER" :: "SLOTS" :: Nil  => slotsReply
+            case "COMMAND" :: "INFO" :: names => decoded(s"*${names.size}\r\n" + names.map(infos.getOrElse(_, "$-1\r\n")).mkString)
+            case _                            => Bulk(at.port.value.toString)
           }
         )
     val wire   = RedisClient.impl.piped(server)
@@ -883,6 +1067,55 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
           }
           .map(replies => assertEquals(replies, (Right(Some("first")), Right(Some("first"))))) >>
           (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector("GET b", "GET foo"), Vector.empty[String])))
+      }
+    }
+  }
+
+  test("a send whose primary can't be reached times out at its deadline while the slots are read again, and isn't sent on once they are") {
+    (IO.ref(false), IO.deferred[Unit]).flatMapN { (failed, gate) =>
+      // once the second fails, CLUSTER SLOTS is answered only once the gate opens
+      val slotsNow: (Port, Port) => IO[String] =
+        (a, b) => failed.get.flatMap(f => if (f) gate.get.as(onlyFirst(a)) else IO.pure(slots(a, b)))
+      failing((_, _, _) => named("first"), (_, _, _) => named("second"), slotsNow).use { case (port, _, gotA, _, stopSecond, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client.send(get[String]("b")) >> failed.set(true) >> stopSecond >> IO.monotonic.flatMap { start =>
+            client.send(get[String]("foo"), 300.millis).attempt.flatMap { reply =>
+              IO.monotonic.map { now =>
+                assert(reply.left.exists(_.isInstanceOf[RequestTimedOut[?]]), reply)
+                assert(now - start < 2.seconds, now - start)
+              }
+            }
+          } >> gate.complete(()) >> eventually(slotsAsked(gotA).map(_ >= 2), "read the slots again") >> IO.sleep(500.millis)
+        } >> commands(gotA).map(sent => assertEquals(sent, Vector("GET b")))
+      }
+    }
+  }
+
+  test("a send redirected by ASK isn't held up by another send's redirect waiting for the slots to be read again") {
+    (IO.ref(false), IO.deferred[Unit], IO.ref(false)).flatMapN { (failed, gate, asked) =>
+      // once the second fails, CLUSTER SLOTS is answered only once the gate opens
+      val slotsNow: (Port, Port) => IO[String] =
+        (a, b) => failed.get.flatMap(f => if (f) gate.get.as(onlyFirst(a)) else IO.pure(slots(a, b)))
+      // the first sends GET b on to itself with ASK, as when b's slot is moving, and answers it after ASKING
+      val asking: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
+        case List("ASKING")   => asked.set(true).as("+OK\r\n")
+        case List("GET", "b") => asked.getAndSet(false).map(after => if (after) bulk("first") else s"-ASK 3300 127.0.0.1:${a.value}\r\n")
+        case _                => IO.pure(bulk("first"))
+      }
+      failing(asking, (_, _, _) => named("second"), slotsNow).use { case (port, _, gotA, _, stopSecond, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client.send(get[String]("c")) >> failed.set(true) >> stopSecond >>
+            client.send(get[String]("foo"), 5.seconds).start.flatMap { waiting =>
+              IO.sleep(300.millis) >> client.send(get[String]("b"), 2.seconds).attempt.timed.flatMap { case (took, reply) =>
+                commands(gotA).flatMap { sent =>
+                  gate.complete(()) >> waiting.join.void >> IO {
+                    assertEquals(reply, Right(Right(Some("first"))), s"the first got $sent")
+                    assert(took < 1.second, took)
+                  }
+                }
+              }
+            }
+        }
       }
     }
   }
@@ -1191,20 +1424,41 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
-  test("when COMMAND INFO is refused or can't be read, commands go to any primary, which isn't asked again") {
-    def run(described: String) =
-      cluster((_, _, _) => named("first"), (_, _, _) => named("second"), described = Some(described)).use { case (port, gotA, gotB) =>
-        RedisClient[IO]
-          .to("127.0.0.1", port)
-          .use(client => (client.send(get[String]("foo")), client.send(get[String]("foo"))).tupled)
-          .map { case (one, other) =>
-            assert(one.exists(_.isDefined), s"$one")
-            assertEquals(one, other)
-          } >> (gotA.get, gotB.get).tupled.map { case (a, b) =>
-          assertEquals((a ++ b).count(_.take(2) == List("COMMAND", "INFO")), 1)
+  private val commandInfoRefused = "-NOPERM this user has no permissions to run the 'command|info' command\r\n"
+
+  test("when COMMAND INFO is refused or can't be read, a command fails without being sent, and the next send asks again") {
+    def run(failing: String) =
+      IO.ref(true).flatMap { fails =>
+        val described = fails.get.map(failed => if (failed) failing else s"*1\r\n${infos("GET")}")
+        cluster((_, _, _) => named("first"), (_, _, _) => named("second"), described = Some(described)).use { case (port, gotA, gotB) =>
+          RedisClient[IO]
+            .to("127.0.0.1", port)
+            .use(client => client.send(get[String]("foo")).flatTap(_ => fails.set(false)).product(client.send(get[String]("foo"))))
+            .map { case (refused, answered) =>
+              assert(refused.left.exists(_.isInstanceOf[CommandInfoUnavailable]), s"$refused")
+              assertEquals(answered, Right(Some("second")))
+            } >> (gotA.get, gotB.get).tupled.map { case (a, b) =>
+            assertEquals((a ++ b).count(_.take(2) == List("COMMAND", "INFO")), 2)
+            assertEquals((a ++ b).count(_ == List("GET", "foo")), 1)
+          }
         }
       }
-    run("-NOPERM this user has no permissions to run the 'command|info' command\r\n") >> run("+OK\r\n")
+    run(commandInfoRefused) >> run("+OK\r\n")
+  }
+
+  test("when COMMAND INFO is refused, a WATCH, a transaction and a command meant for every node fail without being sent") {
+    cluster((_, _, _) => named("first"), (_, _, _) => named("second"), described = Some(IO.pure(commandInfoRefused))).use {
+      case (port, gotA, gotB) =>
+        RedisClient[IO]
+          .to("127.0.0.1", port)
+          .use(client => (client.send(watch("foo")), client.send(multi(set("b", "x"))), client.send(dbsize)).tupled)
+          .map { case (watched, transaction, flushed) =>
+            val reason = "NOPERM this user has no permissions to run the 'command|info' command"
+            assertEquals(watched, Left(CommandInfoUnavailable("WATCH", reason)))
+            assertEquals(transaction, Left(CommandInfoUnavailable("SET", reason)))
+            assertEquals(flushed, Left(CommandInfoUnavailable("DBSIZE", reason)))
+          } >> (commands(gotA), commands(gotB)).tupled.map(sent => assertEquals(sent, (Vector.empty[String], Vector.empty[String])))
+    }
   }
 
   test("a command meant for every node isn't sent, and what sets a connection goes to each, but tracking that sends its notices elsewhere") {

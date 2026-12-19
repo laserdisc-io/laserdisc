@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 /** The replies and options of the cluster commands added after Redis 6.2, and of BACKUP */
 object ClusterManagement {
@@ -258,10 +258,10 @@ trait ClusterScanP extends Features {
   /** A step through the keys of the cluster, from `ClusterScanCursor.start`. A cursor names a slot, so the next step must go to the node
     * serving that slot, while a client connected to one node can only walk what that node serves
     */
-  final def clusterscan(cursor: ScanCursor): Single[Scan] =
-    Protocol("CLUSTERSCAN", cursor.value :: Nil).as(using RESPRead.instance(ClusterManagement.scan))
-  final def clusterscan(cursor: ScanCursor, options: ScanOptions): Single[Scan] =
-    Protocol("CLUSTERSCAN", cursor.value :: options.params).as(using RESPRead.instance(ClusterManagement.scan))
+  final def clusterscan(cursor: ScanCursor): SingleRO[Scan] =
+    Protocol("CLUSTERSCAN", cursor.value :: Nil).asReadOnly(using RESPRead.instance(ClusterManagement.scan))
+  final def clusterscan(cursor: ScanCursor, options: ScanOptions): SingleRO[Scan] =
+    Protocol("CLUSTERSCAN", cursor.value :: options.params).asReadOnly(using RESPRead.instance(ClusterManagement.scan))
 }
 
 /** CLUSTER SHARDS, CLUSTER LINKS, CLUSTER ADDSLOTSRANGE and CLUSTER DELSLOTSRANGE: Redis 7.0 */

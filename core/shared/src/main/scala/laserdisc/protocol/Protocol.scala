@@ -22,6 +22,8 @@
 package laserdisc
 package protocol
 
+import scala.annotation.nowarn
+
 /** A command, or a transaction of commands, to send with a client, whose reply is read as an `A`. A version's import, such as
   * `laserdisc.redis_8_10`, has its commands
   */
@@ -49,6 +51,17 @@ sealed trait Protocol[+A] { self =>
 
   // the command, when it's sent across slots
   private[laserdisc] def inParts: Option[Protocol.Single.AcrossSlots[A]] = None
+
+  // one of its parts, when it's sent across slots, as it's sent
+  private[laserdisc] def asPart(part: Protocol.Single[RESP]): Protocol[RESP] = part
+
+  // the command in a transaction after `before`, read as the command is: for one that has to come right after `before`, which applies only
+  // to the command after it, as CLIENT CACHING, while something else that does the same, as ASKING, has to come before both. A transaction
+  // keeps both until EXEC. Only a single command can be
+  private[laserdisc] def inTransactionAfter(@nowarn before: Protocol.Single[Any]): Option[Protocol.Multi[A]] = None
+
+  // a cached command, as a transaction of its CLIENT CACHING and the command: none for any other
+  private[laserdisc] def cachedInTransaction: Option[Protocol.Multi[A]] = None
 }
 
 object Protocol {
@@ -79,6 +92,25 @@ object Protocol {
     override private[laserdisc] final def decodeReplies(replies: Seq[RESP], version: RESPVersion): Maybe[A] =
       decode(replies.head, version)
 
+    // a command the server refused to queue, as one whose slot moved, says more than EXEC's refusal. The server can queue `before` and
+    // refuse it only once EXEC runs it, as CLIENT CACHING without tracking: its result is read first, and its refusal is the result
+    override private[laserdisc] final def inTransactionAfter(before: Single[Any]): Option[Multi[A]] =
+      Some(new Multi[A] {
+        override type Needs = self.Needs
+        override final val protocols: List[Single[Any]] = List(before, self)
+
+        override private[laserdisc] final val frames: Seq[RESP] = List(Arr(Bulk("MULTI")), before.encode, self.encode, Arr(Bulk("EXEC")))
+
+        override private[laserdisc] final def decodeReplies(replies: Seq[RESP], version: RESPVersion): Maybe[A] =
+          replies.init
+            .collectFirst { case err: Err => err }
+            .fold[Maybe[A]](replies.last match {
+              case Arr(first :: reply :: Nil) => before.decode(first, version).flatMap(_ => self.decode(reply, version))
+              case err: Err                   => Left(err)
+              case other                      => Left(RESPDecErr(s"Expected the results of 2 commands but got: ${RESPDecErr.shown(other)}"))
+            })(Left(_))
+      })
+
     override def map[B, N >: Needs <: Needs](f: A => B): Single.Aux[B, N] =
       new Single[B] {
         override type Needs = N
@@ -87,6 +119,9 @@ object Protocol {
         override def decodeRESP2(resp: RESP): Maybe[B] = self.decodeRESP2(resp).map(f(_))
         override def decodeRESP3(resp: RESP): Maybe[B] = self.decodeRESP3(resp).map(f(_))
       }
+
+    // the same command, read-only, for one built by a helper rather than with asReadOnly
+    private[protocol] final def readOnly: SingleRO[A] { type Needs = self.Needs } = SingleRO.of[A, self.Needs](self)
 
     // the same command, with the parameter at index set to value
     private[protocol] final def withParameter(index: Int, value: String): Single.Aux[A, self.Needs] =
@@ -100,7 +135,7 @@ object Protocol {
 
     // the same command, which can be sent across slots: each of its keys comes with width - 1 parameters after it, and its parts' replies
     // are joined as join says
-    private[protocol] final def splitting(width: Int, join: Single.Join): Single.Splittable[A] { type Needs = self.Needs } =
+    private[protocol] def splitting(width: Int, join: Single.Join): Single.Splittable[A] { type Needs = self.Needs } =
       Single.splittable[A, self.Needs](self, width, join)
 
     override final def toString: String = s"Protocol($command)"
@@ -204,11 +239,11 @@ object Protocol {
         whole.flatMap(decode(_, version))
       }
 
-      override final def acrossSlots: AcrossSlots[A] { type Needs = self.Needs } = this
+      override def acrossSlots: AcrossSlots[A] { type Needs = self.Needs } = this
 
       override private[laserdisc] final def inParts: Option[AcrossSlots[A]] = Some(this)
 
-      override final def map[B, N >: Needs <: Needs](f: A => B): AcrossSlots[B] { type Needs = N } =
+      override def map[B, N >: Needs <: Needs](f: A => B): AcrossSlots[B] { type Needs = N } =
         Single.sentAcrossSlots[B, N](super.map[B, N](f), width, join)
     }
 
@@ -253,6 +288,93 @@ object Protocol {
       }
   }
 
+  /** A single command that reads keys and doesn't change them, as the server flags `readonly` in COMMAND INFO: only such a command can be
+    * sent `cached` or `notCached`, as the server tracks the keys of reads alone. The version imports' reads are, and `asReadOnly` makes one
+    * of your own
+    */
+  sealed trait SingleRO[+A] extends Single[A] { self =>
+    override def map[B, N >: Needs <: Needs](f: A => B): SingleRO[B] { type Needs = N } = SingleRO.of[B, N](super.map[B, N](f))
+
+    override private[protocol] def splitting(width: Int, join: Single.Join): SingleRO.Splittable[A] { type Needs = self.Needs } =
+      SingleRO.splittable[A, self.Needs](self, width, join)
+  }
+
+  object SingleRO {
+
+    /** A read-only command that works under either protocol, RESP2 or RESP3, as `asReadOnly` makes */
+    final type Both[+A] = SingleRO[A] { type Needs = RESPVersion }
+
+    /** A read-only command that only works under RESP3, as `asReadOnlyRESP3` makes */
+    final type RESP3[+A] = SingleRO[A] { type Needs = RESPVersion.RESP3 }
+
+    /** As [[Single.WhenRESP3]], keeping the command read-only */
+    implicit final class WhenRESP3[A](private val single: SingleRO.Both[A]) {
+
+      /** The same command, its reply read from the RESP3 reply kind `B` when the client speaks RESP3 */
+      def whenRESP3[B](implicit R: RESPRead.Aux[B, A]): SingleRO.Both[A] =
+        SingleRO.of[A, RESPVersion](Single.WhenRESP3(single).whenRESP3[B])
+    }
+
+    /** A read-only command whose keys can be in different slots of a cluster, as MGET and EXISTS: sent [[acrossSlots]], it stays so */
+    sealed trait Splittable[+A] extends Single.Splittable[A] with SingleRO[A] { self =>
+      override def acrossSlots: SingleRO.AcrossSlots[A] { type Needs = self.Needs } =
+        SingleRO.sentAcrossSlots[A, self.Needs](self, width, join)
+
+      override def map[B, N >: Needs <: Needs](f: A => B): SingleRO.Splittable[B] { type Needs = N } =
+        SingleRO.splittable[B, N](super.map[B, N](f), width, join)
+    }
+
+    /** A read-only command sent across slots, as [[Splittable.acrossSlots]] makes */
+    sealed trait AcrossSlots[+A] extends Single.AcrossSlots[A] with SingleRO.Splittable[A] { self =>
+      override final def acrossSlots: SingleRO.AcrossSlots[A] { type Needs = self.Needs } = this
+
+      override final def map[B, N >: Needs <: Needs](f: A => B): SingleRO.AcrossSlots[B] { type Needs = N } =
+        SingleRO.sentAcrossSlots[B, N](super.map[B, N](f), width, join)
+    }
+
+    // the command, read-only, needing N
+    private[protocol] final def of[A, N <: RESPVersion](single: Single[A]): SingleRO[A] { type Needs = N } =
+      new SingleRO[A] {
+        override type Needs = N
+        override val command: String                   = single.command
+        override val parameters: Seq[Bulk]             = single.parameters
+        override def decodeRESP2(resp: RESP): Maybe[A] = single.decodeRESP2(resp)
+        override def decodeRESP3(resp: RESP): Maybe[A] = single.decodeRESP3(resp)
+      }
+
+    private final def splittable[A, N <: RESPVersion](
+        single: Single[A],
+        width0: Int,
+        join0: Single.Join
+    ): SingleRO.Splittable[A] { type Needs = N } =
+      new SingleRO.Splittable[A] {
+        override type Needs = N
+        override val command: String                   = single.command
+        override val parameters: Seq[Bulk]             = single.parameters
+        override def decodeRESP2(resp: RESP): Maybe[A] = single.decodeRESP2(resp)
+        override def decodeRESP3(resp: RESP): Maybe[A] = single.decodeRESP3(resp)
+
+        override private[protocol] val width: Int        = width0
+        override private[protocol] val join: Single.Join = join0
+      }
+
+    private final def sentAcrossSlots[A, N <: RESPVersion](
+        single: Single[A],
+        width0: Int,
+        join0: Single.Join
+    ): SingleRO.AcrossSlots[A] { type Needs = N } =
+      new SingleRO.AcrossSlots[A] {
+        override type Needs = N
+        override val command: String                   = single.command
+        override val parameters: Seq[Bulk]             = single.parameters
+        override def decodeRESP2(resp: RESP): Maybe[A] = single.decodeRESP2(resp)
+        override def decodeRESP3(resp: RESP): Maybe[A] = single.decodeRESP3(resp)
+
+        override private[protocol] val width: Int        = width0
+        override private[protocol] val join: Single.Join = join0
+      }
+  }
+
   /** A transaction: MULTI, then its [[Single]] commands, then EXEC. Redis replies QUEUED to each command, and EXEC's reply holds their
     * results
     */
@@ -283,6 +405,44 @@ object Protocol {
       }
   }
 
+  /** A read whose keys are tracked, or not, as `on` says: CLIENT CACHING YES or NO, then the read, which the caching applies to, as
+    * `cached` and `notCached` make. They go together, so nothing comes in between, and the command's result is its own: it fails with the
+    * server's refusal of CLIENT CACHING, when it's refused
+    */
+  sealed trait Cached[+A] extends Protocol[A] { self =>
+    private[laserdisc] val on: Boolean
+    private[laserdisc] val command: Single[A]
+
+    // the CLIENT CACHING sent before the command
+    private[laserdisc] final def caching: Single[OK] =
+      Protocol("CLIENT", "CACHING" :: (if (on) "YES" else "NO") :: Nil).as[Str, OK]
+
+    // its parts, when its command is sent across slots, each sent with the same CLIENT CACHING, as it applies only to the command after it
+    override private[laserdisc] final def inParts: Option[Single.AcrossSlots[A]]     = command.inParts
+    override private[laserdisc] final def asPart(part: Single[RESP]): Protocol[RESP] = Protocol.cachedNeeding[RESP, Needs](on, part)
+
+    // both in a transaction, as after an ASK, where ASKING lets in only the command after it
+    override private[laserdisc] final def cachedInTransaction: Option[Multi[A]] = command.inTransactionAfter(caching)
+
+    override private[laserdisc] final def frames: Seq[RESP] = Seq(caching.encode, command.encode)
+
+    override private[laserdisc] final def decodeReplies(replies: Seq[RESP], version: RESPVersion): Maybe[A] =
+      caching.decode(replies.head, version).flatMap(_ => command.decode(replies(1), version))
+
+    override final def map[B, N >: Needs <: Needs](f: A => B): Cached[B] { type Needs = N } =
+      Protocol.cachedNeeding[B, N](on, command.map[B, command.Needs](f))
+
+    override final def toString: String = s"Protocol(CLIENT CACHING ${if (on) "YES" else "NO"} ${command.command})"
+  }
+
+  // the command, cached as `on` says, needing N: what the command needs, or RESP3, where CLIENT CACHING does
+  private[laserdisc] final def cachedNeeding[A, N <: RESPVersion](on0: Boolean, command0: Single[A]): Cached[A] { type Needs = N } =
+    new Cached[A] {
+      override type Needs = N
+      override private[laserdisc] val on: Boolean        = on0
+      override private[laserdisc] val command: Single[A] = command0
+    }
+
   sealed abstract class PartiallyAppliedProtocol[L: RESPParamWrite](
       private final val command: String,
       private final val l: L
@@ -312,6 +472,17 @@ object Protocol {
         override final val parameters: Seq[Bulk]             = RESPParamWrite[L].write(l)
         override final def decodeRESP2(resp: RESP): Maybe[B] = R.read(resp)
       }
+
+    /** As `as`, for a command that reads keys and doesn't change them, which can then be sent `cached` or `notCached`
+      *
+      * {{{
+      * Protocol("JSON.GET", key).asReadOnly[Bulk, String].cached
+      * }}}
+      */
+    final def asReadOnly[A, B](implicit R: RESPRead.Aux[A, B]): SingleRO.Both[B] = SingleRO.of[B, RESPVersion](as[A, B])
+
+    /** As `asRESP3`, for a command that reads keys and doesn't change them */
+    final def asReadOnlyRESP3[A, B](implicit R: RESPRead.Aux[A, B]): SingleRO.RESP3[B] = SingleRO.of[B, RESPVersion.RESP3](asRESP3[A, B])
   }
 
   /** Reads the results of a tuple of [[Single]] commands, one for each, into a tuple of the same size */

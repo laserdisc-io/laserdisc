@@ -28,6 +28,8 @@ import cats.syntax.all.*
 import commandsOf.redis_6_2.*
 import laserdisc.fs2.literals.*
 import laserdisc.fs2.FakeRedisServer.*
+import log.effect.{LogLevel, LogLevels, LogWriter}
+import log.effect.internal.Show
 import munit.CatsEffectSuite
 
 import scala.concurrent.duration.*
@@ -290,10 +292,11 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
     }
   }
 
-  // a server that keeps each connection's commands, agreeing to those that set the connection up, refusing CLIENT TRACKING on the
-  // connections refuseTracking says, and closing the connection on GET bye
+  // a server that keeps each connection's commands, agreeing to those that set the connection up, answering CLIENT TRACKING with refusal
+  // on the connections refuseTracking says, and closing the connection on GET bye
   private def resetting(
-      refuseTracking: Int => Boolean = _ => false
+      refuseTracking: Int => Boolean = _ => false,
+      refusal: String = "-ERR The client ID you want redirect to does not exist\r\n"
   ): Resource[IO, (Port, Ref[IO, Vector[(Int, List[String])]])] =
     Resource.eval(IO.ref(Vector.empty[(Int, List[String])])).flatMap { received =>
       FakeRedisServer { (n, requests) =>
@@ -302,7 +305,7 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
           .evalTap(ws => received.update(_ :+ (n -> ws)))
           .takeWhile(_ != List("GET", "bye"))
           .map {
-            case "CLIENT" :: "TRACKING" :: _ if refuseTracking(n) => "-ERR The client ID you want redirect to does not exist\r\n"
+            case "CLIENT" :: "TRACKING" :: _ if refuseTracking(n) => refusal
             case "HELLO" :: _                                     =>
               "*14\r\n" + List("server", "redis", "version", "6.2.0").map(bulk).mkString + bulk("proto") + ":2\r\n" + bulk("id") +
                 ":5\r\n" + List("mode", "standalone", "role", "master", "modules").map(bulk).mkString + "*0\r\n"
@@ -357,6 +360,24 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
     }
   }
 
+  test("a client speaking RESP2 gives TrackingRefused each time tracking whose notices go to another connection stops on a new one") {
+    resetting().use { case (port, _) =>
+      RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+        client.trackingStops.take(1).compile.toList.start.flatMap { stopping =>
+          IO.sleep(200.millis) >>
+            client
+              .send(laserdisc.redis_6_2.client.tracking(servertypes.trackingOptions.redirect(NonNegLong(7L)).bcast))
+              .flatMap(IO.fromEither) >>
+            reconnected(client).assertEquals("value") >>
+            stopping.joinWithNever.timeout(5.seconds).map { stops =>
+              assertEquals(stops.map(_.redisAddress), List(RedisAddress("127.0.0.1", port)))
+              assert(stops.forall(_.reason.contains("connection 7")), stops.toString)
+            }
+        }
+      }
+    }
+  }
+
   test("what's set back as a connection starts, and a name given with HELLO, are set again as such") {
     resetting().use { case (port, received) =>
       RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
@@ -380,6 +401,35 @@ final class RedisClientSetupSpec extends CatsEffectSuite {
           after(received, 2).assertEquals(Vector(List("CLIENT", "TRACKING", "ON", "BCAST"), List("GET", "k"))) >>
           reconnected(client).assertEquals("value") >>
           after(received, 3).assertEquals(Vector(List("GET", "k")))
+      }
+    }
+  }
+
+  test(
+    "a setting refused on a new connection is logged by its command and what came back, never with its arguments or the server's message"
+  ) {
+    // tracking of keys under a prefix the application chose, which the server's error repeats
+    val tracking = Protocol("CLIENT", List("TRACKING", "ON", "BCAST", "PREFIX", "private-prefix")).as[Str, OK]
+    val refusals = List(
+      "-NOPERM this user can't track the prefix private-prefix\r\n" -> "the error NOPERM",
+      bulk("private-prefix")                                        -> "a bulk string of 14 bytes"
+    )
+    refusals.traverse_ { case (refusal, said) =>
+      IO.ref(Vector.empty[(LogLevel, String)]).flatMap { logged =>
+        implicit val logWriter: LogWriter[IO] = new LogWriter[IO] {
+          override def write[A: Show](level: LogLevel, a: =>A): IO[Unit] = logged.update(_ :+ (level -> implicitly[Show[A]].show(a)))
+        }
+        resetting(refuseTracking = _ == 2, refusal = refusal).use { case (port, _) =>
+          RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+            client.send(tracking).flatMap(IO.fromEither) >> reconnected(client).assertEquals("value")
+          }
+        } >> logged.get.map { lines =>
+          val refused = lines.collect { case (LogLevels.Error, line) if line.contains("set again") => line }
+          assertEquals(refused.size, 1, lines)
+          assert(refused.forall(line => line.contains("CLIENT TRACKING") && line.endsWith(s"got $said")), refused)
+          assert(!lines.exists(_._2.contains("private-prefix")), lines)
+          assert(!lines.exists(_._2.contains("this user")), lines)
+        }
       }
     }
   }

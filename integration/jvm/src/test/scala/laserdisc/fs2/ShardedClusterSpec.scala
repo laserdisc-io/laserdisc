@@ -79,6 +79,9 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
       .map(_.flatten)
       .unsafeRunSync()(using runtime)
 
+  // the id of the node at port, as CLUSTER SETSLOT names it
+  private def idOf(port: Port) = at(port)(cluster.myid).fold(e => fail(e.getMessage), identity)
+
   @tailrec private def until(what: String, attempts: Int = 300)(check: =>Boolean): Unit =
     if (!check)
       if (attempts == 0) fail(s"never $what")
@@ -208,6 +211,155 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
       )
     )
     assertEquals(names.map(_.map(_.map(_.value))), List.fill(3)(Right(Some("tracked"))))
+  }
+
+  test("a watch whose slot is moving fails with the ASK, instead of watching on another node than the transaction goes to") {
+    ready
+    val from                                           = idOf(ports(0))
+    val to                                             = idOf(ports(1))
+    def setslot(port: Port, step: Protocol.Single[OK]) = assertEquals(at(port)(step), Right(OK))
+    send(del("b"))
+    // b's slot, 3300, moving from the first primary to the second: the first sends a key it doesn't have on with ASK
+    setslot(ports(1), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.importing, from))
+    setslot(ports(0), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.migrating, to))
+    val outcome = RedisClient[IO]
+      .to("127.0.0.1", p)
+      .use { own =>
+        for {
+          watching <- own.send(watch("b"))
+          // the move is called off: the first primary serves the slot again, and another writes the key
+          _     <- IO(ports.take(2).foreach(port => setslot(port, cluster.setslot(Slot(3300)))))
+          _     <- IO(send(set("b", "other")))
+          tx    <- own.send(multi(set("b", "mine")))
+          after <- IO(send(get[String]("b")))
+        } yield (watching, tx, after)
+      }
+      .unsafeRunSync()(using runtime)
+    ports.take(2).foreach(port => at(port)(cluster.setslot(Slot(3300))))
+    send(del("b"))
+    outcome match {
+      case (watching, tx, after) =>
+        assert(watching.left.exists(_.getMessage.startsWith("ASK 3300 ")), watching.toString)
+        assertEquals(tx, Right(Some(Right(OK))))
+        assertEquals(after, Right(Some("mine")))
+    }
+  }
+
+  test("a key read with tracking opted in, sent on with ASK to the primary its slot is moving to, is tracked there") {
+    ready
+    val asking                                         = Protocol("ASKING", EmptyTuple).as[Str, OK]
+    val from                                           = idOf(ports(0))
+    val to                                             = idOf(ports(1))
+    def setslot(port: Port, step: Protocol.Single[OK]) = assertEquals(at(port)(step), Right(OK))
+    send(del("b"))
+    // b's slot, 3300, moving from the first primary to the second: the first sends a key it doesn't have on with ASK
+    setslot(ports(1), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.importing, from))
+    setslot(ports(0), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.migrating, to))
+    val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>
+      own.invalidations.take(1).compile.toList.start.flatMap { reading =>
+        IO.sleep(200.millis) >> own.send(server.client.tracking(server.servertypes.trackingOptions.here.optin)).flatMap(IO.fromEither) >>
+          own.send(get[String]("b").cached).flatMap { read =>
+            LiveServers.connector.to("127.0.0.1", ports(1), cluster = ClusterMode.Standalone).use(_.send(asking, set("b", 1))) >>
+              reading.joinWithNever.timeout(10.seconds).attempt.tupleLeft(read)
+          }
+      }
+    }
+    val result = seen.unsafeRunSync()(using runtime)
+    LiveServers.connector
+      .to("127.0.0.1", ports(1), cluster = ClusterMode.Standalone)
+      .use(_.send(asking, del("b")))
+      .unsafeRunSync()(using runtime)
+    ports.take(2).foreach(port => setslot(port, cluster.setslot(Slot(3300))))
+    result match {
+      case (read, notices) =>
+        assertEquals(read, Right(None))
+        assertEquals(notices, Right(List(Right(protocol.Feed.Invalidation.Keys(Seq(Key("b")))))))
+    }
+  }
+
+  test("a key read with tracking opted in, sent on with ASK to a primary not tracking, fails with its refusal of CLIENT CACHING") {
+    ready
+    val from                                           = idOf(ports(0))
+    val to                                             = idOf(ports(1))
+    def setslot(port: Port, step: Protocol.Single[OK]) = assertEquals(at(port)(step), Right(OK))
+    send(del("b"))
+    // b's slot, 3300, moving from the first primary to the second, whose connection doesn't track
+    setslot(ports(1), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.importing, from))
+    setslot(ports(0), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.migrating, to))
+    val read = RedisClient
+      .resp3[IO]
+      .to("127.0.0.1", p)
+      .use { own =>
+        own.send(server.client.tracking(server.servertypes.trackingOptions.here.optin)).flatMap(IO.fromEither) >>
+          own.node(RedisAddress("127.0.0.1", ports(1))).send(server.client.trackingoff).flatMap(IO.fromEither) >>
+          own.send(get[String]("b").cached)
+      }
+      .unsafeRunSync()(using runtime)
+    ports.take(2).foreach(port => setslot(port, cluster.setslot(Slot(3300))))
+    assert(read.left.exists(_.getMessage.contains("CLIENT CACHING")), s"$read")
+  }
+
+  test("tracking refused on one node's new connection keeps failing new streams when it's turned on again on another node") {
+    ready
+    val denying              = Protocol("ACL", "SETUSER" :: "default" :: "-client|tracking" :: Nil).as[Str, OK]
+    val allowing             = Protocol("ACL", "SETUSER" :: "default" :: "+client|tracking" :: Nil).as[Str, OK]
+    def kill(id: NonNegLong) = Protocol("CLIENT", "KILL" :: "ID" :: id.value.toString :: Nil).as[Num, Long]
+    val third                = RedisAddress("127.0.0.1", ports(2))
+    // KeyDB can't deny a subcommand
+    val denied = at(ports(2))(denying)
+    assume(denied == Right(OK), s"the server can't deny CLIENT TRACKING alone: $denied")
+    at(ports(2))(allowing)
+    val seen = RedisClient
+      .resp3[IO]
+      .to("127.0.0.1", p)
+      .use { own =>
+        for {
+          _     <- own.send(server.client.tracking(server.servertypes.trackingOptions.here)).flatMap(IO.fromEither)
+          _     <- own.send(get[String]("foo")).flatMap(IO.fromEither)
+          id    <- own.node(third).send(server.client.id).flatMap(IO.fromEither)
+          first <- own.invalidations.compile.drain.attempt.start
+          // foo's primary refuses to turn tracking on again on the new connection
+          _     <- IO(at(ports(2))(denying)) >> IO(at(ports(2))(kill(id)))
+          _     <- own.send(get[String]("foo")).flatMap(IO.fromEither)
+          ended <- first.joinWithNever.timeout(10.seconds)
+          // tracking turned on again through another primary
+          again   <- own.node(RedisAddress("127.0.0.1", ports(0))).send(server.client.tracking(server.servertypes.trackingOptions.here))
+          started <- own.invalidations.compile.drain.attempt.timeout(2.seconds).attempt
+        } yield (ended, again, started)
+      }
+      .guarantee(IO(at(ports(2))(allowing)).void)
+      .unsafeRunSync()(using runtime)
+    seen match {
+      case (ended, again, started) =>
+        assert(ended.left.exists(_.isInstanceOf[TrackingRefused]), s"$ended")
+        assertEquals(again, Right(OK))
+        assert(started.exists(_.left.exists(_.isInstanceOf[TrackingRefused])), s"$started")
+    }
+  }
+
+  test("keys read across slots with tracking opted in are tracked on the primary of each slot") {
+    ready
+    val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>
+      own.invalidations.take(2).compile.toList.start.flatMap { reading =>
+        IO.sleep(200.millis) >> own.send(server.client.tracking(server.servertypes.trackingOptions.here.optin)).flatMap(IO.fromEither) >>
+          own.send(mget[Option[String], Option[String]]("b", "foo").acrossSlots.cached).flatMap { read =>
+            IO(send(set("b", 1))) >> IO(send(set("foo", 2))) >> reading.joinWithNever.timeout(10.seconds).attempt.tupleLeft(read)
+          }
+      }
+    }
+    val (read, notices) = seen.unsafeRunSync()(using runtime)
+    send(del("b"))
+    send(del("foo"))
+    assert(read.isRight, s"$read")
+    assertEquals(
+      notices.map(_.toSet),
+      Right(
+        Set[Either[protocol.Feed.Unreadable, protocol.Feed.Invalidation]](
+          Right(protocol.Feed.Invalidation.Keys(Seq(Key("b")))),
+          Right(protocol.Feed.Invalidation.Keys(Seq(Key("foo"))))
+        )
+      )
+    )
   }
 
   test("a dedicated client waits for as long as it takes for an element on the primary of its key") {

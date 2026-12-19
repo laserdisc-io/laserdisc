@@ -93,7 +93,7 @@ final class StringDelExIncrExPSpec extends BaseSpec with StringP {
   }
 
   property("The String protocol using increx with decimal numbers reads the value and the increment applied") {
-    forAll { (k: Key, i: ValidDouble, u: ValidDouble, v: ValidDouble, a: ValidDouble) =>
+    forAll { (k: Key, i: FiniteDouble, u: ValidDouble, v: ValidDouble, a: ValidDouble) =>
       val protocol = increx(k, i, stringtypes.increx.float.upperBound(u).expiry(stringtypes.expiry.persist))
       assertEquals(protocol.encode, Arr(Bulk("INCREX"), Bulk(k), Bulk("BYFLOAT"), Bulk(i), Bulk("UBOUND"), Bulk(u), Bulk("PERSIST")))
       assertEquals(protocol.decodeRESP2(Arr(Bulk(v), Bulk(a))), Incremented(v.value, a.value))

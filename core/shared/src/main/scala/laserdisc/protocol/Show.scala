@@ -89,7 +89,10 @@ private[protocol] sealed trait ShowInstances {
   implicit final val accessFrequencyShow: Show[AccessFrequency] = Show.unsafeFromToString
   implicit final val blockingSecondsShow: Show[BlockingSeconds] = Show.instance(s => Numbers.show(s.value))
   implicit final val connectionNameShow: Show[ConnectionName]   = Show.unsafeFromToString
+  implicit final val cursorShow: Show[Cursor]                   = Show.instance(_.value)
   implicit final val dbIndexShow: Show[DbIndex]                 = Show.unsafeFromToString
+  implicit final val decrementShow: Show[Decrement]             = Show.unsafeFromToString
+  implicit final val finiteDoubleShow: Show[FiniteDouble]       = Show.instance(d => Numbers.show(d.value))
   implicit final val globPatternShow: Show[GlobPattern]         = Show.unsafeFromToString
   implicit final val hostShow: Show[Host]                       = Show.unsafeFromToString
   implicit final val ipAddressShow: Show[IpAddress]             = Show.unsafeFromToString
@@ -100,6 +103,7 @@ private[protocol] sealed trait ShowInstances {
   implicit final val nodeIdShow: Show[NodeId]                   = Show.unsafeFromToString
   implicit final val sha1Show: Show[Sha1]                       = Show.unsafeFromToString
   implicit final val nonNegDoubleShow: Show[NonNegDouble]       = Show.instance(d => Numbers.show(d.value))
+  implicit final val posDoubleShow: Show[PosDouble]             = Show.instance(d => Numbers.show(d.value))
   implicit final val nonNegIntShow: Show[NonNegInt]             = Show.unsafeFromToString
   implicit final val nonNegLongShow: Show[NonNegLong]           = Show.unsafeFromToString
   implicit final val nonZeroDoubleShow: Show[NonZeroDouble]     = Show.instance(d => Numbers.show(d.value))

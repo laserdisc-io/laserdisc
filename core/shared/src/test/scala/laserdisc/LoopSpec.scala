@@ -40,6 +40,12 @@ final class LoopSpec extends BaseSpec {
     assertEquals(client.timeouts, List(20.seconds, 20.seconds))
   }
 
+  test("A cursor loop goes on with a cursor above Long.MaxValue, as cursors are unsigned") {
+    val client = new Scripted(Arr(Bulk("18446744073709551615"), bulks("a")), Arr(Bulk("0"), bulks("b")))
+    assertEquals(client.stream(redis_8_10.scanAll), List(Key("a"), Key("b")) -> None)
+    assertEquals(client.commands, List(bulks("SCAN", "0"), bulks("SCAN", "18446744073709551615")))
+  }
+
   test("A loop stops at the first failed reply") {
     val client = new Scripted(Arr(Bulk("5"), bulks("a")), Err("ERR no"))
     assertEquals(client.stream(redis_8_10.scanAll), List(Key("a")) -> Some(Err("ERR no")))
@@ -49,7 +55,7 @@ final class LoopSpec extends BaseSpec {
     val replies = List(Arr(Bulk("3"), bulks("f", "1")), Arr(Bulk("0"), NilArr))
 
     val hashes = new Scripted(replies*)
-    assertEquals(hashes.stream(redis_8_10.hscanAll(Key("h"), PosInt(2))), List(KV(Key("f"), "1")) -> None)
+    assertEquals(hashes.stream(redis_8_10.hscanAll[String](Key("h"), PosInt(2))), List(KV(Key("f"), "1")) -> None)
     assertEquals(hashes.commands, List(bulks("HSCAN", "h", "0", "COUNT", "2"), bulks("HSCAN", "h", "3", "COUNT", "2")))
 
     val sets = new Scripted(replies*)

@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import cats.Functor
+import cats.{Apply, Functor}
 import cats.effect.kernel.{Concurrent, Deferred, Ref}
 
 import scala.concurrent.duration.FiniteDuration
@@ -33,7 +33,7 @@ sealed trait Request[F[_]] {
   def callback: Maybe[A] => F[Unit]
 
   // the command's name, upper-cased, when it's one the client looks out for, found once for the request: none for any other command, and
-  // for a transaction
+  // for a transaction. CLIENT CACHING is named with its subcommand
   private[fs2] def special: Option[String]
 }
 
@@ -61,12 +61,27 @@ object Request {
   // those that can set what a new connection is set to again
   private[fs2] final val KeptCommands: Set[String] = Set("CLIENT", "READONLY", "READWRITE", "HELLO")
 
+  // CLIENT CACHING sent alone, which isn't sent, as it would apply to whatever goes next on the connection
+  private[fs2] final val Caching: String = "CLIENT CACHING"
+
+  // one of those sent cached, which isn't sent, as the client wouldn't look out for it, and caching only applies to reads: named as
+  // "CACHED", then the command's name
+  private[fs2] final val CachedPrefix: String = "CACHED "
+
   private final val Special: Set[String] = FeedCommands ++ TransactionCommands ++ KeptCommands
 
   private def special(protocol: Protocol[?]): Option[String] = protocol match {
-    case single: Protocol.Single[?] => Special.find(_.equalsIgnoreCase(single.command))
+    case single: Protocol.Single[?] =>
+      Special.find(_.equalsIgnoreCase(single.command)).map { name =>
+        if (name == "CLIENT" && single.parameters.headOption.exists(_.value.equalsIgnoreCase("CACHING"))) Caching else name
+      }
+    case cached: Protocol.Cached[?] => special(cached.command).map(CachedPrefix + _)
     case _                          => None
   }
+
+  // the command of one sent cached that the client looks out for, if it's one
+  private[fs2] def cachedSpecial[F[_]](request: Request[F]): Option[String] =
+    request.special.filter(_.startsWith(CachedPrefix)).map(_.drop(CachedPrefix.length))
 }
 
 // the requests of one send, which go to the server together and in order. Whoever takes the claim first has them: the connection, which
@@ -101,8 +116,13 @@ object Batch {
 }
 
 // a send's claim, or the claim of one part of a send split among a cluster's nodes, each part going to its node's connection: they share
-// whether the caller gave up, so that giving up keeps back every part not taken yet. A part taken is sent, even if the caller then gives up
-private[fs2] final class Claim[F[_]] private (shared: Ref[F, Claim.State], part: Int) {
+// whether the caller gave up, so that giving up keeps back every part not taken yet. A part taken is sent, even if the caller then gives up.
+// They also share the turn of the send's request redirected last, which the next one redirected waits for
+private[fs2] final class Claim[F[_]] private (
+    shared: Ref[F, Claim.State],
+    part: Int,
+    redirected: Ref[F, Option[Deferred[F, Unit]]]
+) {
 
   // by a connection: true when it has the part to send, false when the caller gave up first, or another connection took it
   def take: F[Boolean] = shared.modify { state =>
@@ -121,15 +141,22 @@ private[fs2] final class Claim[F[_]] private (shared: Ref[F, Claim.State], part:
   // by the caller: true when the part wasn't taken, so it won't be sent
   def giveUp: F[Boolean] = shared.modify(state => state.copy(givenUp = true) -> !state.taken(part))
 
+  // whether the caller gave up, as a connection asks before each step of a part it sends in more than one, as after a MULTI's OK
+  def givenUp(implicit F: Functor[F]): F[Boolean] = F.map(shared.get)(_.givenUp)
+
   // the claim of another part of the same send
-  def another: F[Claim[F]] = shared.modify(state => state.copy(parts = state.parts + 1) -> new Claim(shared, state.parts))
+  def another: F[Claim[F]] = shared.modify(state => state.copy(parts = state.parts + 1) -> new Claim(shared, state.parts, redirected))
+
+  // by a request of the send that's redirected, with what it completes once it's on its way: the turn of the send's request redirected
+  // before it, if any, which it waits for
+  def redirectedAfter(mine: Deferred[F, Unit]): F[Option[Deferred[F, Unit]]] = redirected.getAndSet(Some(mine))
 }
 
 private[fs2] object Claim {
   final case class State(givenUp: Boolean, taken: Set[Int], parts: Int)
 
-  def apply[F[_]](implicit F: Ref.Make[F], M: Functor[F]): F[Claim[F]] =
-    M.map(Ref.of[F, State](State(givenUp = false, Set.empty, 1)))(new Claim(_, 0))
+  def apply[F[_]](implicit F: Ref.Make[F], M: Apply[F]): F[Claim[F]] =
+    M.map2(Ref.of[F, State](State(givenUp = false, Set.empty, 1)), Ref.of[F, Option[Deferred[F, Unit]]](None))(new Claim(_, 0, _))
 }
 
 // a request sent to the server: its reply is due by due, and it's answered once all the expected replies have arrived. setup says it's

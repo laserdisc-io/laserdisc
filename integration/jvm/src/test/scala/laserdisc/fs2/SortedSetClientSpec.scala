@@ -65,7 +65,7 @@ final class ValkeySortedSetClientSpec extends SortedSetClientSpec(LiveServers.po
     send(del("ss:x"))
     send(zadd("ss:x", "a", 1.0, "b", 2.0))
 
-    assertEquals(send(zscannoscores[String]("ss:x", 0L)).values, Some(Seq("a", "b")))
+    assertEquals(send(zscannoscores[String]("ss:x", Cursor.start)).values, Some(Seq("a", "b")))
     assertEquals(send(zrankwithscore("ss:x", "b")).map { case (rank, score) => rank.value -> score }, Some(1 -> 2.0))
     assertEquals(
       send(zmpop[String](OneOrMoreKeys.unsafeFrom(List(Key("ss:x"))), sortedsettypes.pop.max)),

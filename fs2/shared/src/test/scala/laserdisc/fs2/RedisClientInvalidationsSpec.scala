@@ -23,6 +23,7 @@ package laserdisc
 package fs2
 
 import cats.effect.IO
+import cats.syntax.all.*
 import commandsOf.redis_6_2.*
 import laserdisc.fs2.literals.*
 import laserdisc.fs2.FakeRedisServer.*
@@ -111,6 +112,94 @@ final class RedisClientInvalidationsSpec extends CatsEffectSuite {
           }
         }
         .assertEquals(List(Right(Invalidation.Everything)))
+    }
+  }
+
+  test("when tracking is refused on a new connection, each stream gets Everything and fails, until tracking is turned on again") {
+    val refusal = "NOPERM this user has no permissions to run the 'client|tracking' command"
+    IO.ref(0).flatMap { trackings =>
+      // the first connection agrees to tracking and closes after a GET; the next refuses to turn it on again, then agrees
+      val server = FakeRedisServer { (n, requests) =>
+        requests
+          .map(words)
+          .evalMap {
+            case "HELLO" :: _                         => IO.pure(helloReply)
+            case "CLIENT" :: "TRACKING" :: _ if n > 1 =>
+              trackings.getAndUpdate(_ + 1).map(refused => if (refused == 0) s"-$refusal\r\n" else "+OK\r\n")
+            case "CLIENT" :: _    => IO.pure("+OK\r\n")
+            case List("GET", key) => IO.pure(notice(key) + bulk("v"))
+            case other            => IO.raiseError(new RuntimeException(s"unexpected command $other"))
+          }
+          .take(if (n == 1) 3L else Long.MaxValue)
+      }
+      server.use { port =>
+        val lost = TrackingRefused(RedisAddress("127.0.0.1", port), refusal)
+        RedisClient
+          .resp3[IO]
+          .to("127.0.0.1", port, cluster = ClusterMode.Standalone)
+          .use { redis =>
+            redis.invalidations.attempt.compile.toList.start.flatMap { reading =>
+              for {
+                _       <- IO.sleep(200.millis)
+                _       <- redis.send(client.tracking(servertypes.trackingOptions.here)).flatMap(IO.fromEither)
+                _       <- redis.send(get[String]("a"))
+                _       <- untilReplied(redis.send(get[String]("b"), 2.seconds))
+                ended   <- reading.joinWithNever.timeout(5.seconds)
+                after   <- redis.invalidations.attempt.compile.toList
+                again   <- redis.send(client.tracking(servertypes.trackingOptions.here))
+                tracked <- redis.invalidations.take(1).compile.toList.start.flatMap { next =>
+                  IO.sleep(200.millis) >> redis.send(get[String]("c")) >> next.joinWithNever.timeout(5.seconds)
+                }
+              } yield {
+                assertEquals(ended.last, Left(lost))
+                assert(ended.init.contains(Right(Right(Invalidation.Everything))), ended.toString)
+                assertEquals(after, List(Right(Right(Invalidation.Everything)), Left(lost)))
+                assertEquals(again, Right(OK))
+                assertEquals(tracked, List(Right(Invalidation.Keys(List(Key("c"))))))
+              }
+            }
+          }
+      }
+    }
+  }
+
+  test("releasing a client ends its streams with ClientTerminated, and another client from the same builder gets its own notices") {
+    tracking(key => notice(key)).use { port =>
+      val opened = RedisClient.resp3[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone)
+      opened
+        .use { redis =>
+          val reading = redis.invalidations.attempt.compile.toList.start
+          (reading, reading, redis.trackingStops.attempt.compile.toList.start).tupled.flatMap { case (one, other, stops) =>
+            IO.sleep(200.millis) >>
+              redis.send(client.tracking(servertypes.trackingOptions.here)).flatMap(IO.fromEither) >>
+              redis.send(get[String]("a")) >>
+              IO.pure((one, other, stops, redis))
+          }
+        }
+        .flatMap { case (one, other, stops, released) =>
+          for {
+            first  <- one.joinWithNever.timeout(5.seconds)
+            second <- other.joinWithNever.timeout(5.seconds)
+            ended  <- stops.joinWithNever.timeout(5.seconds)
+            after  <- released.invalidations.attempt.compile.toList.timeout(5.seconds)
+            again  <- opened.use { redis =>
+              redis.invalidations.take(1).compile.toList.start.flatMap { next =>
+                IO.sleep(200.millis) >>
+                  redis.send(client.tracking(servertypes.trackingOptions.here)).flatMap(IO.fromEither) >>
+                  redis.send(get[String]("b")) >>
+                  next.joinWithNever.timeout(5.seconds)
+              }
+            }
+          } yield {
+            // a notice not taken yet may be left for Everything, which covers it
+            val ending = List(Right(Right(Invalidation.Everything)), Left(ClientTerminated))
+            assertEquals(first.takeRight(2), ending)
+            assertEquals(second.takeRight(2), ending)
+            assertEquals(ended, List(Left(ClientTerminated)))
+            assertEquals(after, ending)
+            assertEquals(again, List(Right(Invalidation.Keys(List(Key("b"))))))
+          }
+        }
     }
   }
 

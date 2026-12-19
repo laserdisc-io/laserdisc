@@ -35,6 +35,9 @@ abstract class BaseSpec extends ScalaCheckSuite with ScalaCheckSettings with Bas
   protected final type EmptyString = TestTypes.EmptyString
   protected final val EmptyString: EmptyString = TestTypes.EmptyString
 
+  // the cursor whose 64 bits are those of l, read as unsigned
+  protected final def cursor(l: Long): Cursor = Cursor.from(java.lang.Long.toUnsignedString(l)).fold(sys.error, identity)
+
   private final val dashChar: Char     = 0x002d.toChar
   private final val dashString: String = dashChar.toString
   private final val dotString: String  = 0x002e.toChar.toString
@@ -143,6 +146,7 @@ abstract class BaseSpec extends ScalaCheckSuite with ScalaCheckSettings with Bas
     chooseNum(LongitudeMinValueWit.value, LongitudeMaxValueWit.value).filter(longitudeIsValid) :| "longitude"
   final val nodeIdGen: Gen[String]        = strOfNSameFreqGen(40, hexGen).filter(nodeIdIsValid) :| "node id"
   final val sha1Gen: Gen[String]          = strOfNSameFreqGen(40, hexGen).filter(sha1IsValid) :| "sha1"
+  final val finiteDoubleGen: Gen[Double]  = chooseNum(DMin, DMax) :| "finite double"
   final val nonNegDoubleGen: Gen[Double]  = chooseNum(0.0d, DMax).filter(nonNegDoubleIsValid) :| "double >= 0.0D"
   final val nonNegIntGen: Gen[Int]        = chooseNum(0, IMax).filter(nonNegIntIsValid) :| "int >= 0"
   final val nonNegLongGen: Gen[Long]      = chooseNum(0L, LMax).filter(nonNegLongIsValid) :| "long >= 0L"
@@ -174,13 +178,17 @@ abstract class BaseSpec extends ScalaCheckSuite with ScalaCheckSettings with Bas
   implicit final val nonNegDoubleArb: Arbitrary[NonNegDouble]   = Arbitrary(nonNegDoubleGen.map(NonNegDouble.unsafeFrom))
   implicit final val nonNegIntArb: Arbitrary[NonNegInt]         = Arbitrary(nonNegIntGen.map(NonNegInt.unsafeFrom))
   implicit final val nonNegLongArb: Arbitrary[NonNegLong]       = Arbitrary(nonNegLongGen.map(NonNegLong.unsafeFrom))
+  implicit final val decrementArb: Arbitrary[Decrement]         = Arbitrary(chooseNum(LMin + 1L, LMax).map(Decrement.unsafeFrom))
+  implicit final val finiteDoubleArb: Arbitrary[FiniteDouble]   = Arbitrary(finiteDoubleGen.map(FiniteDouble.unsafeFrom))
   implicit final val nonZeroDoubleArb: Arbitrary[NonZeroDouble] = Arbitrary(nonZeroDoubleGen.map(NonZeroDouble.unsafeFrom))
   implicit final val nonZeroIntArb: Arbitrary[NonZeroInt]       = Arbitrary(nonZeroIntGen.map(NonZeroInt.unsafeFrom))
   implicit final val nonZeroLongArb: Arbitrary[NonZeroLong]     = Arbitrary(nonZeroLongGen.map(NonZeroLong.unsafeFrom))
-  implicit final val scanKeyArb: Arbitrary[Scan[Key]]           =
-    Arbitrary(nonNegLongArb.arbitrary.flatMap(l => option(listOf(keyArb.arbitrary)).map(Scan(l, _))))
-  implicit final val scanKVArb: Arbitrary[ScanKV] =
-    Arbitrary(nonNegLongArb.arbitrary.flatMap(l => option(listOf(kvArb[String].arbitrary)).map(ScanKV(l, _))))
+  // any 64 bits, as a cursor is unsigned: half of them are above Long.MaxValue
+  implicit final val cursorArb: Arbitrary[Cursor]     = Arbitrary(Arbitrary.arbitrary[Long].map(cursor))
+  implicit final val scanKeyArb: Arbitrary[Scan[Key]] =
+    Arbitrary(cursorArb.arbitrary.flatMap(c => option(listOf(keyArb.arbitrary)).map(Scan(c, _))))
+  implicit final val scanKVArb: Arbitrary[Scan[KV[String]]] =
+    Arbitrary(cursorArb.arbitrary.flatMap(c => option(listOf(kvArb[String].arbitrary)).map(Scan(c, _))))
   implicit final val slotArb: Arbitrary[Slot]                   = Arbitrary(slotGen)
   implicit final val twoOrMoreKeysArb: Arbitrary[TwoOrMoreKeys] = Arbitrary(twoOrMore(keyArb.arbitrary).map(TwoOrMoreKeys.unsafeFrom))
   implicit final val twoOrMoreWeightedKeysArb: Arbitrary[TwoOrMoreWeightedKeys] = Arbitrary(

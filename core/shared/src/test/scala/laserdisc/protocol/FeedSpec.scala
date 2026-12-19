@@ -68,6 +68,13 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
     assert(feed.message(bulks("pmessage", "z*", "ab", "m")).isLeft)
   }
 
+  test("A psubscribe feed refuses a channel that isn't UTF-8, which another client can publish to, as its text would be another's") {
+    val feed    = psubscribe[String](OneOrMore.unsafeFrom(List(GlobPattern("a*"))))
+    val channel = Bulk(hex"61ff")
+    val read    = feed.message(Arr(Bulk("pmessage"), Bulk("a*"), channel, Bulk("m")))
+    assert(read.left.exists(_.getMessage.contains("isn't valid UTF-8")), read.toString)
+  }
+
   test("An ssubscribe feed sends the channels, and reads each message") {
     val feed = ssubscribe[String](keys)
     assertEquals(feed.command, bulks("SSUBSCRIBE", "a", "b"))
@@ -163,6 +170,41 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
     assert(monitor.message(Str("""1793945914.511813 [0 172.17.0.1:52012] SET k 1""")).isLeft)
   }
 
+  test("A cached command sends CLIENT CACHING right before it, and its result is the command's, or CLIENT CACHING's refusal") {
+    import laserdisc.redis_6_2.CachedOps
+    val read = redis_6_2.get[String](Key("a")).cached
+    assertEquals(read.frames, Seq(bulks("CLIENT", "CACHING", "YES"), bulks("GET", "a")))
+    assertEquals(redis_6_2.get[String](Key("a")).notCached.frames.head, bulks("CLIENT", "CACHING", "NO"))
+    assertEquals(read.decodeReplies(Seq(Str("OK"), Bulk("v"))), Some("v"))
+    assertEquals(read.decodeReplies(Seq(Str("OK"), NullBulk)), Option.empty[String])
+    assertLeftEquals(read.decodeReplies(Seq(Err("ERR no tracking"), Bulk("v"))), Err("ERR no tracking"))
+    assertEquals(read.map(_.map(_.length)).decodeReplies(Seq(Str("OK"), Bulk("abc"))), Some(3))
+    // sent across slots, each part has its own CLIENT CACHING, as it applies only to the command after it
+    val across = redis_6_2.mget[String, String](Key("b"), Key("foo")).acrossSlots.notCached
+    assertEquals(across.inParts.map(_.parts.size), Some(2))
+    across.inParts.toList.flatMap(_.parts).foreach { case (_, _, part) =>
+      assertEquals(across.asPart(part).frames, Seq(bulks("CLIENT", "CACHING", "NO"), part.encode))
+    }
+    // after an ASK, both go in a transaction, as ASKING lets in only the command after it
+    assertEquals(
+      read.cachedInTransaction.map(_.frames),
+      Some(Seq(bulks("MULTI"), bulks("CLIENT", "CACHING", "YES"), bulks("GET", "a"), bulks("EXEC")))
+    )
+  }
+
+  test("A cached command sent in a transaction fails with CLIENT CACHING's refusal, which comes only once EXEC runs it") {
+    import laserdisc.redis_6_2.CachedOps
+    val queued  = Seq(Str("OK"), Str("QUEUED"), Str("QUEUED"))
+    val refusal = Err("ERR CLIENT CACHING can be called only when the client is in tracking mode with OPTIN or OPTOUT mode enabled")
+    List(redis_6_2.get[String](Key("a")).cached, redis_6_2.get[String](Key("a")).notCached).foreach { cached =>
+      val inTransaction = cached.cachedInTransaction.getOrElse(fail("not in a transaction"))
+      assertEquals(inTransaction.decodeReplies(queued :+ Arr(Str("OK"), Bulk("v"))), Some("v"))
+      assertLeftEquals(inTransaction.decodeReplies(queued :+ Arr(refusal, Bulk("v"))), refusal)
+      assertLeftEquals(inTransaction.decodeReplies(queued :+ Arr(Str("OK"), Err("WRONGTYPE no"))), Err("WRONGTYPE no"))
+      assertLeftEquals(inTransaction.decodeReplies(queued :+ Arr(refusal, Err("WRONGTYPE no"))), refusal)
+    }
+  }
+
   test("CLIENT TRACKING sends its options, and CLIENT TRACKINGINFO and GETREDIR read where the notices go") {
     val c  = redis_6_2.client
     val o  = redis_6_2.servertypes.trackingOptions
@@ -175,8 +217,6 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
     assertEquals(c.tracking(o.redirect(id).optin).encode, bulks("CLIENT", "TRACKING", "ON", "REDIRECT", "5", "OPTIN"))
     assertEquals(c.tracking(o.redirect(id).optout).encode, bulks("CLIENT", "TRACKING", "ON", "REDIRECT", "5", "OPTOUT"))
     assertEquals(c.trackingoff.encode, bulks("CLIENT", "TRACKING", "OFF"))
-    assertEquals(c.caching(true).encode, bulks("CLIENT", "CACHING", "YES"))
-    assertEquals(c.caching(false).encode, bulks("CLIENT", "CACHING", "NO"))
     assertEquals(c.getredir.decodeRESP2(Num(-1L)), None)
     assertEquals(c.getredir.decodeRESP2(Num(0L)), None)
     assertEquals(c.getredir.decodeRESP2(Num(5L)), Some(id))

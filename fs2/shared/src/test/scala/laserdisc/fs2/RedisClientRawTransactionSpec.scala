@@ -73,16 +73,17 @@ final class RedisClientRawTransactionSpec extends CatsEffectSuite {
       else requests.as(bulk("v"))
     }
     server.use { port =>
-      RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(5.seconds, 5.seconds), cluster = ClusterMode.Standalone).use { client =>
-        for {
-          multi   <- client.send(typed("MULTI"))
-          discard <- after(client, typed("DISCARD"))
-          get     <- IO.sleep(600.millis) >> client.send(typed("GET", "a"), 2.seconds)
-        } yield {
-          assertEquals(multi, Right(Str("OK")))
-          assert(discard.left.exists(_.isInstanceOf[TransactionLost]), discard)
-          assertEquals(get, Right(Bulk("v")))
-        }
+      RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect.unsafeFrom(5.seconds, 5.seconds), cluster = ClusterMode.Standalone).use {
+        client =>
+          for {
+            multi   <- client.send(typed("MULTI"))
+            discard <- after(client, typed("DISCARD"))
+            get     <- IO.sleep(600.millis) >> client.send(typed("GET", "a"), 2.seconds)
+          } yield {
+            assertEquals(multi, Right(Str("OK")))
+            assert(discard.left.exists(_.isInstanceOf[TransactionLost]), discard)
+            assertEquals(get, Right(Bulk("v")))
+          }
       }
     }
   }

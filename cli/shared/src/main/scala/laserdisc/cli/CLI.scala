@@ -108,6 +108,8 @@ object CLI extends IOApp { self =>
       else if (is("REPLCONF")) refused(command, "it's for replicas, and some of its forms get no reply")
       else if (is("CLIENT") && args.size >= 2 && args.head.equalsIgnoreCase("REPLY") && !args(1).equalsIgnoreCase("ON"))
         refused(s"$command ${args.take(2).mkString(" ")}", "the server would stop replying")
+      else if (is("CLIENT") && args.headOption.exists(_.equalsIgnoreCase("CACHING")) && cachingOf(args).isEmpty)
+        refused((command :: args).mkString(" "), "CLIENT CACHING takes YES or NO")
       else if (is("HELLO") && args.headOption.contains("3") && !resp3)
         refused(s"$command 3", "the prompt speaks RESP2. Start the prompt with -3 to speak RESP3")
       else if (is("HELLO") && args.exists(_.equalsIgnoreCase("AUTH")))
@@ -117,6 +119,39 @@ object CLI extends IOApp { self =>
       else if (is("AUTH")) refused(command, "a new connection would forget it. Start the prompt with -a, and --user if there's one")
       else if (is("SELECT")) refused(command, "a new connection would forget it. Start the prompt with -n")
       else None
+    }
+
+    // CLIENT CACHING's YES or NO, as typed after CLIENT: whether it caches
+    private def cachingOf(args: List[String]): Option[Boolean] =
+      args match {
+        case sub :: yesNo :: Nil if sub.equalsIgnoreCase("CACHING") && yesNo.equalsIgnoreCase("YES") => Some(true)
+        case sub :: yesNo :: Nil if sub.equalsIgnoreCase("CACHING") && yesNo.equalsIgnoreCase("NO")  => Some(false)
+        case _                                                                                       => None
+      }
+
+    // the commands that change the connection or a transaction typed one command at a time, which CLIENT CACHING isn't sent with
+    private final val NotCached: Set[String] =
+      Set("CLIENT", "HELLO", "READONLY", "READWRITE", "MULTI", "EXEC", "DISCARD", "WATCH", "UNWATCH")
+
+    // what's sent for a command typed: the command, with the CLIENT CACHING typed before it, if one was
+    private[cli] final case class Sending(protocol: Protocol.Single[RESP], cached: Option[Boolean])
+
+    // a CLIENT CACHING typed is held, then sent with the command typed after it, as it applies to that command only: sent alone, it could
+    // apply to another. In a transaction typed one command at a time it's sent as typed, as the server queues it right before the command
+    // after it. Gives what's held after the command typed, and what to show for it, or what to send
+    private[cli] def pairing(
+        inTransaction: Boolean,
+        held: Option[Boolean],
+        typed: Protocol.Single[RESP]
+    ): (Option[Boolean], Either[String, Sending]) = {
+      val caching = if (typed.command.equalsIgnoreCase("CLIENT")) cachingOf(typed.parameters.map(_.value).toList) else None
+      (caching, held) match {
+        case (Some(on), Some(_)) if !inTransaction => Some(on) -> Left("(sent with the next command, instead of the CLIENT CACHING before)")
+        case (Some(on), None) if !inTransaction    => Some(on) -> Left("(sent with the next command)")
+        case (_, Some(_)) if NotCached.exists(_.equalsIgnoreCase(typed.command)) =>
+          held -> Left(s"(error) ${typed.command} isn't supported here after CLIENT CACHING, which is sent with the command after it")
+        case _ => None -> Right(Sending(typed, held))
+      }
     }
 
     private def forNow(reason: Throwable): Boolean = reason match {
@@ -308,106 +343,126 @@ object CLI extends IOApp { self =>
       Stream
         .resource(connecting)
         .evalMap { case (redisClient, notices) =>
-          (Semaphore[IO](1), IO.ref(false), IO.ref(false)).flatMapN { case (screen, waiting, tracking) =>
-            val database   = options.database.filter(_.value != 0).fold("")(db => s"[${db.value}]")
-            val promptText = s"${options.host}:${options.port}$database> "
+          (Semaphore[IO](1), IO.ref(false), IO.ref(false), IO.ref(Option.empty[Boolean]), IO.ref(false)).flatMapN {
+            case (screen, waiting, tracking, held, inTransaction) =>
+              val database   = options.database.filter(_.value != 0).fold("")(db => s"[${db.value}]")
+              val promptText = s"${options.host}:${options.port}$database> "
 
-            def write(msg: String): IO[Unit] = Stream.emit(msg).through(text.utf8.encode).through(out).compile.drain
+              def write(msg: String): IO[Unit] = Stream.emit(msg).through(text.utf8.encode).through(out).compile.drain
 
-            // what's shown goes out whole, as a notice can come at any time; a prompt means no command is waiting for its reply
-            val emptyPrompt: IO[Unit]         = screen.permit.surround(waiting.set(false) >> write(promptText))
-            def prompt(msg: String): IO[Unit] = screen.permit.surround(waiting.set(false) >> write(msg + promptText))
+              // what's shown goes out whole, as a notice can come at any time; a prompt means no command is waiting for its reply
+              val emptyPrompt: IO[Unit]         = screen.permit.surround(waiting.set(false) >> write(promptText))
+              def prompt(msg: String): IO[Unit] = screen.permit.surround(waiting.set(false) >> write(msg + promptText))
 
-            // a notice that comes while a command waits for its reply is shown before the reply; one that comes at the prompt ends the
-            // line there and prompts again. Only those after CLIENT TRACKING ON at the prompt are shown, as after a new connection the
-            // client says everything is invalidated, tracking or not
-            def notice(received: Either[Feed.Unreadable, Feed.Invalidation]): IO[Unit] = {
-              val shown = received match {
-                case Right(Feed.Invalidation.Keys(keys)) =>
-                  s"invalidate: ${keys.map(key => RESPFormat.printable(key.value)).mkString(", ")}"
-                case Right(Feed.Invalidation.Everything) => "invalidate: everything"
-                case Left(unreadable)                    => s"ERROR ${messageOf(unreadable.error)}"
-              }
-              screen.permit.surround {
-                (tracking.get, waiting.get).flatMapN {
-                  case (false, _)    => IO.unit
-                  case (true, true)  => write(s"<<< $shown$LF")
-                  case (true, false) => write(s"$LF<<< $shown$LF$promptText")
+              // a notice that comes while a command waits for its reply is shown before the reply; one that comes at the prompt ends the
+              // line there and prompts again. Only those after CLIENT TRACKING ON at the prompt are shown, as after a new connection the
+              // client says everything is invalidated, tracking or not
+              def notice(received: Either[Feed.Unreadable, Feed.Invalidation]): IO[Unit] = {
+                val shown = received match {
+                  case Right(Feed.Invalidation.Keys(keys)) =>
+                    s"invalidate: ${keys.map(key => RESPFormat.printable(key.value)).mkString(", ")}"
+                  case Right(Feed.Invalidation.Everything) => "invalidate: everything"
+                  case Left(unreadable)                    => s"ERROR ${messageOf(unreadable.error)}"
                 }
-              }
-            }
-
-            // CLIENT TRACKING ON or OFF, typed: whether it turns tracking on
-            def turnsTracking(protocol: Protocol.Single[RESP]): Option[Boolean] =
-              protocol.parameters.map(_.value).toList match {
-                case sub :: onOff :: _ if protocol.command.equalsIgnoreCase("CLIENT") && sub.equalsIgnoreCase("TRACKING") =>
-                  if (onOff.equalsIgnoreCase("ON")) Some(true) else if (onOff.equalsIgnoreCase("OFF")) Some(false) else None
-                case _ => None
-              }
-
-            val protocol: Pipe[IO, String, Protocol.Single[RESP]] =
-              _.map(CommandLine.parse(_, ISO_8859_1)).flatMap {
-                case Left(error)            => Stream.exec(prompt(s"(error) $error$LF"))
-                case Right(Nil)             => Stream.exec(emptyPrompt)
-                case Right(command :: args) =>
-                  val name = new String(command.toArray, UTF_8)
-                  refusal(name, args.map(arg => new String(arg.toArray, UTF_8)), options.resp3) match {
-                    case Some(reason) => Stream.exec(prompt(s"(error) $reason$LF"))
-                    case None         => Stream.emit(Protocol(name, args.map(Bulk(_))).as(using RESPRead.raw))
+                screen.permit.surround {
+                  (tracking.get, waiting.get).flatMapN {
+                    case (false, _)    => IO.unit
+                    case (true, true)  => write(s"<<< $shown$LF")
+                    case (true, false) => write(s"$LF<<< $shown$LF$promptText")
                   }
+                }
               }
 
-            emptyPrompt >>
-              in
-                // a character for each byte, so that what isn't UTF-8 is sent as it was typed: a line is split at its ASCII newline
-                .chunks
-                .map(chunk => new String(chunk.toArray, ISO_8859_1))
-                // the end of input is marked, so that each line goes out once it's typed: input ending with a newline, or empty, has only
-                // the mark last, which isn't a line typed, and its prompt would be shown twice
-                .append(Stream.emit(EndOfInput))
-                .through(text.lines)
-                .flatMap {
-                  case EndOfInput                        => Stream.empty
-                  case last if last.endsWith(EndOfInput) => Stream.emit(last.dropRight(EndOfInput.length))
-                  case line                              => Stream.emit(line)
+              // CLIENT TRACKING ON or OFF, typed: whether it turns tracking on
+              def turnsTracking(protocol: Protocol.Single[RESP]): Option[Boolean] =
+                protocol.parameters.map(_.value).toList match {
+                  case sub :: onOff :: _ if protocol.command.equalsIgnoreCase("CLIENT") && sub.equalsIgnoreCase("TRACKING") =>
+                    if (onOff.equalsIgnoreCase("ON")) Some(true) else if (onOff.equalsIgnoreCase("OFF")) Some(false) else None
+                  case _ => None
                 }
-                .through(protocol)
-                .evalMap { protocol =>
-                  // a send that fails, as when it times out, shows the error like a reply would, and the prompt carries on
-                  val sending = Forever.from(protocol).fold(redisClient.send(protocol, timeout))(redisClient.send(_)).attempt.map(_.flatten)
-                  for {
-                    _                     <- screen.permit.surround(waiting.set(true))
-                    startTime             <- IO(System.nanoTime())
-                    maybeProtocolResponse <- sending
-                    endTime               <- IO(System.nanoTime())
-                    _ <- turnsTracking(protocol).traverse_(on => tracking.set(on).whenA(maybeProtocolResponse == Right(Str("OK"))))
-                    raw = RESPFormat.isRaw(protocol.command, protocol.parameters.map(_.value).toList)
-                  } yield (maybeProtocolResponse, endTime - startTime, raw)
-                }
-                .evalMap {
-                  // the server refusing the password or the database would refuse every command, so the prompt stops; one refusing for
-                  // now, as with too many clients, is shown like any other error, and the client connects again
-                  case (Left(refused @ ConnectionSetupRefused(_, reason)), _, _) if !forNow(reason) =>
-                    screen.permit.surround(write(s"ERROR ${messageOf(refused)}$LF")).as(true)
-                  case (reply, nanos, raw) =>
-                    val ms    = nanos.toDouble / 1000000d
-                    val shown = reply match {
-                      case Left(err: Err)     => RESPFormat.format(err)
-                      case Left(e)            => s"ERROR ${messageOf(e)}"
-                      case Right(resp) if raw => RESPFormat.formatRaw(resp)
-                      case Right(resp)        => RESPFormat.format(resp)
+
+              // a send that fails, as when it times out, shows the error like a reply would, and the prompt carries on
+              def send(sending: Sending): IO[(Maybe[RESP], Long, Boolean)] = {
+                val protocol = sending.protocol
+                val cached   = sending.cached.fold[Protocol[RESP]](protocol)(Protocol.cachedNeeding[RESP, RESPVersion](_, protocol))
+                val forever  = Forever.from(protocol).map(forever => sending.cached.fold(forever)(forever.cached))
+                val name     = Ascii.upper(protocol.command)
+                for {
+                  _                     <- screen.permit.surround(waiting.set(true))
+                  startTime             <- IO(System.nanoTime())
+                  maybeProtocolResponse <- forever.fold(redisClient.send(cached, timeout))(redisClient.send(_)).attempt.map(_.flatten)
+                  endTime               <- IO(System.nanoTime())
+                  _ <- turnsTracking(protocol).traverse_(on => tracking.set(on).whenA(maybeProtocolResponse == Right(Str("OK"))))
+                  _ <- inTransaction.set(true).whenA(name == "MULTI" && maybeProtocolResponse == Right(Str("OK")))
+                  _ <- inTransaction.set(false).whenA(name == "EXEC" || name == "DISCARD")
+                  raw = RESPFormat.isRaw(protocol.command, protocol.parameters.map(_.value).toList)
+                } yield (maybeProtocolResponse, endTime - startTime, raw)
+              }
+
+              val protocol: Pipe[IO, String, Protocol.Single[RESP]] =
+                _.map(CommandLine.parse(_, ISO_8859_1)).flatMap {
+                  case Left(error)            => Stream.exec(prompt(s"(error) $error$LF"))
+                  case Right(Nil)             => Stream.exec(emptyPrompt)
+                  case Right(command :: args) =>
+                    val name = new String(command.toArray, UTF_8)
+                    refusal(name, args.map(arg => new String(arg.toArray, UTF_8)), options.resp3) match {
+                      case Some(reason) => Stream.exec(prompt(s"(error) $reason$LF"))
+                      case None         => Stream.emit(Protocol(name, args.map(Bulk(_))).as(using RESPRead.raw))
                     }
-                    // a reply of several lines, as an array, has them lined up under the first, after <<<
-                    prompt(f"<<< ${shown.replace(LF, s"$LF    ")} - [$ms%.2fms]$LF").as(false)
                 }
-                .concurrently(notices.evalMap(notice))
-                .exists(identity)
-                .compile
-                .lastOrError
-                // at the end of input the last prompt's line is ended, so that what comes next starts on a line of its own; a refusal
-                // ended its own
-                .flatTap(refused => screen.permit.surround(write(LF)).unlessA(refused))
-                .map(refused => if (refused) ExitCode.Error else ExitCode.Success)
+
+              emptyPrompt >>
+                in
+                  // a character for each byte, so that what isn't UTF-8 is sent as it was typed: a line is split at its ASCII newline
+                  .chunks
+                  .map(chunk => new String(chunk.toArray, ISO_8859_1))
+                  // the end of input is marked, so that each line goes out once it's typed: input ending with a newline, or empty, has only
+                  // the mark last, which isn't a line typed, and its prompt would be shown twice
+                  .append(Stream.emit(EndOfInput))
+                  .through(text.lines)
+                  .flatMap {
+                    case EndOfInput                        => Stream.empty
+                    case last if last.endsWith(EndOfInput) => Stream.emit(last.dropRight(EndOfInput.length))
+                    case line                              => Stream.emit(line)
+                  }
+                  .through(protocol)
+                  .evalMap { typed =>
+                    (inTransaction.get, held.get).flatMapN { (transaction, before) =>
+                      val (after, next) = pairing(transaction, before, typed)
+                      held.set(after) >> next.fold(shown => prompt(s"$shown$LF").as(None), send(_).map(Some(_)))
+                    }
+                  }
+                  .unNone
+                  // a CLIENT CACHING typed last, with no command after it, isn't sent
+                  .append(Stream.exec(held.get.flatMap { last =>
+                    screen.permit
+                      .surround(write(s"$LF(the last CLIENT CACHING wasn't sent, as no command came after it)"))
+                      .whenA(last.isDefined)
+                  }))
+                  .evalMap {
+                    // the server refusing the password or the database would refuse every command, so the prompt stops; one refusing for
+                    // now, as with too many clients, is shown like any other error, and the client connects again
+                    case (Left(refused @ ConnectionSetupRefused(_, reason)), _, _) if !forNow(reason) =>
+                      screen.permit.surround(write(s"ERROR ${messageOf(refused)}$LF")).as(true)
+                    case (reply, nanos, raw) =>
+                      val ms    = nanos.toDouble / 1000000d
+                      val shown = reply match {
+                        case Left(err: Err)     => RESPFormat.format(err)
+                        case Left(e)            => s"ERROR ${messageOf(e)}"
+                        case Right(resp) if raw => RESPFormat.formatRaw(resp)
+                        case Right(resp)        => RESPFormat.format(resp)
+                      }
+                      // a reply of several lines, as an array, has them lined up under the first, after <<<
+                      prompt(f"<<< ${shown.replace(LF, s"$LF    ")} - [$ms%.2fms]$LF").as(false)
+                  }
+                  .concurrently(notices.evalMap(notice))
+                  .exists(identity)
+                  .compile
+                  .lastOrError
+                  // at the end of input the last prompt's line is ended, so that what comes next starts on a line of its own; a refusal
+                  // ended its own
+                  .flatTap(refused => screen.permit.surround(write(LF)).unlessA(refused))
+                  .map(refused => if (refused) ExitCode.Error else ExitCode.Success)
           }
         }
     }

@@ -127,6 +127,51 @@ final class DedicatedClientSpec extends CatsEffectSuite {
     }
   }
 
+  test("a dedicated client's client of one node sends one command at a time with it, each once the one before it has returned") {
+    fixture.flatMap { case (released, seen, connections) =>
+      dedicated(released, seen, connections).use { client =>
+        for {
+          blpop   <- client.send(blocking.forever.blpop[String](keys)).start
+          _       <- IO.sleep(200.millis)
+          first   <- client.node(address(6379)).send(get[String]("a"), 5.seconds).start
+          late    <- client.node(address(6379)).send(get[String]("b"), 300.millis).attempt
+          _       <- IO.sleep(700.millis)
+          waiting <- seen.get
+          _       <- released.complete(())
+          _       <- blpop.joinWithNever
+          got     <- first.joinWithNever
+          sent    <- seen.get
+        } yield {
+          assertEquals(late.leftMap(_.getMessage), Left(RequestTimedOut(get[String]("b")).getMessage))
+          assertEquals(waiting, List("BLPOP"))
+          assertEquals(got, Right(Some("v")))
+          assertEquals(sent, List("BLPOP", "GET"))
+        }
+      }
+    }
+  }
+
+  test("a dedicated client's client of one node waiting for its turn is sent once a command waiting on the server is cancelled") {
+    fixture.flatMap { case (released, seen, connections) =>
+      dedicated(released, seen, connections).use { client =>
+        for {
+          blpop  <- client.send(blocking.forever.blpop[String](keys)).start
+          _      <- IO.sleep(200.millis)
+          first  <- client.node(address(6379)).send(get[String]("a"), 5.seconds).start
+          _      <- IO.sleep(300.millis)
+          _      <- blpop.cancel
+          got    <- first.joinWithNever
+          opened <- connections.get
+          sent   <- seen.get
+        } yield {
+          assertEquals(got, Right(Some("v")))
+          assertEquals(opened, 2)
+          assertEquals(sent, List("BLPOP", "GET"))
+        }
+      }
+    }
+  }
+
   test("cancelling a command waiting on the server closes the connection, and the next command connects again") {
     fixture.flatMap { case (released, seen, connections) =>
       dedicated(released, seen, connections).use { client =>

@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 object SetP {
 
@@ -73,29 +73,29 @@ trait SetBaseP extends Features {
   final def sadd[A: Show](key: Key, members: OneOrMore[A]): Single[NonNegInt] =
     Protocol("SADD", key *: members.value *: EmptyTuple).as[Num, NonNegInt]
 
-  final def scard(key: Key): Single[Option[PosInt]] = Protocol("SCARD", key).as(using zeroIsNone)
+  final def scard(key: Key): SingleRO[Option[PosInt]] = Protocol("SCARD", key).asReadOnly(using zeroIsNone)
 
-  final def sdiff[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] =
-    Protocol("SDIFF", keys.value).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
+  final def sdiff[A: Read[Bulk, _]](keys: TwoOrMoreKeys): SingleRO[Seq[A]] =
+    Protocol("SDIFF", keys.value).asReadOnly[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 
   final def sdiffstore(keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
     Protocol("SDIFFSTORE", destinationKey :: keys.value).as[Num, NonNegInt]
 
-  final def sinter[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] =
-    Protocol("SINTER", keys.value).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
+  final def sinter[A: Read[Bulk, _]](keys: TwoOrMoreKeys): SingleRO[Seq[A]] =
+    Protocol("SINTER", keys.value).asReadOnly[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 
   final def sinterstore(keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
     Protocol("SINTERSTORE", destinationKey :: keys.value).as[Num, NonNegInt]
 
-  final def sismember[A: Show](key: Key, member: A): Single[Boolean] =
-    Protocol("SISMEMBER", key *: member *: EmptyTuple).as[Num, Boolean]
+  final def sismember[A: Show](key: Key, member: A): SingleRO[Boolean] =
+    Protocol("SISMEMBER", key *: member *: EmptyTuple).asReadOnly[Num, Boolean]
 
-  final def smembers[A: Read[Bulk, _]](key: Key): Single[Seq[A]] =
-    Protocol("SMEMBERS", key).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
+  final def smembers[A: Read[Bulk, _]](key: Key): SingleRO[Seq[A]] =
+    Protocol("SMEMBERS", key).asReadOnly[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 
-  final def smismember[A: Show](key: Key, members: OneOrMore[A]): Single[Seq[Boolean]] =
-    Protocol("SMISMEMBER", key *: members.value *: EmptyTuple).as[Arr.Of[Num], Seq[Boolean]]
-  final def smismember[A: Show](key: Key, member: A, members: A*): Single[Seq[Boolean]] =
+  final def smismember[A: Show](key: Key, members: OneOrMore[A]): SingleRO[Seq[Boolean]] =
+    Protocol("SMISMEMBER", key *: members.value *: EmptyTuple).asReadOnly[Arr.Of[Num], Seq[Boolean]]
+  final def smismember[A: Show](key: Key, member: A, members: A*): SingleRO[Seq[Boolean]] =
     smismember(key, OneOrMore.unsafeFrom(member :: members.toList))
 
   final def smove[A: Show](source: Key, destination: Key, member: A): Single[Boolean] =
@@ -106,8 +106,8 @@ trait SetBaseP extends Features {
   final def spop[A: Read[Bulk, _]](key: Key, count: PosInt): Single[Seq[A]] =
     Protocol("SPOP", key *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 
-  final def srandmember[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
-    Protocol("SRANDMEMBER", key).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
+  final def srandmember[A: Read[Bulk, _]](key: Key): SingleRO[Option[A]] =
+    Protocol("SRANDMEMBER", key).asReadOnly[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
   // an array under RESP3 too, except on Dragonfly
   def srandmembers[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[A]] =
     Protocol("SRANDMEMBER", key *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
@@ -115,14 +115,14 @@ trait SetBaseP extends Features {
   final def srem[A: Show](key: Key, members: OneOrMore[A]): Single[NonNegInt] =
     Protocol("SREM", key *: members.value *: EmptyTuple).as[Num, NonNegInt]
 
-  final def sscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong): Single[Scan[A]] =
-    Protocol("SSCAN", key *: cursor *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
-  final def sscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, pattern: GlobPattern): Single[Scan[A]] =
-    Protocol("SSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
-  final def sscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, count: PosInt): Single[Scan[A]] =
-    Protocol("SSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
-  final def sscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, pattern: GlobPattern, count: PosInt): Single[Scan[A]] =
-    Protocol("SSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
+  final def sscan[A: Read[Bulk, _]](key: Key, cursor: Cursor): SingleRO[Scan[A]] =
+    Protocol("SSCAN", key *: cursor *: EmptyTuple).asReadOnly[ScanOf[Arr.Of[Bulk]], Scan[A]]
+  final def sscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern): SingleRO[Scan[A]] =
+    Protocol("SSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).asReadOnly[ScanOf[Arr.Of[Bulk]], Scan[A]]
+  final def sscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, count: PosInt): SingleRO[Scan[A]] =
+    Protocol("SSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).asReadOnly[ScanOf[Arr.Of[Bulk]], Scan[A]]
+  final def sscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): SingleRO[Scan[A]] =
+    Protocol("SSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple).asReadOnly[ScanOf[Arr.Of[Bulk]], Scan[A]]
 
   /** SSCAN from cursor 0 until the server is done, as a [[Loop]]. A member may come more than once */
   final def sscanAll[A: Read[Bulk, _]](key: Key): Loop[A]                       = Loop.cursor(sscan[A](key, _))(scanned[A])
@@ -131,8 +131,8 @@ trait SetBaseP extends Features {
   final def sscanAll[A: Read[Bulk, _]](key: Key, pattern: GlobPattern, count: PosInt): Loop[A] =
     Loop.cursor(sscan[A](key, _, pattern, count))(scanned[A])
 
-  final def sunion[A: Read[Bulk, _]](keys: TwoOrMoreKeys): Single[Seq[A]] =
-    Protocol("SUNION", keys.value).as[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
+  final def sunion[A: Read[Bulk, _]](keys: TwoOrMoreKeys): SingleRO[Seq[A]] =
+    Protocol("SUNION", keys.value).asReadOnly[Arr.Of[Bulk], Seq[A]].whenRESP3[Uniq.Of[Bulk]]
 
   final def sunionstore(keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
     Protocol("SUNIONSTORE", destinationKey :: keys.value).as[Num, NonNegInt]
@@ -148,24 +148,24 @@ trait SetRandMembersDragonflyP extends SetBaseP {
 trait SetInterCardP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("SINTERCARD: LIMIT")
 
-  final def sintercard(keys: TwoOrMoreKeys): Single[NonNegInt] =
-    Protocol("SINTERCARD", keys.value.length *: keys.value *: EmptyTuple).as[Num, NonNegInt]
-  final def sintercard(key1: Key, key2: Key, keys: Key*): Single[NonNegInt] =
+  final def sintercard(keys: TwoOrMoreKeys): SingleRO[NonNegInt] =
+    Protocol("SINTERCARD", keys.value.length *: keys.value *: EmptyTuple).asReadOnly[Num, NonNegInt]
+  final def sintercard(key1: Key, key2: Key, keys: Key*): SingleRO[NonNegInt] =
     sintercard(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: keys.toList))
-  final def sintercard(keys: TwoOrMoreKeys, limit: PosInt): Single[NonNegInt] =
-    Protocol("SINTERCARD", keys.value.length *: keys.value *: "LIMIT" *: limit *: EmptyTuple).as[Num, NonNegInt]
+  final def sintercard(keys: TwoOrMoreKeys, limit: PosInt): SingleRO[NonNegInt] =
+    Protocol("SINTERCARD", keys.value.length *: keys.value *: "LIMIT" *: limit *: EmptyTuple).asReadOnly[Num, NonNegInt]
 }
 
 /** SDIFFCARD: Redis 8.10 */
 trait SetDiffCardP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("SDIFFCARD: LIMIT")
 
-  final def sdiffcard(keys: TwoOrMoreKeys): Single[NonNegInt] =
-    Protocol("SDIFFCARD", keys.value.length *: keys.value *: EmptyTuple).as[Num, NonNegInt]
-  final def sdiffcard(key1: Key, key2: Key, keys: Key*): Single[NonNegInt] =
+  final def sdiffcard(keys: TwoOrMoreKeys): SingleRO[NonNegInt] =
+    Protocol("SDIFFCARD", keys.value.length *: keys.value *: EmptyTuple).asReadOnly[Num, NonNegInt]
+  final def sdiffcard(key1: Key, key2: Key, keys: Key*): SingleRO[NonNegInt] =
     sdiffcard(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: keys.toList))
-  final def sdiffcard(keys: TwoOrMoreKeys, limit: PosInt): Single[NonNegInt] =
-    Protocol("SDIFFCARD", keys.value.length *: keys.value *: "LIMIT" *: limit *: EmptyTuple).as[Num, NonNegInt]
+  final def sdiffcard(keys: TwoOrMoreKeys, limit: PosInt): SingleRO[NonNegInt] =
+    Protocol("SDIFFCARD", keys.value.length *: keys.value *: "LIMIT" *: limit *: EmptyTuple).asReadOnly[Num, NonNegInt]
 }
 
 /** SUNIONCARD: Redis 8.10 */
@@ -174,16 +174,16 @@ trait SetUnionCardP extends Features {
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("SUNIONCARD: APPROX LIMIT")
 
-  final def sunioncard(keys: TwoOrMoreKeys): Single[NonNegInt] =
-    Protocol("SUNIONCARD", keys.value.length *: keys.value *: EmptyTuple).as[Num, NonNegInt]
-  final def sunioncard(key1: Key, key2: Key, keys: Key*): Single[NonNegInt] =
+  final def sunioncard(keys: TwoOrMoreKeys): SingleRO[NonNegInt] =
+    Protocol("SUNIONCARD", keys.value.length *: keys.value *: EmptyTuple).asReadOnly[Num, NonNegInt]
+  final def sunioncard(key1: Key, key2: Key, keys: Key*): SingleRO[NonNegInt] =
     sunioncard(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: keys.toList))
-  final def sunioncard(keys: TwoOrMoreKeys, limit: PosInt): Single[NonNegInt] =
-    Protocol("SUNIONCARD", keys.value.length *: keys.value *: "LIMIT" *: limit *: EmptyTuple).as[Num, NonNegInt]
-  final def sunioncard(keys: TwoOrMoreKeys, approx: Approx): Single[NonNegInt] =
-    Protocol("SUNIONCARD", keys.value.length *: keys.value *: approx *: EmptyTuple).as[Num, NonNegInt]
-  final def sunioncard(keys: TwoOrMoreKeys, approx: Approx, limit: PosInt): Single[NonNegInt] =
-    Protocol("SUNIONCARD", keys.value.length *: keys.value *: approx *: "LIMIT" *: limit *: EmptyTuple).as[Num, NonNegInt]
+  final def sunioncard(keys: TwoOrMoreKeys, limit: PosInt): SingleRO[NonNegInt] =
+    Protocol("SUNIONCARD", keys.value.length *: keys.value *: "LIMIT" *: limit *: EmptyTuple).asReadOnly[Num, NonNegInt]
+  final def sunioncard(keys: TwoOrMoreKeys, approx: Approx): SingleRO[NonNegInt] =
+    Protocol("SUNIONCARD", keys.value.length *: keys.value *: approx *: EmptyTuple).asReadOnly[Num, NonNegInt]
+  final def sunioncard(keys: TwoOrMoreKeys, approx: Approx, limit: PosInt): SingleRO[NonNegInt] =
+    Protocol("SUNIONCARD", keys.value.length *: keys.value *: approx *: "LIMIT" *: limit *: EmptyTuple).asReadOnly[Num, NonNegInt]
 }
 
 trait SetP extends SetBaseP with SetExtP with SetInterCardP with SetDiffCardP with SetUnionCardP {

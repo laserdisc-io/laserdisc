@@ -47,7 +47,7 @@ val V = new {
 // and for other sporadic compiler crashes
 Global / concurrentRestrictions += Tags.limit(Tags.Compile, 1)
 
-ThisBuild / tlBaseVersion              := "0.8"
+ThisBuild / tlBaseVersion              := "0.9"
 ThisBuild / tlCiReleaseBranches        := Seq("master")
 ThisBuild / organization               := "io.laserdisc"
 ThisBuild / organizationName           := "LaserDisc"
@@ -261,7 +261,8 @@ ThisBuild / githubWorkflowAddedJobs ++= List(
 // publishing waits for every check, through the job that gathers them, not only for the build
 ThisBuild / githubWorkflowPublishNeeds := Seq("ci-passed")
 
-ThisBuild / tlSitePublishBranch := Some("master")
+// no branch publishes the site, so each release's tag does: it shows the version on Maven Central and only what that version has
+ThisBuild / tlSitePublishBranch := None
 
 ThisBuild / mergifyLabelPaths    := Map.empty
 ThisBuild / mergifyStewardConfig := Some(MergifyStewardConfig(action = MergifyAction.Merge(Some("squash"))))

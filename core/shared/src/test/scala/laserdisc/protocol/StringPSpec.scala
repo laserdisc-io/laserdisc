@@ -76,18 +76,18 @@ final class StringPSpec extends BaseSpec with StringP {
   }
 
   property("The String protocol using decr, decrby and incrby reads the new number") {
-    forAll { (k: Key, by: PosLong, n: Long) =>
+    forAll { (k: Key, by: Long, down: Decrement, n: Long) =>
       assertEquals(decr[Long](k).encode, Arr(Bulk("DECR"), Bulk(k)))
       assertEquals(decr[Long](k).decodeRESP2(Num(n)), n)
-      assertEquals(decrby[Long](k, by).encode, Arr(Bulk("DECRBY"), Bulk(k), Bulk(by)))
-      assertEquals(decrby[Long](k, by).decodeRESP2(Num(n)), n)
+      assertEquals(decrby[Long](k, down).encode, Arr(Bulk("DECRBY"), Bulk(k), Bulk(down)))
+      assertEquals(decrby[Long](k, down).decodeRESP2(Num(n)), n)
       assertEquals(incrby[Long](k, by).encode, Arr(Bulk("INCRBY"), Bulk(k), Bulk(by)))
       assertEquals(incrby[Long](k, by).decodeRESP2(Num(n)), n)
     }
   }
 
   property("The String protocol using incrbyfloat reads the new number from a bulk string") {
-    forAll { (k: Key, by: NonZeroDouble, d: ValidDouble) =>
+    forAll { (k: Key, by: FiniteDouble, d: ValidDouble) =>
       val protocol = incrbyfloat(k, by)
       assertEquals(protocol.encode, Arr(Bulk("INCRBYFLOAT"), Bulk(k), Bulk(by)))
       assertEquals(protocol.decodeRESP2(Bulk(d)), d.value)
@@ -148,8 +148,8 @@ final class StringPSpec extends BaseSpec with StringP {
     assertEquals(set(k, "v", StringP.Flag.nx).decode(NullReply, v), None)
     assertEquals(set(k, "v", StringP.Flag.nx).decode(Str("OK"), v), Some(OK))
     assertEquals(mget[Seq[Option[String]]](OneOrMoreKeys.unsafeFrom(List(k, k))).decode(Arr(Bulk("a"), NullReply), v), Seq(Some("a"), None))
-    assertEquals(incrbyfloat(k, NonZeroDouble(1.5)).decode(Bulk("1.5"), v), 1.5)
-    assertEquals(increx(k, ValidDouble(1.5)).decode(Arr(Dbl(1.5), Dbl(1.5)), v), StringP.Incremented(1.5, 1.5))
+    assertEquals(incrbyfloat(k, FiniteDouble(1.5)).decode(Bulk("1.5"), v), 1.5)
+    assertEquals(increx(k, FiniteDouble(1.5)).decode(Arr(Dbl(1.5), Dbl(1.5)), v), StringP.Incremented(1.5, 1.5))
     assertEquals(increx(k).decode(Arr(Num(1L), Num(1L)), v), StringP.Incremented(1L, 1L))
   }
 }

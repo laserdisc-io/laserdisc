@@ -44,7 +44,26 @@ final class ValkeyGeoClientSpec extends GeoClientSpec(LiveServers.port(6381), "v
   }
 }
 
-final class DragonflyGeoClientSpec extends GeoClientSpec(LiveServers.port(6382), "dragonfly", laserdisc.dragonfly_2_0)
+final class DragonflyGeoClientSpec extends GeoClientSpec(LiveServers.port(6382), "dragonfly", laserdisc.dragonfly_2_0) {
+  test("a dragonfly client searches with a radius above 0, and Dragonfly refuses 0, which its import doesn't take") {
+    import laserdisc.dragonfly_2_0.geotypes.*
+    val dragonfly = laserdisc.dragonfly_2_0
+    val at        = GeoCoordinates(Latitude(38.115556), Longitude(13.361389))
+    val one       = PosDouble(1.0)
+
+    send(dragonfly.del(OneOrMoreKeys.unsafeFrom(List(Key("g:z")))))
+    send(dragonfly.geoadd(Key("g:z"), OneOrMore.unsafeFrom(List(GeoPosition(Key("Palermo"), Latitude(38.115556), Longitude(13.361389))))))
+    assertEquals(send(dragonfly.georadius(Key("g:z"), at, one, GeoUnit.kilometers)), Seq(Key("Palermo")))
+    assertEquals(
+      send(dragonfly.geosearch(Key("g:z"), GeoArea.box(GeoCenter.coordinates(at), one, one, GeoUnit.kilometers))),
+      Seq(Key("Palermo"))
+    )
+    // sent with another server's import, which takes 0
+    val zero = commandsOf.redis_6_2.georadius(Key("g:z"), at, NonNegDouble(0.0), GeoUnit.kilometers)
+    assert(client.send(zero).unsafeRunSync()(using runtime).isLeft)
+    send(dragonfly.del(OneOrMoreKeys.unsafeFrom(List(Key("g:z")))))
+  }
+}
 
 // geoOf: the import of the server's geo commands, as Dragonfly replies differently to some
 abstract class GeoClientSpec(p: Port, dest: String, geoOf: laserdisc.protocol.GeoBaseP = laserdisc.redis_6_2) extends LaserdiscFs2Suite(p) {

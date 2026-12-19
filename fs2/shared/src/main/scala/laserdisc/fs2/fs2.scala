@@ -148,11 +148,28 @@ package fs2 {
     /** The notices of tracking turned on with `client.tracking(servertypes.trackingOptions.here)`, from when the stream starts: the keys
       * that changed, or `Everything` after a command like FLUSHALL, after the client connected again, as notices are lost while it does,
       * and when the stream falls behind, as the notices it didn't keep up with are dropped. A notice that can't be read comes as a `Left`:
-      * treat it as `Everything`
+      * treat it as `Everything`. Once the client is released, the stream gets `Everything` and fails with [[ClientTerminated]]
       */
     def invalidations: _root_.fs2.Stream[F, Either[protocol.Feed.Unreadable, protocol.Feed.Invalidation]] =
       client match {
         case pushes: RedisClient.impl.Pushes[F @unchecked] => pushes.invalidationsHere
+        case _                                             => _root_.fs2.Stream.empty
+      }
+  }
+
+  /** What any client can do with tracking that sends its notices to another connection, shared or dedicated, whatever it speaks */
+  final class TrackingClientOps[F[_]](private val client: Client[F, Env[F]]) extends AnyVal {
+
+    /** A [[TrackingRefused]] each time the client connects again while tracking sent its notices to another connection, as a subscriber's,
+      * with `client.tracking(servertypes.trackingOptions.redirect(id))`, from when the stream starts: tracking isn't turned on again, as
+      * that id may be another connection's by then, so what's read isn't tracked. Empty your cache, and send `client.tracking` again with
+      * the id of a subscriber that's still open. If your code reads the stream slowly, up to 16 stops wait for it and any more are dropped.
+      * Each one says the same thing, so you still find out tracking stopped. Reconnecting never waits for your stream. Once the client is
+      * released, the stream fails with [[ClientTerminated]]
+      */
+    def trackingStops: _root_.fs2.Stream[F, TrackingRefused] =
+      client match {
+        case pushes: RedisClient.impl.Pushes[F @unchecked] => pushes.trackingStopsHere
         case _                                             => _root_.fs2.Stream.empty
       }
   }
@@ -167,7 +184,8 @@ package fs2 {
 
     /** A client of the node at `address` alone, as one of the cluster's primaries, or a replica: what's sent to it goes to that node, as it
       * is, without being routed or sent on where the cluster says, as for a command meant for every node. It's connected to the node when
-      * first used, with the same credentials, database and TLS, and released with this client
+      * first used, with the same credentials, database and TLS, and released with this client. Of a dedicated client, it sends one command
+      * at a time with it
       */
     def node(address: RedisAddress)(implicit F: Concurrent[F]): RedisClient[F] { type Speaks = V } =
       NodesClientOps.node[F, V](client, address)
@@ -187,7 +205,14 @@ package fs2 {
     ): RedisClient[F] { type Speaks = V } =
       client match {
         case routed: RedisClient.impl.Routed[F @unchecked] =>
-          RedisClient.impl.client[F, V](routed.released, routed.nodes, routed.nodes.node(address), Stream.empty)
+          RedisClient.impl.client[F, V](
+            routed.released,
+            routed.nodes,
+            routed.nodes.node(address),
+            routed.turns,
+            Stream.empty,
+            Stream.empty
+          )
         case _ => client
       }
   }
@@ -212,6 +237,8 @@ package fs2 {
 
     implicit final def resp3ClientOps[F[_]](client: Client[F, Env[F]] { type Speaks = RESPVersion.RESP3 }): RESP3ClientOps[F] =
       new RESP3ClientOps(client)
+
+    implicit final def trackingClientOps[F[_]](client: Client[F, Env[F]]): TrackingClientOps[F] = new TrackingClientOps(client)
 
     implicit final def nodesClientOps[F[_], V <: RESPVersion](client: Client[F, Env[F]] { type Speaks = V }): NodesClientOps[F, V] =
       new NodesClientOps(client)

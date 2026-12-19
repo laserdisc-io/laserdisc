@@ -31,6 +31,7 @@ trait ClientExports extends ClientInstances {
   final type ClusterMode           = laserdisc.fs2.ClusterMode
   final type ReadFrom              = laserdisc.fs2.ReadFrom
   final type Reconnect             = laserdisc.fs2.Reconnect
+  final type PosDuration           = laserdisc.fs2.PosDuration
   final type RedisAddress          = laserdisc.fs2.RedisAddress
   final type Tls[F[_]]             = laserdisc.fs2.Tls[F]
   final type DedicatedClient[F[_]] = laserdisc.fs2.DedicatedClient[F]
@@ -40,6 +41,7 @@ trait ClientExports extends ClientInstances {
   final val ClusterMode: laserdisc.fs2.ClusterMode.type         = laserdisc.fs2.ClusterMode
   final val ReadFrom: laserdisc.fs2.ReadFrom.type               = laserdisc.fs2.ReadFrom
   final val Reconnect: laserdisc.fs2.Reconnect.type             = laserdisc.fs2.Reconnect
+  final val PosDuration: laserdisc.fs2.PosDuration.type         = laserdisc.fs2.PosDuration
   final val RedisAddress: laserdisc.fs2.RedisAddress.type       = laserdisc.fs2.RedisAddress
   final val Tls: laserdisc.fs2.Tls.type                         = laserdisc.fs2.Tls
 
@@ -54,10 +56,13 @@ trait ClientExports extends ClientInstances {
   final type WatchCleanupRefused        = laserdisc.fs2.WatchCleanupRefused
   final type ConnectionSetupRefused     = laserdisc.fs2.ConnectionSetupRefused
   final type FeedCommandRefused         = laserdisc.fs2.FeedCommandRefused
+  final type CachedCommandRefused       = laserdisc.fs2.CachedCommandRefused
   final type ServerUnavailable          = laserdisc.fs2.ServerUnavailable
   final type CrossSlotRefused           = laserdisc.fs2.CrossSlotRefused
   final type AcrossSlotsFailed          = laserdisc.fs2.AcrossSlotsFailed
   final type EveryNodeCommandRefused    = laserdisc.fs2.EveryNodeCommandRefused
+  final type CommandInfoUnavailable     = laserdisc.fs2.CommandInfoUnavailable
+  final type TrackingRefused            = laserdisc.fs2.TrackingRefused
   final type SubscriptionInterrupted    = laserdisc.fs2.SubscriptionInterrupted
   final type ShardChannelMoved          = laserdisc.fs2.ShardChannelMoved
   final type NotACluster                = laserdisc.fs2.NotACluster
@@ -74,10 +79,14 @@ trait ClientExports extends ClientInstances {
   final val WatchCleanupRefused: laserdisc.fs2.WatchCleanupRefused.type               = laserdisc.fs2.WatchCleanupRefused
   final val ConnectionSetupRefused: laserdisc.fs2.ConnectionSetupRefused.type         = laserdisc.fs2.ConnectionSetupRefused
   final val FeedCommandRefused: laserdisc.fs2.FeedCommandRefused.type                 = laserdisc.fs2.FeedCommandRefused
+  final val CachingCommandRefused: laserdisc.fs2.CachingCommandRefused.type           = laserdisc.fs2.CachingCommandRefused
+  final val CachedCommandRefused: laserdisc.fs2.CachedCommandRefused.type             = laserdisc.fs2.CachedCommandRefused
   final val ServerUnavailable: laserdisc.fs2.ServerUnavailable.type                   = laserdisc.fs2.ServerUnavailable
   final val CrossSlotRefused: laserdisc.fs2.CrossSlotRefused.type                     = laserdisc.fs2.CrossSlotRefused
   final val AcrossSlotsFailed: laserdisc.fs2.AcrossSlotsFailed.type                   = laserdisc.fs2.AcrossSlotsFailed
   final val EveryNodeCommandRefused: laserdisc.fs2.EveryNodeCommandRefused.type       = laserdisc.fs2.EveryNodeCommandRefused
+  final val CommandInfoUnavailable: laserdisc.fs2.CommandInfoUnavailable.type         = laserdisc.fs2.CommandInfoUnavailable
+  final val TrackingRefused: laserdisc.fs2.TrackingRefused.type                       = laserdisc.fs2.TrackingRefused
   final val SubscriptionInterrupted: laserdisc.fs2.SubscriptionInterrupted.type       = laserdisc.fs2.SubscriptionInterrupted
   final val ShardChannelMoved: laserdisc.fs2.ShardChannelMoved.type                   = laserdisc.fs2.ShardChannelMoved
   final val NotACluster: laserdisc.fs2.NotACluster.type                               = laserdisc.fs2.NotACluster

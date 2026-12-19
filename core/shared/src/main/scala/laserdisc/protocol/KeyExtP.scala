@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 trait KeyExtP { this: KeyBaseP =>
   //format: off
@@ -31,11 +31,11 @@ trait KeyExtP { this: KeyBaseP =>
     del(OneOrMoreKeys.unsafeFrom(key :: keys.toList))
 
   //EXISTS
-  final def exists(key: Key, keys: Key*): Single.Splittable[Option[PosInt]] =
+  final def exists(key: Key, keys: Key*): SingleRO.Splittable[Option[PosInt]] =
     exists(OneOrMoreKeys.unsafeFrom(key :: keys.toList))
 
   //TOUCH
-  final def touch(key: Key, keys: Key*): Single.Splittable[NonNegInt] =
+  final def touch(key: Key, keys: Key*): SingleRO.Splittable[NonNegInt] =
     touch(OneOrMoreKeys.unsafeFrom(key :: keys.toList))
 
   //UNLINK

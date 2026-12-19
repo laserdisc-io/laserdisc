@@ -100,7 +100,7 @@ abstract class HashClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
     assert(send(hsetex("h:e", HashFieldsCondition.fxx, stringtypes.expiry.keepTtl, fvs)))
     assertEquals(send(hgetdel[Int]("h:e", OneOrMoreKeys.unsafeFrom(List(Key("a"), Key("zz"))))), Seq(Some(9), None))
     assertEquals(send(hlen("h:e")).value, 1)
-    assertEquals(send(hscannovalues("h:e", 0L)).values, Some(Seq(Key("b"))))
+    assertEquals(send(hscannovalues("h:e", Cursor.start)).values, Some(Seq(Key("b"))))
   }
 
   test(s"a $dest client sets several fields at once and picks random fields") {
@@ -113,6 +113,19 @@ abstract class HashClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
     assertEquals(send(hrandfieldswithvalues[Int]("h:r", 2)).toSet, Set(Key("a") -> 1, Key("b") -> 2))
     assertEquals(send(hrandfield("h:none")), None)
     assertEquals(send(hrandfields("h:none", 2)), Seq.empty)
+  }
+
+  test(s"a $dest client scans a hash's values as their bytes, even ones that aren't UTF-8") {
+    import commandsOf.redis_6_2.*
+    val binary = Bulk(scodec.bits.ByteVector(0xff, 0x80, 0x00))
+
+    send(del("h:bin"))
+    send(hset("h:bin", "f", binary))
+    assertEquals(
+      send(hscan[Bulk]("h:bin", Cursor.start)).values.toList.flatten.map(kv => kv.key -> kv.value.bytes),
+      List(Key("f") -> binary.bytes)
+    )
+    send(del("h:bin"))
   }
 
   test(s"a $dest client reads every value of a hash, however many it has") {

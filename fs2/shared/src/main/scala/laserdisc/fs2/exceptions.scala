@@ -105,6 +105,28 @@ final case class ConnectionSetupRefused(redisAddress: RedisAddress, reason: Thro
 final case class FeedCommandRefused(command: String)
     extends RuntimeException(s"$command isn't sent on a client: use RedisSubscriber", null, true, false)
 
+/** CLIENT CACHING applies to the next command on its connection, which can be another send's, so it wasn't sent alone: send the command
+  * it's for `cached` or `notCached`, which send both together
+  */
+object CachingCommandRefused
+    extends RuntimeException(
+      "CLIENT CACHING isn't sent alone, as it applies to the next command on the connection: send that command cached or notCached",
+      null,
+      true,
+      false
+    )
+
+/** `command`, such as WATCH, MULTI or SUBSCRIBE, was sent `cached` or `notCached`: the client looks out for it only when it's sent as it
+  * is, and caching only applies to commands that read keys, so it wasn't sent
+  */
+final case class CachedCommandRefused(command: String)
+    extends RuntimeException(
+      s"$command isn't sent cached: send it as it is, as caching only applies to commands that read keys",
+      null,
+      true,
+      false
+    )
+
 /** No server could be reached, or each closed the connection before answering: `cause` is why the last attempt failed */
 final case class ServerUnavailable(cause: Throwable)
     extends RuntimeException(s"No server available: ${Reason.of(cause)}", cause, true, false)
@@ -142,6 +164,31 @@ final case class AcrossSlotsFailed(command: String, slot: Int, cause: Throwable)
 final case class EveryNodeCommandRefused(command: String)
     extends RuntimeException(
       s"$command is meant for every node of the cluster, so it wasn't sent to one: send it to each of client.primaries with client.node",
+      null,
+      true,
+      false
+    )
+
+/** `command` wasn't sent, as the client couldn't find out where it goes in the cluster: COMMAND INFO, which says where a command's keys are
+  * and whether it's meant for every node, failed with `reason`, as for a user an ACL rule doesn't let run it. The next send asks again
+  */
+final case class CommandInfoUnavailable(command: String, reason: String)
+    extends RuntimeException(
+      s"$command wasn't sent, as the client couldn't find out where it goes in the cluster: COMMAND INFO failed with " +
+        protocol.RESPDecErr.capped(reason),
+      null,
+      true,
+      false
+    )
+
+/** Tracking wasn't turned on again on the new connection to `redisAddress`, for `reason`, so what's read isn't tracked any more: the server
+  * refused, as when an ACL rule no longer lets the user run CLIENT TRACKING, or the notices went to another connection, whose id may be
+  * another's by then. For the first, each stream of `invalidations` gets `Everything`, then fails with this, and so does one started until
+  * `client.tracking` is sent again and the server agrees. For the second, `trackingStops` gives it
+  */
+final case class TrackingRefused(redisAddress: RedisAddress, reason: String)
+    extends RuntimeException(
+      s"Tracking wasn't turned on again on the new connection to $redisAddress, so what's read isn't tracked: ${protocol.RESPDecErr.capped(reason)}",
       null,
       true,
       false

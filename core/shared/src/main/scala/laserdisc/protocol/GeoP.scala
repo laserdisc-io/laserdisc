@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 object GeoP {
   final case class Coordinates(latitude: Latitude, longitude: Longitude)
@@ -218,13 +218,14 @@ object GeoP {
 
   /** BYRADIUS and BYBOX around a center, for GEOSEARCH and GEOSEARCHSTORE */
   sealed trait Area { def params: List[String] }
-  object Area       {
-    private final class Of(override final val params: List[String]) extends Area
+  private final class AreaOf(override final val params: List[String]) extends Area
 
-    def radius(center: Center, radius: NonNegDouble, unit: Unit): Area =
-      new Of(center.params ++ List("BYRADIUS", Show[NonNegDouble].show(radius), Show[Unit].show(unit)))
-    def box(center: Center, width: NonNegDouble, height: NonNegDouble, unit: Unit): Area =
-      new Of(center.params ++ List("BYBOX", Show[NonNegDouble].show(width), Show[NonNegDouble].show(height), Show[Unit].show(unit)))
+  /** The builders of an [[Area]], whose radius, width and height are an `R`: Dragonfly refuses 0, where the others take it */
+  final class AreaBuilders[R] private[GeoP] () {
+    def radius(center: Center, radius: R, unit: Unit)(implicit R: Show[R]): Area =
+      new AreaOf(center.params ++ List("BYRADIUS", R.show(radius), Show[Unit].show(unit)))
+    def box(center: Center, width: R, height: R, unit: Unit)(implicit R: Show[R]): Area =
+      new AreaOf(center.params ++ List("BYBOX", R.show(width), R.show(height), Show[Unit].show(unit)))
   }
 
   /** BYPOLYGON, for GEOSEARCH and GEOSEARCHSTORE: Valkey 9.0 */
@@ -353,6 +354,11 @@ object GeoP {
 
   // the builders each feature's commands take, and the types of their replies
   trait GeoTypes {
+
+    /** A radius, width or height: Dragonfly refuses 0, where the others take it */
+    type GeoRadius
+    val GeoArea: AreaBuilders[GeoRadius]
+
     final type GeoArea                = GeoP.Area
     final type GeoCenter              = GeoP.Center
     final type GeoCount               = GeoP.Count
@@ -370,7 +376,6 @@ object GeoP {
     final type GeoRadiusMode          = GeoP.RadiusMode
     final type GeoStoreMode           = GeoP.StoreMode
     final type GeoUnit                = GeoP.Unit
-    final val GeoArea                = GeoP.Area
     final val GeoCenter              = GeoP.Center
     final val GeoCount               = GeoP.Count
     final val GeoFlag                = GeoP.Flag
@@ -390,13 +395,26 @@ object GeoP {
     final val GeoStoreHash           = GeoP.StoreMode.Hash
     final val GeoUnit                = GeoP.Unit
   }
+
+  /** A radius, width or height of 0, which Redis, KeyDB and Valkey take */
+  trait GeoZeroRadiusTypes extends GeoTypes {
+    final type GeoRadius = NonNegDouble
+    final val GeoArea: AreaBuilders[NonNegDouble] = new AreaBuilders[NonNegDouble]
+  }
+
+  /** A radius, width or height above 0, as Dragonfly refuses 0 */
+  trait GeoPositiveRadiusTypes extends GeoTypes {
+    final type GeoRadius = PosDouble
+    final val GeoArea: AreaBuilders[PosDouble] = new AreaBuilders[PosDouble]
+  }
+
   trait GeoPolygonTypes {
     final type GeoPolygon = GeoP.Polygon
     final val GeoPolygon: GeoP.PolygonBuilders = GeoP.Polygon
   }
 
   // the same names for laserdisc's own code, which can't read the members a version overrides while it's being built
-  private[protocol] object internal extends GeoTypes with GeoPolygonTypes
+  private[protocol] object internal extends GeoZeroRadiusTypes with GeoPolygonTypes
 }
 
 trait GeoBaseP extends Features {
@@ -423,7 +441,11 @@ trait GeoBaseP extends Features {
     )
 
   /** The builders of this family's commands, and the types of their replies */
-  val geotypes: GeoP.GeoTypes = new GeoP.GeoTypes {}
+  val geotypes: GeoP.GeoTypes
+
+  /** A radius, width or height: Dragonfly refuses 0, where the others take it */
+  type Radius
+  protected implicit def radiusShow: Show[Radius]
 
   import GeoP.internal.*
 
@@ -447,38 +469,38 @@ trait GeoBaseP extends Features {
   final def geoaddch(key: Key, flag: GeoFlag, position: GeoPosition, positions: GeoPosition*): Single[NonNegInt] =
     geoaddch(key, flag, OneOrMore.unsafeFrom(position :: positions.toList))
 
-  final def geodist(key: Key, member1: Key, member2: Key): Single[Option[NonNegDouble]] =
+  final def geodist(key: Key, member1: Key, member2: Key): SingleRO[Option[NonNegDouble]] =
     Protocol("GEODIST", key *: member1 *: member2 *: EmptyTuple)
-      .as[OrNullBulk[Bulk], Option[NonNegDouble]]
+      .asReadOnly[OrNullBulk[Bulk], Option[NonNegDouble]]
       .whenRESP3(using distanceRESP3)
-  final def geodist(key: Key, member1: Key, member2: Key, unit: GeoUnit): Single[Option[NonNegDouble]] =
+  final def geodist(key: Key, member1: Key, member2: Key, unit: GeoUnit): SingleRO[Option[NonNegDouble]] =
     Protocol("GEODIST", key *: member1 *: member2 *: unit *: EmptyTuple)
-      .as[OrNullBulk[Bulk], Option[NonNegDouble]]
+      .asReadOnly[OrNullBulk[Bulk], Option[NonNegDouble]]
       .whenRESP3(using distanceRESP3)
 
-  final def geohash(key: Key, members: OneOrMoreKeys): Single[Seq[Option[GeoHash]]] =
-    Protocol("GEOHASH", key :: members.value).as[Arr.Of[OrNullBulk[Bulk]], Seq[Option[GeoHash]]].whenRESP3[Arr.Of[OrNull[Bulk]]]
+  final def geohash(key: Key, members: OneOrMoreKeys): SingleRO[Seq[Option[GeoHash]]] =
+    Protocol("GEOHASH", key :: members.value).asReadOnly[Arr.Of[OrNullBulk[Bulk]], Seq[Option[GeoHash]]].whenRESP3[Arr.Of[OrNull[Bulk]]]
 
-  final def geopos(key: Key, members: OneOrMoreKeys): Single[Seq[Option[GeoCoordinates]]] =
+  final def geopos(key: Key, members: OneOrMoreKeys): SingleRO[Seq[Option[GeoCoordinates]]] =
     Protocol("GEOPOS", key :: members.value)
-      .as[Arr.Of[OrNilArr[GeoP.CoordinatesReply]], Seq[Option[GeoCoordinates]]]
+      .asReadOnly[Arr.Of[OrNilArr[GeoP.CoordinatesReply]], Seq[Option[GeoCoordinates]]]
       .whenRESP3[Arr.Of[OrNull[GeoP.CoordinatesReply3]]]
 
-  final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit): Single[Seq[Key]] =
+  final def georadius(key: Key, coordinates: GeoCoordinates, radius: Radius, unit: GeoUnit): Single[Seq[Key]] =
     Protocol("GEORADIUS", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, limit: PosInt): Single[Seq[Key]] =
+  final def georadius(key: Key, coordinates: GeoCoordinates, radius: Radius, unit: GeoUnit, limit: PosInt): Single[Seq[Key]] =
     Protocol("GEORADIUS", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: "COUNT" *: limit *: EmptyTuple)
       .as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, count: GeoCount): Single[Seq[Key]] =
+  final def georadius(key: Key, coordinates: GeoCoordinates, radius: Radius, unit: GeoUnit, count: GeoCount): Single[Seq[Key]] =
     Protocol("GEORADIUS", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: EmptyTuple)
       .as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, sort: Direction): Single[Seq[Key]] =
+  final def georadius(key: Key, coordinates: GeoCoordinates, radius: Radius, unit: GeoUnit, sort: Direction): Single[Seq[Key]] =
     Protocol("GEORADIUS", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: sort *: EmptyTuple)
       .as[Arr.Of[Bulk], Seq[Key]]
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       limit: PosInt,
       sort: Direction
@@ -488,7 +510,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       count: GeoCount,
       sort: Direction
@@ -498,7 +520,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       mode: GeoRadiusMode
   ): Single[Seq[mode.Res]] =
@@ -508,7 +530,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       limit: PosInt,
       mode: GeoRadiusMode
@@ -522,7 +544,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       count: GeoCount,
       mode: GeoRadiusMode
@@ -536,7 +558,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       sort: Direction,
       mode: GeoRadiusMode
@@ -547,7 +569,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       limit: PosInt,
       sort: Direction,
@@ -560,7 +582,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       count: GeoCount,
       sort: Direction,
@@ -573,7 +595,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       store: GeoStoreMode
   ): Single[NonNegInt] =
@@ -582,7 +604,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       limit: PosInt,
       store: GeoStoreMode
@@ -594,7 +616,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       count: GeoCount,
       store: GeoStoreMode
@@ -606,7 +628,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       sort: Direction,
       store: GeoStoreMode
@@ -616,7 +638,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       limit: PosInt,
       sort: Direction,
@@ -629,7 +651,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       coordinates: GeoCoordinates,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       count: GeoCount,
       sort: Direction,
@@ -639,26 +661,26 @@ trait GeoBaseP extends Features {
       "GEORADIUS",
       key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: sort *: store.params *: EmptyTuple
     ).as[Num, NonNegInt]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit): Single[Seq[Key]] =
+  final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit): Single[Seq[Key]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, limit: PosInt): Single[Seq[Key]] =
+  final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, limit: PosInt): Single[Seq[Key]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: "COUNT" *: limit *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, count: GeoCount): Single[Seq[Key]] =
+  final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, count: GeoCount): Single[Seq[Key]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: count.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, sort: Direction): Single[Seq[Key]] =
+  final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, sort: Direction): Single[Seq[Key]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, limit: PosInt, sort: Direction): Single[Seq[Key]] =
+  final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, limit: PosInt, sort: Direction): Single[Seq[Key]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: "COUNT" *: limit *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, count: GeoCount, sort: Direction): Single[Seq[Key]] =
+  final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, count: GeoCount, sort: Direction): Single[Seq[Key]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: count.params *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+  final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: mode.params *: EmptyTuple)
       .as(using searchRESP2(mode))
       .whenRESP3(using searchRESP3(mode))
   final def georadius(
       key: Key,
       member: Key,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       limit: PosInt,
       mode: GeoRadiusMode
@@ -669,7 +691,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       member: Key,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       count: GeoCount,
       mode: GeoRadiusMode
@@ -680,7 +702,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       member: Key,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       sort: Direction,
       mode: GeoRadiusMode
@@ -691,7 +713,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       member: Key,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       limit: PosInt,
       sort: Direction,
@@ -703,7 +725,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       member: Key,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       count: GeoCount,
       sort: Direction,
@@ -712,12 +734,12 @@ trait GeoBaseP extends Features {
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: count.params *: sort *: mode.params *: EmptyTuple)
       .as(using searchRESP2(mode))
       .whenRESP3(using searchRESP3(mode))
-  final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, store: GeoStoreMode): Single[NonNegInt] =
+  final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, store: GeoStoreMode): Single[NonNegInt] =
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: store.params *: EmptyTuple).as[Num, NonNegInt]
   final def georadius(
       key: Key,
       member: Key,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       limit: PosInt,
       store: GeoStoreMode
@@ -726,7 +748,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       member: Key,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       count: GeoCount,
       store: GeoStoreMode
@@ -735,7 +757,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       member: Key,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       sort: Direction,
       store: GeoStoreMode
@@ -744,7 +766,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       member: Key,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       limit: PosInt,
       sort: Direction,
@@ -755,7 +777,7 @@ trait GeoBaseP extends Features {
   final def georadius(
       key: Key,
       member: Key,
-      radius: NonNegDouble,
+      radius: Radius,
       unit: GeoUnit,
       count: GeoCount,
       sort: Direction,
@@ -764,29 +786,29 @@ trait GeoBaseP extends Features {
     Protocol("GEORADIUSBYMEMBER", key *: member *: radius *: unit *: count.params *: sort *: store.params *: EmptyTuple)
       .as[Num, NonNegInt]
 
-  final def geosearch(key: Key, area: GeoArea): Single[Seq[Key]] =
-    Protocol("GEOSEARCH", key *: area.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def geosearch(key: Key, area: GeoArea, sort: Direction): Single[Seq[Key]] =
-    Protocol("GEOSEARCH", key *: area.params *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def geosearch(key: Key, area: GeoArea, count: GeoCount): Single[Seq[Key]] =
-    Protocol("GEOSEARCH", key *: area.params *: count.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def geosearch(key: Key, area: GeoArea, sort: Direction, count: GeoCount): Single[Seq[Key]] =
-    Protocol("GEOSEARCH", key *: area.params *: sort *: count.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def geosearch(key: Key, area: GeoArea, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+  final def geosearch(key: Key, area: GeoArea): SingleRO[Seq[Key]] =
+    Protocol("GEOSEARCH", key *: area.params *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+  final def geosearch(key: Key, area: GeoArea, sort: Direction): SingleRO[Seq[Key]] =
+    Protocol("GEOSEARCH", key *: area.params *: sort *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+  final def geosearch(key: Key, area: GeoArea, count: GeoCount): SingleRO[Seq[Key]] =
+    Protocol("GEOSEARCH", key *: area.params *: count.params *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+  final def geosearch(key: Key, area: GeoArea, sort: Direction, count: GeoCount): SingleRO[Seq[Key]] =
+    Protocol("GEOSEARCH", key *: area.params *: sort *: count.params *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+  final def geosearch(key: Key, area: GeoArea, mode: GeoRadiusMode): SingleRO[Seq[mode.Res]] =
     Protocol("GEOSEARCH", key *: area.params *: mode.params *: EmptyTuple)
-      .as(using searchRESP2(mode))
+      .asReadOnly(using searchRESP2(mode))
       .whenRESP3(using searchRESP3(mode))
-  final def geosearch(key: Key, area: GeoArea, sort: Direction, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+  final def geosearch(key: Key, area: GeoArea, sort: Direction, mode: GeoRadiusMode): SingleRO[Seq[mode.Res]] =
     Protocol("GEOSEARCH", key *: area.params *: sort *: mode.params *: EmptyTuple)
-      .as(using searchRESP2(mode))
+      .asReadOnly(using searchRESP2(mode))
       .whenRESP3(using searchRESP3(mode))
-  final def geosearch(key: Key, area: GeoArea, count: GeoCount, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+  final def geosearch(key: Key, area: GeoArea, count: GeoCount, mode: GeoRadiusMode): SingleRO[Seq[mode.Res]] =
     Protocol("GEOSEARCH", key *: area.params *: count.params *: mode.params *: EmptyTuple)
-      .as(using searchRESP2(mode))
+      .asReadOnly(using searchRESP2(mode))
       .whenRESP3(using searchRESP3(mode))
-  final def geosearch(key: Key, area: GeoArea, sort: Direction, count: GeoCount, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+  final def geosearch(key: Key, area: GeoArea, sort: Direction, count: GeoCount, mode: GeoRadiusMode): SingleRO[Seq[mode.Res]] =
     Protocol("GEOSEARCH", key *: area.params *: sort *: count.params *: mode.params *: EmptyTuple)
-      .as(using searchRESP2(mode))
+      .asReadOnly(using searchRESP2(mode))
       .whenRESP3(using searchRESP3(mode))
 
   final def geosearchstore(source: Key, destination: Key, area: GeoArea): Single[NonNegInt] =
@@ -827,207 +849,209 @@ trait GeoBaseP extends Features {
       .as[Num, NonNegInt]
 
   object ro {
-    final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit): Single[Seq[Key]] =
+    final def georadius(key: Key, coordinates: GeoCoordinates, radius: Radius, unit: GeoUnit): SingleRO[Seq[Key]] =
       Protocol("GEORADIUS_RO", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: EmptyTuple)
-        .as[Arr.Of[Bulk], Seq[Key]]
-    final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, limit: PosInt): Single[Seq[Key]] =
+        .asReadOnly[Arr.Of[Bulk], Seq[Key]]
+    final def georadius(key: Key, coordinates: GeoCoordinates, radius: Radius, unit: GeoUnit, limit: PosInt): SingleRO[Seq[Key]] =
       Protocol("GEORADIUS_RO", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: "COUNT" *: limit *: EmptyTuple)
-        .as[Arr.Of[Bulk], Seq[Key]]
-    final def georadius(key: Key, coordinates: GeoCoordinates, radius: NonNegDouble, unit: GeoUnit, count: GeoCount): Single[Seq[Key]] =
+        .asReadOnly[Arr.Of[Bulk], Seq[Key]]
+    final def georadius(key: Key, coordinates: GeoCoordinates, radius: Radius, unit: GeoUnit, count: GeoCount): SingleRO[Seq[Key]] =
       Protocol("GEORADIUS_RO", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: EmptyTuple)
-        .as[Arr.Of[Bulk], Seq[Key]]
+        .asReadOnly[Arr.Of[Bulk], Seq[Key]]
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         sort: Direction
-    ): Single[Seq[Key]] =
+    ): SingleRO[Seq[Key]] =
       Protocol("GEORADIUS_RO", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: sort *: EmptyTuple)
-        .as[Arr.Of[Bulk], Seq[Key]]
+        .asReadOnly[Arr.Of[Bulk], Seq[Key]]
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         limit: PosInt,
         sort: Direction
-    ): Single[Seq[Key]] =
+    ): SingleRO[Seq[Key]] =
       Protocol(
         "GEORADIUS_RO",
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: "COUNT" *: limit *: sort *: EmptyTuple
       )
-        .as[Arr.Of[Bulk], Seq[Key]]
+        .asReadOnly[Arr.Of[Bulk], Seq[Key]]
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         count: GeoCount,
         sort: Direction
-    ): Single[Seq[Key]] =
+    ): SingleRO[Seq[Key]] =
       Protocol(
         "GEORADIUS_RO",
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: sort *: EmptyTuple
       )
-        .as[Arr.Of[Bulk], Seq[Key]]
+        .asReadOnly[Arr.Of[Bulk], Seq[Key]]
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol("GEORADIUS_RO", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: mode.params *: EmptyTuple)
-        .as(using searchRESP2(mode))
+        .asReadOnly(using searchRESP2(mode))
         .whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         limit: PosInt,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol(
         "GEORADIUS_RO",
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: "COUNT" *: limit *: mode.params *: EmptyTuple
-      ).as(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
+      ).asReadOnly(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         count: GeoCount,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol(
         "GEORADIUS_RO",
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: mode.params *: EmptyTuple
-      ).as(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
+      ).asReadOnly(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         sort: Direction,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol("GEORADIUS_RO", key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: sort *: mode.params *: EmptyTuple)
-        .as(using searchRESP2(mode))
+        .asReadOnly(using searchRESP2(mode))
         .whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         limit: PosInt,
         sort: Direction,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol(
         "GEORADIUS_RO",
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: "COUNT" *: limit *: sort *: mode.params *: EmptyTuple
-      ).as(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
+      ).asReadOnly(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         coordinates: GeoCoordinates,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         count: GeoCount,
         sort: Direction,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol(
         "GEORADIUS_RO",
         key *: coordinates.longitude *: coordinates.latitude *: radius *: unit *: count.params *: sort *: mode.params *: EmptyTuple
-      ).as(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit): Single[Seq[Key]] =
-      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, limit: PosInt): Single[Seq[Key]] =
-      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: "COUNT" *: limit *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, count: GeoCount): Single[Seq[Key]] =
-      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: count.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, sort: Direction): Single[Seq[Key]] =
-      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
+      ).asReadOnly(using searchRESP2(mode)).whenRESP3(using searchRESP3(mode))
+    final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit): SingleRO[Seq[Key]] =
+      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+    final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, limit: PosInt): SingleRO[Seq[Key]] =
+      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: "COUNT" *: limit *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+    final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, count: GeoCount): SingleRO[Seq[Key]] =
+      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: count.params *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+    final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, sort: Direction): SingleRO[Seq[Key]] =
+      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: sort *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
     final def georadius(
         key: Key,
         member: Key,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         limit: PosInt,
         sort: Direction
-    ): Single[Seq[Key]] =
-      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: "COUNT" *: limit *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
+    ): SingleRO[Seq[Key]] =
+      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: "COUNT" *: limit *: sort *: EmptyTuple)
+        .asReadOnly[Arr.Of[Bulk], Seq[Key]]
     final def georadius(
         key: Key,
         member: Key,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         count: GeoCount,
         sort: Direction
-    ): Single[Seq[Key]] =
-      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: count.params *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-    final def georadius(key: Key, member: Key, radius: NonNegDouble, unit: GeoUnit, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[Key]] =
+      Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: count.params *: sort *: EmptyTuple)
+        .asReadOnly[Arr.Of[Bulk], Seq[Key]]
+    final def georadius(key: Key, member: Key, radius: Radius, unit: GeoUnit, mode: GeoRadiusMode): SingleRO[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: mode.params *: EmptyTuple)
-        .as(using searchRESP2(mode))
+        .asReadOnly(using searchRESP2(mode))
         .whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         member: Key,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         limit: PosInt,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: "COUNT" *: limit *: mode.params *: EmptyTuple)
-        .as(using searchRESP2(mode))
+        .asReadOnly(using searchRESP2(mode))
         .whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         member: Key,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         count: GeoCount,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: count.params *: mode.params *: EmptyTuple)
-        .as(using searchRESP2(mode))
+        .asReadOnly(using searchRESP2(mode))
         .whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         member: Key,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         sort: Direction,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: sort *: mode.params *: EmptyTuple)
-        .as(using searchRESP2(mode))
+        .asReadOnly(using searchRESP2(mode))
         .whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         member: Key,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         limit: PosInt,
         sort: Direction,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: "COUNT" *: limit *: sort *: mode.params *: EmptyTuple)
-        .as(using searchRESP2(mode))
+        .asReadOnly(using searchRESP2(mode))
         .whenRESP3(using searchRESP3(mode))
     final def georadius(
         key: Key,
         member: Key,
-        radius: NonNegDouble,
+        radius: Radius,
         unit: GeoUnit,
         count: GeoCount,
         sort: Direction,
         mode: GeoRadiusMode
-    ): Single[Seq[mode.Res]] =
+    ): SingleRO[Seq[mode.Res]] =
       Protocol("GEORADIUSBYMEMBER_RO", key *: member *: radius *: unit *: count.params *: sort *: mode.params *: EmptyTuple)
-        .as(using searchRESP2(mode))
+        .asReadOnly(using searchRESP2(mode))
         .whenRESP3(using searchRESP3(mode))
   }
 }
@@ -1036,6 +1060,10 @@ trait GeoBaseP extends Features {
   * geohashes as doubles under RESP3
   */
 trait GeoDragonflyP extends GeoBaseP {
+  final type Radius = PosDouble
+  protected implicit final def radiusShow: Show[PosDouble] = Show.posDoubleShow
+  override val geotypes: GeoP.GeoPositiveRadiusTypes       = new GeoP.GeoPositiveRadiusTypes {}
+
   override private[protocol] def searchRESP2(mode: GeoP.RadiusMode): RESPRead.Aux[RESP, Seq[mode.Res]] =
     RESPRead.anyReply(mode.rDragonfly)
   override private[protocol] def searchRESP3(mode: GeoP.RadiusMode): RESPRead.Aux[RESP, Seq[mode.Res]] =
@@ -1044,35 +1072,42 @@ trait GeoDragonflyP extends GeoBaseP {
     RESPRead.anyReply(RESPRead[OrNull[Dbl], Option[NonNegDouble]])
 }
 
+/** A radius, width or height of 0, which Redis, KeyDB and Valkey take */
+trait GeoZeroRadiusP extends GeoBaseP {
+  final type Radius = NonNegDouble
+  protected implicit final def radiusShow: Show[NonNegDouble] = Show.nonNegDoubleShow
+  override val geotypes: GeoP.GeoZeroRadiusTypes              = new GeoP.GeoZeroRadiusTypes {}
+}
+
 /** GEOSEARCH and GEOSEARCHSTORE with BYPOLYGON: Valkey 9.0 */
 trait GeoSearchPolygonP extends Features { this: GeoBaseP =>
   override private[laserdisc] def supported: List[String] = super.supported ++ List("GEOSEARCH: BYPOLYGON", "GEOSEARCHSTORE: BYPOLYGON")
 
   import GeoP.internal.*
 
-  final def geosearch(key: Key, polygon: GeoPolygon): Single[Seq[Key]] =
-    Protocol("GEOSEARCH", key *: polygon.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction): Single[Seq[Key]] =
-    Protocol("GEOSEARCH", key *: polygon.params *: sort *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def geosearch(key: Key, polygon: GeoPolygon, count: GeoCount): Single[Seq[Key]] =
-    Protocol("GEOSEARCH", key *: polygon.params *: count.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, count: GeoCount): Single[Seq[Key]] =
-    Protocol("GEOSEARCH", key *: polygon.params *: sort *: count.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
-  final def geosearch(key: Key, polygon: GeoPolygon, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+  final def geosearch(key: Key, polygon: GeoPolygon): SingleRO[Seq[Key]] =
+    Protocol("GEOSEARCH", key *: polygon.params *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction): SingleRO[Seq[Key]] =
+    Protocol("GEOSEARCH", key *: polygon.params *: sort *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+  final def geosearch(key: Key, polygon: GeoPolygon, count: GeoCount): SingleRO[Seq[Key]] =
+    Protocol("GEOSEARCH", key *: polygon.params *: count.params *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, count: GeoCount): SingleRO[Seq[Key]] =
+    Protocol("GEOSEARCH", key *: polygon.params *: sort *: count.params *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[Key]]
+  final def geosearch(key: Key, polygon: GeoPolygon, mode: GeoRadiusMode): SingleRO[Seq[mode.Res]] =
     Protocol("GEOSEARCH", key *: polygon.params *: mode.params *: EmptyTuple)
-      .as(using searchRESP2(mode))
+      .asReadOnly(using searchRESP2(mode))
       .whenRESP3(using searchRESP3(mode))
-  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, mode: GeoRadiusMode): SingleRO[Seq[mode.Res]] =
     Protocol("GEOSEARCH", key *: polygon.params *: sort *: mode.params *: EmptyTuple)
-      .as(using searchRESP2(mode))
+      .asReadOnly(using searchRESP2(mode))
       .whenRESP3(using searchRESP3(mode))
-  final def geosearch(key: Key, polygon: GeoPolygon, count: GeoCount, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+  final def geosearch(key: Key, polygon: GeoPolygon, count: GeoCount, mode: GeoRadiusMode): SingleRO[Seq[mode.Res]] =
     Protocol("GEOSEARCH", key *: polygon.params *: count.params *: mode.params *: EmptyTuple)
-      .as(using searchRESP2(mode))
+      .asReadOnly(using searchRESP2(mode))
       .whenRESP3(using searchRESP3(mode))
-  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, count: GeoCount, mode: GeoRadiusMode): Single[Seq[mode.Res]] =
+  final def geosearch(key: Key, polygon: GeoPolygon, sort: Direction, count: GeoCount, mode: GeoRadiusMode): SingleRO[Seq[mode.Res]] =
     Protocol("GEOSEARCH", key *: polygon.params *: sort *: count.params *: mode.params *: EmptyTuple)
-      .as(using searchRESP2(mode))
+      .asReadOnly(using searchRESP2(mode))
       .whenRESP3(using searchRESP3(mode))
 
   final def geosearchstore(source: Key, destination: Key, polygon: GeoPolygon): Single[NonNegInt] =
@@ -1113,6 +1148,6 @@ trait GeoSearchPolygonP extends Features { this: GeoBaseP =>
       .as[Num, NonNegInt]
 }
 
-trait GeoP extends GeoBaseP with GeoExtP with GeoSearchPolygonP {
-  override val geotypes: GeoP.GeoTypes & GeoP.GeoPolygonTypes = new GeoP.GeoTypes with GeoP.GeoPolygonTypes {}
+trait GeoP extends GeoZeroRadiusP with GeoExtP with GeoSearchPolygonP {
+  override val geotypes: GeoP.GeoZeroRadiusTypes & GeoP.GeoPolygonTypes = new GeoP.GeoZeroRadiusTypes with GeoP.GeoPolygonTypes {}
 }

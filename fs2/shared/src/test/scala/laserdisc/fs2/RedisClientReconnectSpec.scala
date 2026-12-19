@@ -177,7 +177,8 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
         FakeRedisServer((_, requests) => Stream.exec(IO.monotonic.flatMap(now => came.update(_ :+ now))) ++ requests.take(1).drain)
       // each step that could hang fails on its own, saying which, rather than the test as a whole
       closedWithin(refusing, "the server").use { port =>
-        val client = RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(50.millis, 800.millis), cluster = ClusterMode.Standalone)
+        val client =
+          RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect.unsafeFrom(50.millis, 800.millis), cluster = ClusterMode.Standalone)
         closedWithin(client, "the client").use { client =>
           // sends keep coming, as each connection is opened for one
           (client.send(get[String]("k"), 1.second).attempt >> IO.sleep(10.millis)).foreverM
@@ -197,14 +198,15 @@ final class RedisClientReconnectSpec extends CatsEffectSuite {
 
   test("a server that comes back is used again after a short wait") {
     unusedPort.use { port =>
-      RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect(50.millis, 200.millis), cluster = ClusterMode.Standalone).use { client =>
-        client.send(get[String]("k"), 1.second).attempt >>
-          FakeRedisServer.on(port)((_, requests) => requests.as(bulk("back"))).use { _ =>
-            untilBack(client).timed.map { case (took, reply) =>
-              assertEquals(reply, Some("back"))
-              assert(took < 1.second, s"took $took")
+      RedisClient[IO].to("127.0.0.1", port, reconnect = Reconnect.unsafeFrom(50.millis, 200.millis), cluster = ClusterMode.Standalone).use {
+        client =>
+          client.send(get[String]("k"), 1.second).attempt >>
+            FakeRedisServer.on(port)((_, requests) => requests.as(bulk("back"))).use { _ =>
+              untilBack(client).timed.map { case (took, reply) =>
+                assertEquals(reply, Some("back"))
+                assert(took < 1.second, s"took $took")
+              }
             }
-          }
       }
     }
   }

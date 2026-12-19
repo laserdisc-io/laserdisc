@@ -279,7 +279,10 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
   implicit final val bulk2ValidDoubleRead: Read[Bulk, ValidDouble] = instancePF("Bulk(ValidDouble)") {
     case Bulk(ToDouble(ValidDouble(d))) => d
   }
-  implicit final val bulk2NonNegIntRead: Read[Bulk, NonNegInt]   = instancePF("Bulk(NonNegInt)") { case Bulk(ToInt(NonNegInt(i))) => i }
+  implicit final val bulk2NonNegIntRead: Read[Bulk, NonNegInt] = instancePF("Bulk(NonNegInt)") { case Bulk(ToInt(NonNegInt(i))) => i }
+  implicit final val bulk2CursorRead: Read[Bulk, Cursor]       = instance { bulk =>
+    Cursor.from(bulk.value).leftMap(error => RESPDecErr(s"Read Error: $error"))
+  }
   implicit final val bulk2NonNegLongRead: Read[Bulk, NonNegLong] = instancePF("Bulk(NonNegLong)") { case Bulk(ToLong(NonNegLong(l))) => l }
   implicit final val bulk2NonNegDoubleRead: Read[Bulk, NonNegDouble] = instancePF("Bulk(NonNegDouble)") {
     case Bulk(ToDouble(NonNegDouble(d))) => d
@@ -296,7 +299,15 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
   implicit final val bulk2ConnectionNameRead: Read[Bulk, ConnectionName] = instancePF("Bulk(ConnectionName)") {
     case Bulk(ConnectionName(cn)) => cn
   }
-  implicit final val bulk2KeyRead: Read[Bulk, Key]         = instancePF("Bulk(Key)") { case Bulk(Key(k)) => k }
+  // a name that isn't valid UTF-8, as another client can write, is refused rather than read with its bytes replaced, as the text it'd be
+  // read as can be another key's name
+  implicit final val bulk2KeyRead: Read[Bulk, Key] = instance { bulk =>
+    bulk.bytes.decodeUtf8 match {
+      case Right(Key(key)) => Right(key)
+      case Right(_)        => Left(RESPDecErr(s"Read Error: expected Bulk(Key) but was ${RESPDecErr.shown(bulk)}"))
+      case Left(_)         => Left(RESPDecErr(s"Read Error: a name that isn't valid UTF-8 can't be read as a Key: 0x${bulk.bytes.toHex}"))
+    }
+  }
   implicit final val bulk2GeoHashRead: Read[Bulk, GeoHash] = instancePF("Bulk(GeoHash)") { case Bulk(GeoHash(gh)) => gh }
 
   // the first alternative that matches and reads, or what the one that matched said, or what each of them said, numbered
@@ -340,14 +351,15 @@ private[protocol] sealed trait ReadInstances1 extends ReadLabelledInstances {
 
   // a cursor, then the values, if any
   implicit final def arrAsTuple2Scan[E, A](
-      implicit R: TupleRead[Bulk *: OrNilArr[E] *: EmptyTuple, NonNegLong *: Option[Seq[A]] *: EmptyTuple]
+      implicit R: TupleRead[Bulk *: OrNilArr[E] *: EmptyTuple, Cursor *: Option[Seq[A]] *: EmptyTuple]
   ): Read[Arr.AsTuple[Bulk *: OrNilArr[E] *: EmptyTuple], Scan[A]] = instance { arr =>
     TupleRead.read(R, "Arr.AsTuple")(arr.elements).map { case cursor *: values *: _ => Scan(cursor, values) }
   }
-  implicit final val arrAsTuple2ScanKV: Read[Arr.AsTuple[Bulk *: OrNilArr[Arr.OfPairs[Bulk, Bulk]] *: EmptyTuple], ScanKV] =
-    Read[Arr.AsTuple[Bulk *: OrNilArr[Arr.OfPairs[Bulk, Bulk]] *: EmptyTuple], Scan[(Key, String)]].map { scan =>
-      ScanKV(scan.cursor, scan.values.map(_.map { case (k, v) => KV(k, v) }))
-    }
+  // a cursor, then the fields and their values, if any, as HSCAN replies
+  implicit final def arrAsTuple2ScanKV[A](
+      implicit R: Read[Arr.AsTuple[Bulk *: OrNilArr[Arr.OfPairs[Bulk, Bulk]] *: EmptyTuple], Scan[(Key, A)]]
+  ): Read[Arr.AsTuple[Bulk *: OrNilArr[Arr.OfPairs[Bulk, Bulk]] *: EmptyTuple], Scan[KV[A]]] =
+    R.map(scan => Scan(scan.cursor, scan.values.map(_.map { case (k, v) => KV(k, v) })))
 
   // a key, and what's under it
   implicit final def arrAsTuple2KV[E, A](

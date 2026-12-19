@@ -25,24 +25,41 @@ package protocol
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.Arrays
 
+import scala.annotation.tailrec
+
 import scodec.bits.ByteVector
 
-/** Writes RESP as the codec does, straight into an array of bytes, without building a [[scodec.bits.BitVector]] for each value: what a
-  * client sends goes through here. The array can be longer than what was written: [[length]] says how much of it was
+/** Writes RESP as the codec does, straight into arrays of bytes, without building a [[scodec.bits.BitVector]] for each value: what a client
+  * sends goes through here. What's written goes in pieces of up to pieceSize bytes, as an array can't hold more than about 2 GiB: [[full]]
+  * are the pieces filled before the last, in order, and the last is [[array]], which can be longer than what was written in it: [[length]]
+  * says how much of it was. Most of the time there's only the last
   */
-private[laserdisc] final class RESPWriter private (initialSize: Int) {
-  private var buffer: Array[Byte] = new Array[Byte](initialSize)
-  private var written: Int        = 0
+private[laserdisc] final class RESPWriter private (initialSize: Int, pieceSize: Int) {
+  private var buffer: Array[Byte]              = new Array[Byte](initialSize.min(pieceSize))
+  private var written: Int                     = 0
+  private var filled: List[(Array[Byte], Int)] = Nil
 
-  def array: Array[Byte] = buffer
-  def length: Int        = written
+  def array: Array[Byte]             = buffer
+  def length: Int                    = written
+  def full: List[(Array[Byte], Int)] = filled.reverse
 
-  private def ensure(more: Int): Unit =
-    if (written.toLong + more > buffer.length) {
-      val needed = written.toLong + more
-      if (needed > RESPWriter.MaxSize) throw new IllegalArgumentException(s"Can't send more than ${RESPWriter.MaxSize} bytes at once")
-      buffer = Arrays.copyOf(buffer, (buffer.length.toLong * 2).max(needed).min(RESPWriter.MaxSize.toLong).toInt)
-    }
+  // the piece is set aside, and the next begun, with room for at least the bytes that go there next, up to a piece's size
+  private def next(coming: Long): Unit = {
+    filled = (buffer, written) :: filled
+    buffer = new Array[Byte](coming.max(initialSize.toLong).min(pieceSize.toLong).toInt)
+    written = 0
+  }
+
+  // room for more bytes in the piece, which they fit in
+  private def grow(more: Int): Unit =
+    if (written + more > buffer.length)
+      buffer = Arrays.copyOf(buffer, (buffer.length.toLong * 2).max(written.toLong + more).min(pieceSize.toLong).toInt)
+
+  // room for a few bytes together, as a number's digits, in this piece or the next
+  private def ensure(more: Int): Unit = {
+    if (written.toLong + more > pieceSize) next(more.toLong)
+    grow(more)
+  }
 
   private def byte(b: Byte): Unit = {
     ensure(1)
@@ -50,18 +67,31 @@ private[laserdisc] final class RESPWriter private (initialSize: Int) {
     written += 1
   }
 
-  private def bytes(array: Array[Byte]): Unit = {
-    ensure(array.length)
-    System.arraycopy(array, 0, buffer, written, array.length)
-    written += array.length
-  }
+  private def bytes(array: Array[Byte]): Unit =
+    if (written.toLong + array.length <= pieceSize) {
+      grow(array.length)
+      System.arraycopy(array, 0, buffer, written, array.length)
+      written += array.length
+    } else spread(ByteVector.view(array))
 
-  private def bytes(vector: ByteVector): Unit = {
-    val size = vector.size.toInt
-    ensure(size)
-    vector.copyToArray(buffer, written)
-    written += size
-  }
+  private def bytes(vector: ByteVector): Unit =
+    if (written.toLong + vector.size <= pieceSize) {
+      val size = vector.size.toInt
+      grow(size)
+      vector.copyToArray(buffer, written)
+      written += size
+    } else spread(vector)
+
+  // bytes that don't fit in this piece: as many as fit go in it, and the rest in the next ones
+  @tailrec private def spread(vector: ByteVector): Unit =
+    if (vector.nonEmpty) {
+      if (written == pieceSize) next(vector.size)
+      val n = vector.size.min((pieceSize - written).toLong).toInt
+      grow(n)
+      vector.take(n.toLong).copyToArray(buffer, written)
+      written += n
+      spread(vector.drop(n.toLong))
+    }
 
   private def crlf(): Unit = {
     ensure(2)
@@ -150,15 +180,17 @@ private[laserdisc] final class RESPWriter private (initialSize: Int) {
 }
 
 private[laserdisc] object RESPWriter {
-  private final val MaxSize   = Int.MaxValue - 8
+  // an array's largest size the platforms all allow
+  private[laserdisc] final val PieceSize = Int.MaxValue - 8
+
   private final val MinLong   = Long.MinValue.toString.getBytes(UTF_8)
   private final val NullBulk  = "$-1\r\n".getBytes(UTF_8)
   private final val NilArr    = "*-1\r\n".getBytes(UTF_8)
   private final val NullReply = "_\r\n".getBytes(UTF_8)
 
-  /** The values, one after the other, as they go on the wire */
-  final def apply(resps: Iterator[RESP]): RESPWriter = {
-    val writer = new RESPWriter(512)
+  /** The values, one after the other, as they go on the wire, in pieces of up to pieceSize bytes, which is at least 20 */
+  final def apply(resps: Iterator[RESP], pieceSize: Int = PieceSize): RESPWriter = {
+    val writer = new RESPWriter(512, pieceSize)
     resps.foreach(writer.write)
     writer
   }

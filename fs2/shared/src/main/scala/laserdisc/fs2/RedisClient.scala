@@ -157,8 +157,10 @@ object RedisClient {
         tls: Option[Tls[F]],
         reconnect: Reconnect,
         cluster: ClusterMode
-    )(client: (ClusterRouter.Nodes[F], Stream[F, Either[Unreadable, Invalidation]]) => Resource[F, C]): Resource[F, C] =
-      Resource.eval(Invalidations[F]).flatMap { notices =>
+    )(
+        client: (ClusterRouter.Nodes[F], Stream[F, Either[Unreadable, Invalidation]], Stream[F, TrackingRefused]) => Resource[F, C]
+    ): Resource[F, C] =
+      Invalidations.resource[F].flatMap { notices =>
         def to(addresses: Seq[RedisAddress], kept: impl.Kept) =
           connection(
             addresses,
@@ -174,7 +176,7 @@ object RedisClient {
           )
         to(listed, impl.Kept.none).flatMap { seed =>
           ClusterRouter(seed, (node: RedisAddress, kept: impl.Kept) => to(Seq(node), kept), cluster, listed.head.host, speaking)
-            .flatMap(client(_, notices.stream))
+            .flatMap(client(_, notices.stream, notices.stopping))
         }
       }
 
@@ -258,22 +260,39 @@ object RedisClient {
       )(implicit handler: Handler.Aux[F, Env[F], In, Out]): F[Out]
       // the tracking notices that come as pushes, from when it's read
       def invalidations: Stream[F, Either[Unreadable, Invalidation]]
+      // each time tracking that sent its notices to another connection stops, from when it's read
+      def trackingStops: Stream[F, TrackingRefused]
     }
 
-    // what a client is built with, for invalidations, which only a client speaking RESP3 has
+    // what a client is built with, for invalidations, which only a client speaking RESP3 has, and for when tracking that sends its notices
+    // to another connection stops
     private[fs2] trait Pushes[F[_]] {
       def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]]
+      def trackingStopsHere: Stream[F, TrackingRefused]
     }
 
-    // what a client is built with, for its primaries and a client of one node, which is released with it
+    // what a client is built with, for its primaries and a client of one node, which is released with it and takes turns with it
     private[fs2] trait Routed[F[_]] {
       def nodes: ClusterRouter.Nodes[F]
       def released: Ref[F, Boolean]
+      def turns: Turns[F]
+    }
+
+    // how a client's sends take their turn: a shared client's at once, a dedicated client's one at a time. send is given what to offer
+    // the send's batch to, which goes on to offer once it's the send's turn, and keeps its time
+    private[fs2] trait Turns[F[_]] {
+      def apply[A](offer: TimedOffer[F])(send: TimedOffer[F] => F[A]): F[A]
+    }
+
+    private[fs2] object Turns {
+      def atOnce[F[_]]: Turns[F] = new Turns[F] {
+        override def apply[A](offer: TimedOffer[F])(send: TimedOffer[F] => F[A]): F[A] = send(offer)
+      }
     }
 
     // once released, the client refuses new commands. One made of a connection alone, as for a test, has no nodes but that one
     def mkClient[F[_]: Temporal, V <: RESPVersion](establishedConn: Connection[F]): Resource[F, RedisClient[F] { type Speaks = V }] =
-      mkClientOf[F, V](alone(establishedConn), establishedConn.invalidations)
+      mkClientOf[F, V](alone(establishedConn), establishedConn.invalidations, establishedConn.trackingStops)
 
     private def alone[F[_]: Concurrent](establishedConn: Connection[F]): ClusterRouter.Nodes[F] =
       new ClusterRouter.Nodes[F] {
@@ -287,41 +306,49 @@ object RedisClient {
     // a client whose batches go through nodes: a connection's queue, or a cluster's router
     def mkClientOf[F[_]: Temporal, V <: RESPVersion](
         nodes: ClusterRouter.Nodes[F],
-        invalidations: Stream[F, Either[Unreadable, Invalidation]]
+        invalidations: Stream[F, Either[Unreadable, Invalidation]],
+        stops: Stream[F, TrackingRefused] = Stream.empty
     ): Resource[F, RedisClient[F] { type Speaks = V }] =
-      Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map(client[F, V](_, nodes, nodes.offer, invalidations))
+      Resource
+        .make(Ref.of[F, Boolean](false))(_.set(true))
+        .map(client[F, V](_, nodes, nodes.offer, Turns.atOnce[F], invalidations, stops))
 
-    // a client of the batches offer takes, until released: of every node, or of one, which has no invalidations
+    // a client of the batches offer takes, in turns, until released: of every node, or of one, which has no invalidations
     private[fs2] def client[F[_]: Concurrent, V <: RESPVersion](
         releasedWith: Ref[F, Boolean],
         routed: ClusterRouter.Nodes[F],
         offer: Batch[F] => F[Unit],
-        invalidations: Stream[F, Either[Unreadable, Invalidation]]
+        turnsOf: Turns[F],
+        invalidations: Stream[F, Either[Unreadable, Invalidation]],
+        stops: Stream[F, TrackingRefused]
     ): RedisClient[F] { type Speaks = V } =
       new RedisClient[F] with Pushes[F] with Routed[F] {
         override type Speaks = V
         override final def nodes: ClusterRouter.Nodes[F]                                  = routed
         override final def released: Ref[F, Boolean]                                      = releasedWith
-        private val timedOffer: Batch[F] => F[Unit]                                       = new TimedOffer(offer)
+        override final def turns: Turns[F]                                                = turnsOf
+        private val timedOffer: TimedOffer[F]                                             = new TimedOffer(offer)
         override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = invalidations
+        override final def trackingStopsHere: Stream[F, TrackingRefused]                  = stops
         override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
             implicit @nowarn ev0: Supported[V, In],
             ev1: Handler.Aux[F, Env[F], In, Out]
         ): F[Out] =
-          released.get.ifM(Concurrent[F].raiseError(ClientTerminated), ev1(timedOffer -> timeout, in))
+          released.get.ifM(Concurrent[F].raiseError(ClientTerminated), turns(timedOffer)(timed => ev1(timed -> timeout, in)))
       }
 
     // a dedicated client takes one command at a time, so a command waiting on the server holds up only its own caller's next one
     def mkDedicated[F[_]: Temporal, V <: RESPVersion](
         establishedConn: Connection[F]
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
-      mkDedicatedOf[F, V](alone(establishedConn), establishedConn.invalidations)
+      mkDedicatedOf[F, V](alone(establishedConn), establishedConn.invalidations, establishedConn.trackingStops)
 
-    // a dedicated client whose commands go through nodes, one at a time. Waiting for its turn counts towards a command's timeout: one whose
-    // time is up before its turn is never sent, and times out
+    // a dedicated client whose commands go through nodes, one at a time, with those of its clients of one node. Waiting for its turn counts
+    // towards a command's timeout: one whose time is up before its turn is never sent, and times out
     def mkDedicatedOf[F[_]: Temporal, V <: RESPVersion](
         routed: ClusterRouter.Nodes[F],
-        notices: Stream[F, Either[Unreadable, Invalidation]]
+        notices: Stream[F, Either[Unreadable, Invalidation]],
+        stops: Stream[F, TrackingRefused] = Stream.empty
     ): Resource[F, DedicatedClient[F] { type Speaks = V }] =
       Resource.eval(Mutex[F]).flatMap { mutex =>
         Resource.make(Ref.of[F, Boolean](false))(_.set(true)).map { releasedWith =>
@@ -330,24 +357,29 @@ object RedisClient {
             override final def nodes: ClusterRouter.Nodes[F]                                  = routed
             override final def released: Ref[F, Boolean]                                      = releasedWith
             override final def invalidationsHere: Stream[F, Either[Unreadable, Invalidation]] = notices
+            override final def trackingStopsHere: Stream[F, TrackingRefused]                  = stops
+            private val timedOffer: TimedOffer[F]                                             = new TimedOffer(routed.offer)
             override final def send[In <: Tuple, Out <: Tuple](in: In, timeout: FiniteDuration)(
                 implicit @nowarn ev0: Supported[V, In],
                 ev1: Handler.Aux[F, Env[F], In, Out]
             ): F[Out] =
-              releasedWith.get.ifM(
-                Concurrent[F].raiseError(ClientTerminated),
+              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), turns(timedOffer)(timed => ev1(timed -> timeout, in)))
+
+            // a send takes the lock before its batch goes, and gives it back once it has returned
+            override final val turns: Turns[F] = new Turns[F] {
+              override def apply[A](offer: TimedOffer[F])(send: TimedOffer[F] => F[A]): F[A] =
                 Ref.of[F, F[Unit]](Concurrent[F].unit).flatMap { held =>
                   // the batch goes once it's the send's turn, unless it's due first, and is then expired, which times the send out
                   val inTurn: Batch[F] => F[Unit] = batch =>
                     Concurrent[F].uncancelable { poll =>
                       lockUntil(batch.due, poll).flatMap {
-                        case Some(unlock) => held.set(unlock) >> poll(routed.offer(batch))
+                        case Some(unlock) => held.set(unlock) >> poll(offer(batch))
                         case None         => batch.expire
                       }
                     }
-                  ev1(new TimedOffer(inTurn) -> timeout, in).guarantee(held.get.flatten)
+                  send(new TimedOffer(inTurn)).guarantee(held.get.flatten)
                 }
-              )
+            }
 
             // the lock, and what gives it back, once it's free, or none once due has passed. A lock taken as the wait stops is given back
             private def lockUntil(due: FiniteDuration, poll: Poll[F]): F[Option[F[Unit]]] =
@@ -360,7 +392,7 @@ object RedisClient {
               }
 
             override final def send[A](forever: Forever[A]): F[Maybe[A]] =
-              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(routed.forever(forever.protocol)))
+              releasedWith.get.ifM(Concurrent[F].raiseError(ClientTerminated), mutex.lock.surround(routed.forever(forever.sent)))
           }
         }
       }
@@ -479,9 +511,12 @@ object RedisClient {
     )(implicit logSelector: LogSelector[F]): Resource[F, Connection[F]] =
       Resource.eval((Deferred[F, Either[Throwable, Unit]], Random.scalaUtilRandom[F]).tupled).flatMap { case (termSignal, random) =>
         // the tracking notices go to those of the client's other connections, for a cluster's, and what a client set its other
-        // connections to is what this one is set to first
-        val ownNotices = sharedNotices.fold(Invalidations[F])(Concurrent[F].pure(_))
-        Resource.eval((Waiting[F](1024), ownNotices).tupled).flatMap { case (queue, notices) =>
+        // connections to is what this one is set to first. The connection says for itself whether tracking was refused on it, and once
+        // it's closed for good, a refusal on it is forgotten
+        val ownNotices = sharedNotices
+          .fold(Invalidations.resource[F])(Resource.pure(_))
+          .flatMap(notices => Resource.make(Async[F].unique)(notices.forget).tupleLeft(notices))
+        (Resource.eval(Waiting[F](1024)), ownNotices).tupled.flatMap { case (queue, (notices, tracked)) =>
           // the requests sent and waiting for their replies, those of a batch the connection went before sending, the address to try
           // next, the number of the current connection, the number of the connection a WATCH last succeeded on, until a transaction or
           // UNWATCH ends it, what each new connection is set to again, and the connection a MULTI typed as a plain command was sent on,
@@ -551,7 +586,8 @@ object RedisClient {
                 // MULTI: until then nothing else is sent, so nothing else gets into the transaction. By then the replies to what was sent
                 // before it are in, WATCH's included, so it's then that the client checks the watch: when the keys were watched on a
                 // connection that's gone, the server dropped the watch with it, so the client sends DISCARD instead of the commands, and
-                // UNWATCH, as a transaction ends the watch whether it runs or not
+                // UNWATCH, as a transaction ends the watch whether it runs or not. It's then too that the client checks whether the caller
+                // gave up, as when its timeout ran out while MULTI waited: then DISCARD alone is sent
                 def transaction(
                     address: RedisAddress,
                     connection: Long,
@@ -606,8 +642,14 @@ object RedisClient {
                     sendingMulti.flatMap(write) >>
                       accepted.get.flatMap {
                         case true =>
-                          watchedOn.get.flatMap {
-                            case Some(watched) if watched != connection =>
+                          (gaveUp(of), watchedOn.get).flatMapN {
+                            // the caller gave up while MULTI waited for its OK: DISCARD ends the transaction without its commands, and
+                            // the watch with it, and the transaction is answered as a send given up on before it was sent
+                            case (true, _) =>
+                              val timedOut = request.callback(Left(RequestTimedOut(request.protocol)))
+                              val discard  = sending(due, List(ending("DISCARD")(_ => watchedOn.set(None) >> timedOut)), of = of)
+                              (discard <* sent.update(_ + 1)).uncancelable.flatMap(write)
+                            case (false, Some(watched)) if watched != connection =>
                               // the caller hears once the server has ended the watch
                               def lost(refusal: Option[WatchCleanupRefused]) =
                                 watchedOn.set(None) >> request.callback(Left(refusal.getOrElse(WatchLost(address))))
@@ -627,6 +669,16 @@ object RedisClient {
                       }
                   }
 
+                // whether the caller of the batch gave up, which a batch with a transaction is asked again once MULTI's OK is in, and
+                // before what follows the transaction: what isn't sent by then isn't sent
+                def gaveUp(of: Option[Batch[F]]): F[Boolean] = of.fold(false.pure[F])(_.claim.givenUp)
+
+                // what's left of a batch whose caller gave up isn't sent: it's answered as a batch given up on before it was sent, and
+                // counted, so that the connection going doesn't fail it again
+                def droppedAll(sent: Ref[F, Int], requests: List[Request[F]]): F[Unit] =
+                  (requests.traverse_(request => request.callback(Left(RequestTimedOut(request.protocol)))) >>
+                    sent.update(_ + requests.size)).uncancelable
+
                 // sent counts the requests of the batch sent so far
                 def sendAll(
                     address: RedisAddress,
@@ -641,8 +693,9 @@ object RedisClient {
                     .flatMap(write) >>
                     (rest match {
                       case request :: after =>
-                        transaction(address, connection, due, sent, request, of)(write) >>
-                          sendAll(address, connection, due, sent, after, of)(write)
+                        transaction(address, connection, due, sent, request, of)(write) >> gaveUp(of).flatMap { abandoned =>
+                          if (abandoned) droppedAll(sent, after) else sendAll(address, connection, due, sent, after, of)(write)
+                        }
                       case Nil => Concurrent[F].unit
                     })
                 }
@@ -650,12 +703,19 @@ object RedisClient {
                 // a transaction typed as plain commands, as at the CLI, is on the connection its MULTI was sent on: once that one's gone, the
                 // server has dropped it, so what's typed until EXEC or DISCARD ends it fails without being sent, instead of running outside
                 // it. A MULTI typed after a WATCH on a connection that's gone fails too, as its transaction would run without the watch. A
-                // command that starts a feed of messages isn't sent either, as its messages would be taken for the replies of others. Most
-                // of the time there's no such transaction and none of these commands, and the requests go as they are
+                // command that starts a feed of messages isn't sent either, as its messages would be taken for the replies of others, nor is
+                // CLIENT CACHING alone, as it would apply to another's command, unless in such a transaction, which queues it to run right
+                // before the next command typed in it. Most of the time there's no such transaction and none of these commands, and the
+                // requests go as they are
                 def guarded(address: RedisAddress, connection: Long, requests: List[Request[F]]): F[List[Request[F]]] =
                   typedMulti.get.flatMap { multi =>
                     val asTheyAre = multi.forall(_ == connection) &&
-                      requests.forall(_.special.forall(name => !Request.FeedCommands(name) && name != "MULTI"))
+                      requests.forall(
+                        _.special.forall { name =>
+                          !Request.FeedCommands(name) && name != "MULTI" && (name != Request.Caching || multi.isDefined) &&
+                          !name.startsWith(Request.CachedPrefix)
+                        }
+                      )
                     if (asTheyAre) requests.pure[F] else guardedEach(address, connection, requests)
                   }
 
@@ -666,12 +726,18 @@ object RedisClient {
                       if (name.exists(Request.FeedCommands)) {
                         val asGiven = wordsOf(request.protocol).headOption.getOrElse(name.getOrElse(""))
                         request.callback(Left(FeedCommandRefused(asGiven))).as(Option.empty[Request[F]])
-                      } else
+                      } else if (Request.cachedSpecial(request).isDefined)
+                        request
+                          .callback(Left(CachedCommandRefused(Request.cachedSpecial(request).getOrElse(""))))
+                          .as(Option.empty[Request[F]])
+                      else
                         multi match {
                           case Some(on) if on != connection =>
                             val ends = name.exists(n => n == "EXEC" || n == "DISCARD")
                             (typedMulti.set(None) >> watchedOn.set(None)).whenA(ends) >>
                               request.callback(Left(TransactionLost(address))).as(Option.empty[Request[F]])
+                          case None if name.contains(Request.Caching) =>
+                            request.callback(Left(CachingCommandRefused)).as(Option.empty[Request[F]])
                           case _ if name.contains("MULTI") && watched.exists(_ != connection) =>
                             watchedOn.set(None) >> typedMulti.set(Some(LostBeforeItBegan)) >>
                               request.callback(Left(WatchLost(address))).as(Option.empty[Request[F]])
@@ -759,13 +825,28 @@ object RedisClient {
 
                 // what a CLIENT TRACKING, READONLY, READWRITE, CLIENT SETNAME and HELLO naming the connection set it to, once the server
                 // has agreed, which a new connection is set to again
-                def keep(request: Request[F], replies: Vector[RESP]): F[Unit] =
-                  kept.update(Kept.after(wordsOf(request.protocol), replies.headOption)).whenA(request.special.exists(Request.KeptCommands))
+                def keep(request: Request[F], replies: Vector[RESP]): F[Unit] = {
+                  val turnedOn = tracking(request.protocol) && wordsOf(request.protocol).lift(2).exists(Ascii.upper(_) == "ON")
+                  (kept.update(Kept.after(wordsOf(request.protocol), replies.headOption)) >>
+                    notices.restored(tracked).whenA(turnedOn && replies.headOption.contains(Str("OK"))))
+                    .whenA(request.special.exists(Request.KeptCommands))
+                }
+
+                // whether it's a CLIENT TRACKING
+                def tracking(protocol: Protocol[?]): Boolean = wordsOf(protocol).take(2).map(Ascii.upper) == List("CLIENT", "TRACKING")
 
                 def wordsOf(protocol: Protocol[?]): List[String] =
                   protocol.frames.headOption.toList.flatMap {
                     case Arr(elements) => elements.collect { case Bulk(word) => word }
                     case _             => Nil
+                  }
+
+                // a setting as the log names it: its command, with CLIENT's subcommand, as CLIENT TRACKING
+                def settingOf(protocol: Protocol[?]): String =
+                  wordsOf(protocol).map(Ascii.upper) match {
+                    case "CLIENT" :: subcommand :: _ => s"CLIENT $subcommand"
+                    case name :: _                   => name
+                    case Nil                         => "a setting"
                   }
 
                 // a request is answered once it has a reply for each frame it sent. Taking it off the requests in flight and answering it
@@ -907,22 +988,25 @@ object RedisClient {
                           }
                         )
                       }
-                      // what the connection is set to again isn't kept when the server refuses it, as when the connection tracking sends
-                      // its notices to has gone: the connection carries on without it
-                      def dropped(protocol: Protocol[RESP], reason: String): F[Unit] =
+                      // what the connection is set to again isn't kept when the server refuses it: the connection carries on without it.
+                      // Tracking refused ends the streams of notices, as what's read isn't tracked any more. The log names the setting and
+                      // says what came back as the trace log does, never with the setting's arguments, as a name or a prefix, nor the
+                      // server's message, which can repeat them
+                      def dropped(protocol: Protocol[RESP], got: RESP, reason: String): F[Unit] =
                         log.error(
-                          s"Connection to $address refused to be set again with ${wordsOf(protocol).mkString(" ")}, which isn't sent again: $reason"
+                          s"Connection to $address refused to be set again with ${settingOf(protocol)}, which isn't sent again: got ${RedisChannel.impl.described(got)}"
                         ) >>
-                          kept.update(_.without(protocol)) >> done
+                          kept.update(_.without(protocol)) >>
+                          notices.refused(tracked, TrackingRefused(address, reason)).whenA(tracking(protocol)) >> done
                       val settingAgain = again.map { protocol =>
                         Request[F, RESP](
                           protocol,
                           {
                             case Right(Str("OK"))                             => done
-                            case Right(other)                                 => dropped(protocol, s"Expected OK but got: $other")
+                            case Right(other)                                 => dropped(protocol, other, s"Expected OK but got: $other")
                             case Left(refused: Err) if refusedForNow(refused) =>
                               Temporal[F].raiseError(ConnectionSetupRefused(address, refused))
-                            case Left(refused: Err) => dropped(protocol, refused.message)
+                            case Left(refused: Err) => dropped(protocol, refused, refused.message)
                             case Left(_)            => Temporal[F].unit
                           }
                         )
@@ -950,6 +1034,8 @@ object RedisClient {
                     _.redirected.traverse_ { id =>
                       log.warn(
                         s"Tracking, which sent its notices to connection $id, isn't turned on again on the new connection to $address: send client.tracking again to go on tracking"
+                      ) >> notices.stopped(
+                        TrackingRefused(address, s"its notices went to connection $id, whose id may be another connection's by now")
                       )
                     }
                   }
@@ -1086,6 +1172,7 @@ object RedisClient {
                         .start
 
                   override final def invalidations: Stream[F, Either[Unreadable, Invalidation]] = notices.stream
+                  override final def trackingStops: Stream[F, TrackingRefused]                  = notices.stopping
 
                   override final def offer(batch: Batch[F]): F[Unit] = queueing(batch)
 

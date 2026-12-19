@@ -1,8 +1,169 @@
-# Upgrading from 0.7
+# Upgrading
+
+## From 0.8
+
+### Scan cursors
+
+`SCAN`, `HSCAN`, `SSCAN`, `ZSCAN` and Dragonfly's `RM` take and give a
+`Cursor`, as cursors go up to 18446744073709551615, past a `Long`:
+
+```scala
+// 0.8
+scan(0L).flatMap(page => scan(page.cursor))
+
+// 0.9
+scan(Cursor.start).flatMap(page => scan(page.cursor))
+```
+
+To keep a cursor for later, store its `value`, and read it back with
+`Cursor.from`. The loops, like `scanAll`, don't change.
+
+### Hash scans
+
+`hscan` and `hscanAll` read the values as the type you ask for, as `sscan`
+does, and `hscan` gives a `Scan[KV[A]]` instead of a `ScanKV`. Ask for `Bulk`
+to get the values as their bytes:
+
+```scala
+// 0.8
+hscan("h", cursor).map(_.maybeValues)
+
+// 0.9
+hscan[String]("h", cursor).map(_.values)
+```
+
+### HyperLogLog
+
+`pfadd` takes any values, like `sadd`, an empty one or a `Bulk` of bytes
+included, and `pfmerge` takes one source or more, or none. Code passing keys
+still compiles, but for `pfmerge`'s sources:
+
+```scala
+// 0.8
+pfmerge(TwoOrMoreKeys.unsafeFrom(sources), "all")
+
+// 0.9
+pfmerge(OneOrMoreKeys.unsafeFrom(sources), "all")
+```
+
+`pfadd(key)`, with no elements, creates an empty one. `dragonfly_2_0` doesn't
+have it, as Dragonfly refuses it.
+
+### Reconnecting and resubscribing
+
+`Reconnect` and the time `resubscribing` gives up after are checked like other
+values: `from` gives a `Left` for one that can't be, and `unsafeFrom` throws.
+
+```scala
+// 0.8
+RedisClient[IO].to("localhost", 6379, reconnect = Reconnect(500.millis, 30.seconds))
+RedisSubscriber[IO].resubscribing(2.minutes)
+
+// 0.9
+RedisClient[IO].to("localhost", 6379, reconnect = Reconnect.unsafeFrom(500.millis, 30.seconds))
+RedisSubscriber[IO].resubscribing(PosDuration.unsafeFrom(2.minutes))
+```
+
+### Memory stats
+
+`memory.stats` gives each database's figures by `DbIndex` instead of `Int`:
+
+```scala
+// 0.8
+stats.databases.get(0)
+
+// 0.9
+stats.databases.get(DbIndex(0))
+```
+
+### Decimal increments
+
+`incrbyfloat`, and `hincrby` and `increx` with a decimal increment, take a
+`FiniteDouble`, as every server refuses an infinite increment. They take 0
+too, which reads the value as a number:
+
+```scala
+// 0.8
+incrbyfloat("price", NonZeroDouble.unsafeFrom(change))
+
+// 0.9
+incrbyfloat("price", FiniteDouble.unsafeFrom(change))
+```
+
+### Whole-number increments
+
+`incrby`, and `hincrby` with a whole number, take any `Long`, negatives and 0
+included. `decrby` takes a `Decrement`: any `Long` but `Long.MinValue`, which
+can't be subtracted without overflowing.
+
+```scala
+// 0.8
+incrby[Long]("stock", PosLong.unsafeFrom(n))
+decrby[Long]("stock", PosLong.unsafeFrom(n))
+
+// 0.9
+incrby[Long]("stock", n)
+decrby[Long]("stock", Decrement.unsafeFrom(n))
+```
+
+### Dragonfly's geo radius
+
+With `dragonfly_2_0`, a radius, width or height is a `PosDouble`, as Dragonfly
+refuses 0. The other imports still take 0:
+
+```scala
+// 0.8
+georadius("k", at, NonNegDouble.unsafeFrom(r), GeoUnit.kilometers)
+
+// 0.9, with dragonfly_2_0
+georadius("k", at, PosDouble.unsafeFrom(r), GeoUnit.kilometers)
+```
+
+### Caching with tracking
+
+`client.caching` is gone. `cached` and `notCached` send `CLIENT CACHING`
+together with the command it applies to, so nothing can come in between.
+
+```scala
+// 0.8
+redisClient.send(client.caching(true), get[String]("key"))
+redisClient.send(client.caching(false), get[String]("key"))
+
+// 0.9
+redisClient.send(get[String]("key").cached)
+redisClient.send(get[String]("key").notCached)
+```
+
+Only reads have them: a write such as `set("key", "v").cached` doesn't compile.
+When the server refuses `CLIENT CACHING`, the command fails with its error. A
+`CLIENT CACHING` sent alone, as with `Protocol(...)`, fails with
+`CachingCommandRefused` and isn't sent.
+
+### What behaves differently
+
+Your code compiles as it is, but:
+
+- **On a cluster, a command the client can't route fails.** When it can't run
+  `COMMAND INFO`, a command fails with `CommandInfoUnavailable` instead of
+  going to any primary. See [Clusters](client.md#clusters).
+- **`watch` fails while its keys' slot is moving**, with the server's `ASK`
+  error. Try again later.
+- **A name that isn't valid UTF-8 isn't read as a `Key`.** The command fails
+  with `RESPDecErr`. See [Arguments](commands.md#arguments).
+- **`invalidations` fails with `TrackingRefused`** when a server refuses to turn
+  tracking on again after a reconnect: stop caching then. With RESP2, the new
+  `trackingStops` tells you each time a reconnect stops tracking. See [Knowing
+  when keys change](subscribing.md#knowing-when-keys-change).
+- **`invalidations` fails with `ClientTerminated`** once the client is
+  released, instead of waiting forever.
+- **A dedicated client's `node(address)` waits its turn**, as the dedicated
+  client's own commands do, and that wait counts towards its timeout.
+
+## From 0.7
 
 LaserDisc 0.8 needs Java 17 or newer.
 
-## Imports
+### Imports
 
 One import now gives the commands, their types, checked literals and the
 client. Pick your server's version, or the oldest one you run:
@@ -38,7 +199,7 @@ too:
 Using only `laserdisc-core`? The version imports come with `laserdisc-fs2`.
 Make your own as shown in [Getting started](getting-started.md).
 
-## Commands
+### Commands
 
 Most commands are unchanged. These differ:
 
@@ -61,14 +222,14 @@ Most commands are unchanged. These differ:
 - In `Protocol(...)`, `asC`, `opt` and `using` are gone. Use `as`, as in
   [Commands of your own](commands.md#commands-of-your-own).
 
-## Types
+### Types
 
 - `Port` is now 1 to 65535, and `DbIndex` any number from 0.
 - `ConnectionName` takes printable ASCII only.
 - The aliases `|`, `==>` and `Protocol.Aux` are gone: use `Either`, `Read` and
   `Protocol`.
 
-## The client
+### The client
 
 `RedisClient[IO].to(host, port)` works as before.
 
@@ -87,7 +248,7 @@ Errors you may match on:
 
 See [Errors](client.md#errors) for the rest.
 
-## circe
+### circe
 
 Types with an `Encoder` and a `Decoder` are no longer stored as JSON on their
 own. Store a `Json`, or choose the types to store as JSON:
@@ -99,7 +260,7 @@ implicit val userRead: Read[Bulk, User] = readAsJson[User]
 
 See [JSON with circe](circe.md).
 
-## The command line
+### The command line
 
 The prompt takes Redis commands, as `redis-cli` does, instead of Scala code.
 See [Command line](cli.md).

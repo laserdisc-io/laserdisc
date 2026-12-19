@@ -62,8 +62,11 @@ isn't empty, a `PosInt` an `Int` above zero, and a `Port` an `Int` from 1 to
 65535.
 
 Keys and other names are sent as UTF-8 text, so a `Key` can't hold half a
-character. A name that isn't valid UTF-8, written by another client, is read
-with those bytes replaced, so it can't be used to reach that key again.
+character. A name that isn't valid UTF-8, written by another client, isn't
+read as a `Key`: the command fails with `RESPDecErr`, as the text it would be
+read as can be another key's name. To leave such keys out of `SCAN` and
+`KEYS`, use a pattern that doesn't match them, or keep them in a database of
+their own.
 
 You can pass literals directly. They're checked when your code compiles, so
 this doesn't compile:
@@ -218,6 +221,17 @@ and `whenRESP3(using reader)`.
 
 For a command that only works with RESP3, use `asRESP3` instead of `as`: only a
 client speaking RESP3 then sends it.
+
+For a command that reads keys without changing them, use `asReadOnly` instead
+of `as`, or `asReadOnlyRESP3` instead of `asRESP3`. Like LaserDisc's own reads,
+it can then be sent [`cached` or `notCached`](subscribing.md#knowing-when-keys-change):
+
+```scala mdoc:compile-only
+import laserdisc.redis_8_10.*
+
+// RedisJSON's JSON.GET, with its key tracked
+val user: Protocol[String] = Protocol("JSON.GET", "user:1").asReadOnly[Bulk, String].cached
+```
 
 ## Hashes
 
@@ -415,7 +429,7 @@ Other differences from Redis:
   section, or `all`.
 - `ACL LOAD`, `ACL SAVE` and `CONFIG REWRITE` need Dragonfly started with those
   files.
-- `client.tracking` and `client.caching` need
+- `client.tracking`, `cached` and `notCached` need
   [RESP3](subscribing.md#knowing-when-keys-change).
 
 ## Commands LaserDisc doesn't send

@@ -206,9 +206,15 @@ abstract class StringClientSpec(p: Port, dest: String, stringsOf: laserdisc.prot
     send(set("s:n", 10))
     assertEquals(send(incrby[Long]("s:n", 5L)), 15L)
     assertEquals(send(decrby[Long]("s:n", 3L)), 12L)
+    // negatives and 0, which every server takes
+    assertEquals(send(incrby[Long]("s:n", -2L)), 10L)
+    assertEquals(send(decrby[Long]("s:n", -2L)), 12L)
+    assertEquals(send(incrby[Long]("s:n", 0L)), 12L)
     assertEquals(send(decr[Long]("s:n")), 11L)
     send(set("s:f", 1.5))
     assertEquals(send(stringsOf.incrbyfloat("s:f", 1.25)), 2.75)
+    // 0 reads the value as a number, as every server takes it
+    assertEquals(send(stringsOf.incrbyfloat("s:f", 0.0)), 2.75)
 
     send(setbit("s:b", 3L, stringtypes.bit.set))
     assertEquals(send(getbit("s:b", 3L)), stringtypes.bit.set: Bit)

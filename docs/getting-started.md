@@ -91,4 +91,4 @@ code built against one runs with the other. Moving to another series, such as
 - [Command line](cli.md): sending commands from a prompt.
 - [Platform notes](platform-notes.md): what differs between Scala versions and
   platforms.
-- [Upgrading from 0.7](migrating.md): what to change in your code.
+- [Upgrading](migrating.md): what to change in your code.

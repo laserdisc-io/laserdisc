@@ -46,8 +46,22 @@ abstract class HyperLogLogPSpec extends BaseSpec with HyperLogLogP {
     assertEquals(pfcount(OneOrMoreKeys.unsafeFrom(List(Key("h")))).decodeRESP2(Num(3000000000L)), NonNegLong(3000000000L))
   }
 
-  property("The HyperLogLog protocol using pfmerge roundtrips successfully given two or more source keys and a destination key") {
-    forAll { (sks: TwoOrMoreKeys, dk: Key) =>
+  test("The HyperLogLog protocol using pfadd sends any values, an empty one and bytes included, or none") {
+    val bytes = Bulk(scodec.bits.ByteVector(0xff, 0x00))
+    assertEquals(pfadd(Key("h"), OneOrMore.unsafeFrom(List("", "e"))).encode, Arr(Bulk("PFADD"), Bulk("h"), Bulk(""), Bulk("e")))
+    assertEquals(pfadd(Key("h"), OneOrMore.unsafeFrom(List(bytes))).encode, Arr(Bulk("PFADD"), Bulk("h"), bytes))
+    assertEquals(pfadd(Key("h")).encode, Arr(Bulk("PFADD"), Bulk("h")))
+    assertEquals(pfadd(Key("h")).decodeRESP2(Num(1L)), true)
+  }
+
+  test("The HyperLogLog protocol using pfmerge sends one source, or none") {
+    assertEquals(pfmerge(OneOrMoreKeys.unsafeFrom(List(Key("a"))), Key("d")).encode, Arr(Bulk("PFMERGE"), Bulk("d"), Bulk("a")))
+    assertEquals(pfmerge(Key("d")).encode, Arr(Bulk("PFMERGE"), Bulk("d")))
+    assertEquals(pfmerge(Key("d")).decodeRESP2(Str(OK.value)), OK)
+  }
+
+  property("The HyperLogLog protocol using pfmerge roundtrips successfully given source keys and a destination key") {
+    forAll { (sks: OneOrMoreKeys, dk: Key) =>
       val protocol = pfmerge(sks, dk)
       assertEquals(protocol.encode, Arr(Bulk("PFMERGE") :: Bulk(dk) :: sks.value.map(Bulk(_))))
       assertEquals(protocol.decodeRESP2(Str(OK.value)), OK)

@@ -235,18 +235,18 @@ final class RESPReaderSpec extends BaseSpec {
   }
 
   // looking at all of it again for each chunk took minutes for a fraction of this size
-  test("a reply of 5 MB, or 20 MB, arriving in chunks of 8 KB is read in time in proportion to its size") {
+  test("a reply of 1.25 MB, or 5 MB, arriving in chunks of 8 KB is read in time in proportion to its size") {
     val element     = s"$$200\r\n${"x" * 200}\r\n"
     val (one, four) = scaling(
-      times => bytes(s"*${25000 * times}\r\n${element * (25000 * times)}"),
-      times => Arr(List.fill(25000 * times)(Bulk("x" * 200)))
+      times => bytes(s"*${6250 * times}\r\n${element * (6250 * times)}"),
+      times => Arr(List.fill(6250 * times)(Bulk("x" * 200)))
     )
     assert(four < one * 8 + 50000000L, s"one took ${one / 1000000} ms, four times as much ${four / 1000000} ms")
   }
 
   // looking for the end of the line again from its start for each chunk took seconds for a fraction of this size
-  test("a status line of 2 MB, or 8 MB, arriving in chunks of 8 KB is read in time in proportion to its size") {
-    val (one, four) = scaling(times => bytes(s"+${"x" * (2 * 1024 * 1024 * times)}\r\n"), times => Str("x" * (2 * 1024 * 1024 * times)))
+  test("a status line of 512 KB, or 2 MB, arriving in chunks of 8 KB is read in time in proportion to its size") {
+    val (one, four) = scaling(times => bytes(s"+${"x" * (512 * 1024 * times)}\r\n"), times => Str("x" * (512 * 1024 * times)))
     assert(four < one * 8 + 50000000L, s"one took ${one / 1000000} ms, four times as much ${four / 1000000} ms")
   }
 

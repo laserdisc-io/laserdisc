@@ -108,9 +108,11 @@ A command that fails gives a `Left` with one of these:
 | `TransactionLost` | The connection of a transaction typed one command at a time, as at the [command line](cli.md), is gone. Commands until `EXEC` or `DISCARD` fail with this and aren't sent. |
 | `WatchCleanupRefused` | As `WatchLost`, and the server also refused to end the watch. None of the transaction ran. |
 | `FeedCommandRefused` | Commands such as `SUBSCRIBE` and `MONITOR` need a [subscriber](subscribing.md). It isn't sent. |
+| `CachingCommandRefused` | `CLIENT CACHING` sent alone could apply to another command: send that command `cached` or `notCached`. It isn't sent. |
 | `CrossSlotRefused` | The command's keys are in different slots of a cluster. It isn't sent: see [Clusters](#clusters). |
 | `AcrossSlotsFailed` | A part of a command sent across slots failed, and the other parts may have run: see [Clusters](#clusters). |
 | `EveryNodeCommandRefused` | The command is meant for every node of a cluster. It isn't sent: see [Clusters](#clusters). |
+| `CommandInfoUnavailable` | The client couldn't run `COMMAND INFO` on a cluster, so it can't tell where the command goes. It isn't sent: see [Clusters](#clusters). |
 | `NotACluster` | The client was opened with `ClusterMode.Cluster()`, and the server doesn't run as a cluster. |
 
 Each error's message says why.
@@ -275,7 +277,8 @@ with `NotACluster` when the server doesn't run as one.
 The client runs `CLUSTER SLOTS` to find out, and `COMMAND INFO` to find each
 command's keys, so with ACLs, let the user run both. If `CLUSTER SLOTS` is
 refused, the client takes the server as one on its own and logs a warning. If
-`COMMAND INFO` is refused, commands go to any primary, which redirects them.
+`COMMAND INFO` is refused, the client can't tell where a command goes, so it
+fails with `CommandInfoUnavailable` and isn't sent. The next send asks again.
 
 A command's keys must be in one slot. Keys with the same tag, the part between
 `{` and `}`, share a slot, as `{user1}:name` and `{user1}:email` do. A command
@@ -283,7 +286,8 @@ whose keys are in different slots fails with `CrossSlotRefused`, and isn't
 sent. So does a transaction whose keys aren't in the slot of the keys watched
 for it. A watched transaction goes to the node the keys were watched on: if
 their slot has moved since, the node refuses it, and if the node has left the
-cluster, it fails with `WatchLost`. Either way, none of it runs.
+cluster, it fails with `WatchLost`. Either way, none of it runs. While their
+slot is moving, `watch` fails with the server's `ASK` error: try again later.
 
 `MGET`, `MSET`, `DEL`, `UNLINK`, `EXISTS` and `TOUCH` can be sent across slots
 instead. Add `.acrossSlots`, and the client sends one command for each slot,
@@ -321,7 +325,8 @@ def keysOnEachPrimary(client: RedisClient[IO]): IO[List[Maybe[NonNegLong]]] =
 
 `primaries` gives the nodes that serve the slots. `node(address)` gives a
 client of that node alone: what you send goes there as it is. It can be a
-replica.
+replica. A dedicated client's `node(address)` sends one command at a time with
+it.
 
 `CLIENT SETNAME`, `CLIENT TRACKING` and `READONLY` set the connection to every
 node. If a node refuses, the send fails with its error, and the nodes that
@@ -358,7 +363,9 @@ connection. The rest of a `send` that was partly sent fails.
 
 The new connection logs in and selects the database again. It also gets back
 the name set with `client.setname` or `hello`, `readonly`, and tracking on a
-RESP3 client. Tracking with RESP2 isn't turned on again: see
+RESP3 client. If the server refuses one, the connection carries on without
+it, and the client logs which one, never its values. Tracking with RESP2 isn't
+turned on again: see
 [Knowing when keys change](subscribing.md#knowing-when-keys-change).
 
 If the server can't be reached, the client waits before trying again: 100
@@ -373,8 +380,12 @@ import scala.concurrent.duration.*
 import laserdisc.redis_8_10.*
 
 val patient: Resource[IO, RedisClient[IO]] =
-  RedisClient[IO].to("localhost", 6379, reconnect = Reconnect(500.millis, 30.seconds))
+  RedisClient[IO].to("localhost", 6379, reconnect = Reconnect.unsafeFrom(500.millis, 30.seconds))
 ```
+
+The first wait must be more than 0, and the longest at least the first.
+`unsafeFrom` throws for waits that aren't, and `Reconnect.from` gives a `Left`
+instead.
 
 The client also reconnects when the server stops replying for longer than a
 `send`'s timeout.

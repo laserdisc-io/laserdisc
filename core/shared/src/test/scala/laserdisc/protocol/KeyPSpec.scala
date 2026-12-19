@@ -358,7 +358,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
   }
 
   property("The Key protocol using scan roundtrips successfully given cursor") {
-    forAll { (nnl: NonNegLong, sk: Scan[Key]) =>
+    forAll { (nnl: Cursor, sk: Scan[Key]) =>
       val protocol = scan(nnl)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl)))
       assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
@@ -366,7 +366,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
   }
 
   property("The Key protocol using scan roundtrips successfully given cursor and glob pattern") {
-    forAll { (nnl: NonNegLong, g: GlobPattern, sk: Scan[Key]) =>
+    forAll { (nnl: Cursor, g: GlobPattern, sk: Scan[Key]) =>
       val protocol = scan(nnl, g)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl), Bulk("MATCH"), Bulk(g)))
       assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
@@ -374,7 +374,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
   }
 
   property("The Key protocol using scan roundtrips successfully given cursor and count") {
-    forAll { (nnl: NonNegLong, pi: PosInt, sk: Scan[Key]) =>
+    forAll { (nnl: Cursor, pi: PosInt, sk: Scan[Key]) =>
       val protocol = scan(nnl, pi)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl), Bulk("COUNT"), Bulk(pi)))
       assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
@@ -382,7 +382,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
   }
 
   property("The Key protocol using scan roundtrips successfully given cursor, glob pattern and count") {
-    forAll { (nnl: NonNegLong, g: GlobPattern, pi: PosInt, sk: Scan[Key]) =>
+    forAll { (nnl: Cursor, g: GlobPattern, pi: PosInt, sk: Scan[Key]) =>
       val protocol = scan(nnl, g, pi)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl), Bulk("MATCH"), Bulk(g), Bulk("COUNT"), Bulk(pi)))
       assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
@@ -469,7 +469,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
   }
 
   property("The Key protocol using scan roundtrips successfully given cursor, glob pattern and type") {
-    forAll { (nnl: NonNegLong, g: GlobPattern, t: KeyType, sk: Scan[Key]) =>
+    forAll { (nnl: Cursor, g: GlobPattern, t: KeyType, sk: Scan[Key]) =>
       val protocol = scan(nnl, g, t)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl), Bulk("MATCH"), Bulk(g), Bulk("TYPE"), Bulk(t)))
       assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)
@@ -477,7 +477,7 @@ abstract class KeyPSpec extends BaseSpec with KeyP {
   }
 
   property("The Key protocol using scan roundtrips successfully given cursor, glob pattern, count and type") {
-    forAll { (nnl: NonNegLong, g: GlobPattern, pi: PosInt, t: KeyType, sk: Scan[Key]) =>
+    forAll { (nnl: Cursor, g: GlobPattern, pi: PosInt, t: KeyType, sk: Scan[Key]) =>
       val protocol = scan(nnl, g, pi, t)
       assertEquals(protocol.encode, Arr(Bulk("SCAN"), Bulk(nnl), Bulk("MATCH"), Bulk(g), Bulk("COUNT"), Bulk(pi), Bulk("TYPE"), Bulk(t)))
       assertEquals(protocol.decodeRESP2(scanKeyToArr(sk)), sk)

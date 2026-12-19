@@ -379,8 +379,7 @@ trait StringBaseP extends Features {
 
   final def decr[A: Read[Num, _]](key: Key): Single[A] = Protocol("DECR", key).as[Num, A]
 
-  // TODO verify ok to limit DECRBY to only positive values, REDIS happily accepts 0 and negatives and x + (-decrement)
-  final def decrby[A: Read[Num, _]](key: Key, decrement: PosLong): Single[A] =
+  final def decrby[A: Read[Num, _]](key: Key, decrement: Decrement): Single[A] =
     Protocol("DECRBY", key *: decrement *: EmptyTuple).as[Num, A]
 
   final def get[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
@@ -404,12 +403,11 @@ trait StringBaseP extends Features {
 
   final def incr[A: Read[Num, _]](key: Key): Single[A] = Protocol("INCR", key).as[Num, A]
 
-  // TODO verify ok to limit INCRBY to only positive values, REDIS happily accepts 0 and negatives
-  final def incrby[A: Read[Num, _]](key: Key, increment: PosLong): Single[A] =
+  final def incrby[A: Read[Num, _]](key: Key, increment: Long): Single[A] =
     Protocol("INCRBY", key *: increment *: EmptyTuple).as[Num, A]
 
   // Dragonfly replies with a double under RESP3
-  def incrbyfloat(key: Key, increment: NonZeroDouble): Single[Double] =
+  def incrbyfloat(key: Key, increment: FiniteDouble): Single[Double] =
     Protocol("INCRBYFLOAT", key *: increment *: EmptyTuple).as[Bulk, Double]
 
   /** The values of the keys, as a tuple of as many (a missing key is `None` where the tuple has an `Option`, and an error anywhere else),
@@ -478,7 +476,7 @@ trait StringBaseP extends Features {
 /** Redis 7.0 allowed NX and XX with GET */
 /** INCRBYFLOAT as Dragonfly replies under RESP3, with a double, where the others reply with text */
 trait StringIncrByFloatDragonflyP extends StringBaseP {
-  override def incrbyfloat(key: Key, increment: NonZeroDouble): Single[Double] =
+  override def incrbyfloat(key: Key, increment: FiniteDouble): Single[Double] =
     Protocol("INCRBYFLOAT", key *: increment *: EmptyTuple).as[Bulk, Double].whenRESP3[Dbl]
 }
 
@@ -658,9 +656,9 @@ trait StringIncrExP extends Features {
     Protocol("INCREX", key *: "BYINT" *: increment *: EmptyTuple).as(using longs)
   final def increx(key: Key, increment: Long, options: IncrExOptions[Long]): Single[Incremented[Long]] =
     Protocol("INCREX", key *: "BYINT" *: increment *: options.params *: EmptyTuple).as(using longs)
-  final def increx(key: Key, increment: ValidDouble): Single[Incremented[Double]] =
+  final def increx(key: Key, increment: FiniteDouble): Single[Incremented[Double]] =
     Protocol("INCREX", key *: "BYFLOAT" *: increment *: EmptyTuple).as(using doubles).whenRESP3(using doublesRESP3)
-  final def increx(key: Key, increment: ValidDouble, options: IncrExOptions[ValidDouble]): Single[Incremented[Double]] =
+  final def increx(key: Key, increment: FiniteDouble, options: IncrExOptions[ValidDouble]): Single[Incremented[Double]] =
     Protocol("INCREX", key *: "BYFLOAT" *: increment *: options.params *: EmptyTuple).as(using doubles).whenRESP3(using doublesRESP3)
 }
 

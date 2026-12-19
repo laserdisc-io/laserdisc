@@ -61,9 +61,12 @@ final class DragonflyClientSpec extends LaserdiscFs2Suite(LiveServers.port(6382)
     )
 
     assertEquals(send(stick(OneOrMoreKeys.unsafeFrom(List(Key("df:p"), Key("df:none"))))).value, 1L)
-    assertEquals(send(rm(0L, dragonflytypes.rmOptions.pattern("df:p").keyType(keytypes.KeyType.string).count(1000))), Rm(0L, 1L))
+    assertEquals(
+      send(rm(Cursor.start, dragonflytypes.rmOptions.pattern("df:p").keyType(keytypes.KeyType.string).count(1000))),
+      Rm(Cursor.start, 1L)
+    )
     assertEquals(send(exists("df:p")), None)
-    assertEquals(send(rm(0L, dragonflytypes.rmOptions.pattern("df:none*").count(1000))), Rm(0L, 0L))
+    assertEquals(send(rm(Cursor.start, dragonflytypes.rmOptions.pattern("df:none*").count(1000))), Rm(Cursor.start, 0L))
   }
 
   test("a dragonfly client throttles") {
@@ -264,7 +267,7 @@ final class DragonflyClientSpec extends LaserdiscFs2Suite(LiveServers.port(6382)
     assert(
       send(hsetex("df:h", hashtypes.HashFieldsCondition.fxx, stringtypes.expiry.seconds(100L), OneOrMore.unsafeFrom(List(Key("a") -> 3))))
     )
-    assert(send(hscannovalues("df:h", 0L)).values.nonEmpty)
+    assert(send(hscannovalues("df:h", Cursor.start)).values.nonEmpty)
     send(del("df:h"))
   }
 

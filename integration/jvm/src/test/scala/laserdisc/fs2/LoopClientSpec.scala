@@ -66,7 +66,7 @@ abstract class LoopClientSpec(p: Port, dest: String) extends LaserdiscFs2Suite(p
     members.zipWithIndex.foreach { case (m, i) => send(zadd("l:z", m, ValidDouble.unsafeFrom(i.toDouble))) }
 
     assertEquals(run(scanAll("l:k:*", 10)).distinct.size, 50)
-    assertEquals(run(hscanAll("l:h", 10)).map(_.value).toSet, members.toSet)
+    assertEquals(run(hscanAll[String]("l:h", 10)).map(_.value).toSet, members.toSet)
     assertEquals(run(sscanAll[String]("l:s", 10)).toSet, members.toSet)
     assertEquals(run(zscanAll[String]("l:z", "m1*")).map(_._1).toSet, members.filter(_.startsWith("m1")).toSet)
   }

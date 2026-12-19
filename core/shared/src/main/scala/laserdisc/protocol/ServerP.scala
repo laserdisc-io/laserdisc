@@ -375,8 +375,8 @@ object ServerP {
   }
 
   /** BCAST, PREFIX, OPTIN, OPTOUT and NOLOOP, for CLIENT TRACKING: notices for every key under the prefixes rather than only those read,
-    * only for the keys read right after `caching(true)` or all but those after `caching(false)`, and not about this connection's own
-    * changes. A server refuses PREFIX without BCAST, and OPTIN with OPTOUT
+    * only for the keys of commands sent `cached` or all but those sent `notCached`, and not about this connection's own changes. A server
+    * refuses PREFIX without BCAST, and OPTIN with OPTOUT
     */
   sealed abstract class TrackingOptionsOf[O](val params: List[String]) {
     protected def next(params: List[String]): O
@@ -412,7 +412,7 @@ object ServerP {
   }
 
   /** OPTIN, OPTOUT and NOLOOP, the options Dragonfly takes for CLIENT TRACKING, whose notices come on the connection that turns it on: only
-    * for the keys read right after `caching(true)` or all but those after `caching(false)`, and not about this connection's own changes
+    * for the keys of commands sent `cached` or all but those sent `notCached`, and not about this connection's own changes
     */
   final class DragonflyTrackingOptions private[protocol] (val params: List[String]) {
     def optin: DragonflyTrackingOptions  = new DragonflyTrackingOptions(params :+ "OPTIN")
@@ -683,7 +683,7 @@ trait ClientCoreCommands extends Features {
   val unsetname: Single[OK] = Protocol("CLIENT", "SETNAME" :: "" :: Nil).as[Str, OK]
 }
 
-/** CLIENT TRACKING, CACHING, GETREDIR and TRACKINGINFO: Redis 6.2. A client speaking RESP3 can have the notices on its own connection, with
+/** CLIENT TRACKING, GETREDIR and TRACKINGINFO: Redis 6.2. A client speaking RESP3 can have the notices on its own connection, with
   * [[ServerP.TrackingOptionsHere]], and turns tracking on again when it reconnects. Otherwise they go to another connection, with
   * [[ServerP.TrackingOptions.redirect]]: open it with `RedisSubscriber.identified` and [[invalidations]]. The client then doesn't turn
   * tracking on again when it reconnects, as the other connection's id may then be another client's: it logs a warning, and tracking goes on
@@ -711,11 +711,6 @@ trait ClientTrackingCommands extends Features {
     Protocol("CLIENT", "TRACKING" :: "ON" :: options.params).asRESP3[Str, OK]
 
   val trackingoff: Single[OK] = Protocol("CLIENT", "TRACKING" :: "OFF" :: Nil).as[Str, OK]
-
-  /** With OPTIN or OPTOUT, whether to track the keys of the next command. It only applies to the very next command on the connection, so
-    * send them together in the same `send`, or another caller's may come in between
-    */
-  def caching(on: Boolean): Single[OK] = Protocol("CLIENT", "CACHING" :: (if (on) "YES" else "NO") :: Nil).as[Str, OK]
 
   /** The connection that gets this one's notices, or `None` when there isn't one */
   val getredir: Single[Option[NonNegLong]] =
@@ -758,8 +753,8 @@ trait ClientInfoDragonflyCommands extends ClientCoreCommands {
   override protected def clientInfoRESP3: RESPRead.Aux[RESP, ServerP.ClientInfo] = RESPRead.anyReply(RESPRead[Bulk, ServerP.ClientInfo])
 }
 
-/** CLIENT TRACKING and CACHING as Dragonfly has them: only under RESP3, with the notices coming on the connection that turns tracking on,
-  * read with the client's `invalidations`
+/** CLIENT TRACKING as Dragonfly has it: only under RESP3, with the notices coming on the connection that turns tracking on, read with the
+  * client's `invalidations`
   */
 trait ClientDragonflyTrackingCommands extends Features {
   import ServerP.DragonflyTrackingOptions
@@ -771,10 +766,45 @@ trait ClientDragonflyTrackingCommands extends Features {
     Protocol("CLIENT", "TRACKING" :: "ON" :: options.params).asRESP3[Str, OK]
 
   val trackingoff: Single[OK] = Protocol("CLIENT", "TRACKING" :: "OFF" :: Nil).as[Str, OK]
+}
 
-  /** Whether the next command's keys are tracked, with tracking turned on with OPTIN or OPTOUT */
-  def caching(on: Boolean): Single.RESP3[OK] =
-    Protocol("CLIENT", "CACHING" :: (if (on) "YES" else "NO") :: Nil).asRESP3[Str, OK]
+/** `cached` and `notCached`, for a command whose keys are tracked, or not, with tracking turned on with OPTIN or OPTOUT: Redis 6.2 */
+trait CachedP extends CachedLowP {
+
+  /** A command that only works under RESP3 stays so once cached, or not */
+  implicit final class CachedRESP3Ops[A](private val single: Single.RESP3[A]) {
+    def cached: Protocol.Cached[A] { type Needs = RESPVersion.RESP3 }    = Protocol.cachedNeeding[A, RESPVersion.RESP3](on0 = true, single)
+    def notCached: Protocol.Cached[A] { type Needs = RESPVersion.RESP3 } = Protocol.cachedNeeding[A, RESPVersion.RESP3](on0 = false, single)
+  }
+}
+
+trait CachedLowP {
+
+  /** `cached`: the command, with CLIENT CACHING YES before it, so that its keys are tracked when tracking was turned on with OPTIN.
+    * `notCached`: with CLIENT CACHING NO, so that they aren't when it was turned on with OPTOUT. A server refuses either in the other mode.
+    * CLIENT CACHING applies only to the command after it, so both are sent together as one, and nothing comes in between
+    *
+    * {{{
+    * client.send(get[String]("key").cached)
+    * }}}
+    */
+  implicit final class CachedOps[A](private val single: Single[A]) {
+    def cached: Protocol.Cached[A]    = Protocol.cachedNeeding[A, RESPVersion](on0 = true, single)
+    def notCached: Protocol.Cached[A] = Protocol.cachedNeeding[A, RESPVersion](on0 = false, single)
+  }
+}
+
+/** `cached` and `notCached` as Dragonfly has them: only under RESP3 */
+trait CachedDragonflyP {
+
+  /** `cached`: the command, with CLIENT CACHING YES before it, so that its keys are tracked when tracking was turned on with OPTIN.
+    * `notCached`: with CLIENT CACHING NO, so that they aren't when it was turned on with OPTOUT. A server refuses either in the other mode.
+    * CLIENT CACHING applies only to the command after it, so both are sent together as one, and nothing comes in between
+    */
+  implicit final class CachedDragonflyOps[A](private val single: Single[A]) {
+    def cached: Protocol.Cached[A] { type Needs = RESPVersion.RESP3 }    = Protocol.cachedNeeding[A, RESPVersion.RESP3](on0 = true, single)
+    def notCached: Protocol.Cached[A] { type Needs = RESPVersion.RESP3 } = Protocol.cachedNeeding[A, RESPVersion.RESP3](on0 = false, single)
+  }
 }
 
 trait ClientNoEvictCommands extends Features {

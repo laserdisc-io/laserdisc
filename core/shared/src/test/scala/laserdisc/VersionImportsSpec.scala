@@ -189,17 +189,17 @@ final class VersionImportsSpec extends BaseSpec {
 
     {
       import laserdisc.valkey_8_0.*
-      assertEquals(zscannoscores[String]("a", 0L, 10).frames, frame("ZSCAN", "a", "0", "COUNT", "10", "NOSCORES"))
+      assertEquals(zscannoscores[String]("a", Cursor.start, 10).frames, frame("ZSCAN", "a", "0", "COUNT", "10", "NOSCORES"))
     }
     {
       import laserdisc.valkey_7_2.*
-      assertEquals(zscan[String]("a", 0L).frames, frame("ZSCAN", "a", "0"))
-      assert(compileErrors("""zscannoscores[String]("a", 0L)""").nonEmpty)
+      assertEquals(zscan[String]("a", Cursor.start).frames, frame("ZSCAN", "a", "0"))
+      assert(compileErrors("""zscannoscores[String]("a", Cursor.start)""").nonEmpty)
     }
     {
       import laserdisc.redis_8_10.*
-      assertEquals(zscan[String]("a", 0L).frames, frame("ZSCAN", "a", "0"))
-      assert(compileErrors("""zscannoscores[String]("a", 0L)""").nonEmpty)
+      assertEquals(zscan[String]("a", Cursor.start).frames, frame("ZSCAN", "a", "0"))
+      assert(compileErrors("""zscannoscores[String]("a", Cursor.start)""").nonEmpty)
     }
   }
 
@@ -208,7 +208,7 @@ final class VersionImportsSpec extends BaseSpec {
     import laserdisc.literals.*
 
     val a = OneOrMoreKeys.unsafeFrom(List(Key("a")))
-    assertEquals(valkey_9_1.zscannoscores[String]("a", 0L).frames, frame("ZSCAN", "a", "0", "NOSCORES"))
+    assertEquals(valkey_9_1.zscannoscores[String]("a", Cursor.start).frames, frame("ZSCAN", "a", "0", "NOSCORES"))
     assertEquals(zrevrankwithscore("a", "m").frames, frame("ZREVRANK", "a", "m", "WITHSCORE"))
     assertEquals(blocking.bzmpop[String](a, sortedsettypes.pop.min, 1.0).frames, frame("BZMPOP", "1", "1", "a", "MIN"))
     assertEquals(blocking.blpop[String](a, 1.0).frames, frame("BLPOP", "a", "1"))
@@ -374,7 +374,7 @@ final class VersionImportsSpec extends BaseSpec {
     import keytypes.*
 
     assertEquals(copy("a", "b", KeyReplace).frames, frame("COPY", "a", "b", "REPLACE"))
-    assertEquals(scan(0L, KeyType.zset).frames, frame("SCAN", "0", "TYPE", "zset"))
+    assertEquals(scan(Cursor.start, KeyType.zset).frames, frame("SCAN", "0", "TYPE", "zset"))
     assertEquals(sort[String]("a", KeySort.alpha, KeySortGet("#")).frames, frame("SORT", "a", "ALPHA", "GET", "#"))
     assert(compileErrors("""expire("a", 10, KeyExpireCondition.nx)""").nonEmpty)
     assert(compileErrors("""expiretime("a")""").nonEmpty)
@@ -407,7 +407,7 @@ final class VersionImportsSpec extends BaseSpec {
     assertEquals(hrandfields("a", 2).frames, frame("HRANDFIELD", "a", "2"))
     assertEquals(hset("a", OneOrMore.unsafeFrom(List(Key("f") -> 1))).frames, frame("HSET", "a", "f", "1"))
     assert(compileErrors("""httl("a", OneOrMoreKeys.unsafeFrom(List(Key("f"))))""").nonEmpty)
-    assert(compileErrors("""hscannovalues("a", 0L)""").nonEmpty)
+    assert(compileErrors("""hscannovalues("a", Cursor.start)""").nonEmpty)
   }
 
   test("redis_7_4 has field expiry and HSCAN with NOVALUES, but not HGETEX, HSETEX or HGETDEL") {
@@ -417,7 +417,7 @@ final class VersionImportsSpec extends BaseSpec {
 
     val fs = OneOrMoreKeys.unsafeFrom(List(Key("f")))
     assertEquals(hexpire("a", 10L, HashExpireCondition.nx, fs).frames, frame("HEXPIRE", "a", "10", "NX", "FIELDS", "1", "f"))
-    assertEquals(hscannovalues("a", 0L).frames, frame("HSCAN", "a", "0", "NOVALUES"))
+    assertEquals(hscannovalues("a", Cursor.start).frames, frame("HSCAN", "a", "0", "NOVALUES"))
     assert(compileErrors("""hgetex[Int]("a", fs)""").nonEmpty)
     assert(compileErrors("""hgetdel[Int]("a", fs)""").nonEmpty)
   }
@@ -726,6 +726,16 @@ final class VersionImportsSpec extends BaseSpec {
       assertEquals(hello.frames, frame("HELLO", "2"))
       assertEquals(client.trackingoff.frames, frame("CLIENT", "TRACKING", "OFF"))
       assertEquals(client.invalidations.confirmations, Set("__redis__:invalidate"))
+      assertEquals(get[String](Key("k")).notCached.frames, frame("CLIENT", "CACHING", "NO") ++ frame("GET", "k"))
+      // a command that only works under RESP3 stays so once cached, and another doesn't need it
+      val here: Protocol[OK] { type Needs = RESPVersion.RESP3 } = client.tracking(servertypes.trackingOptions.here).cached
+      assertEquals(here.frames.size, 2)
+      assert(
+        compileErrors(
+          """val both: Protocol[Option[String]] { type Needs = RESPVersion.RESP3 } = get[String](Key("k")).cached"""
+        ).nonEmpty
+      )
+      assert(compileErrors("""client.caching(true)""").nonEmpty)
     }
     {
       import laserdisc.valkey_9_1.*
@@ -739,7 +749,10 @@ final class VersionImportsSpec extends BaseSpec {
         client.tracking(servertypes.trackingOptions.here.optin.noloop).frames,
         frame("CLIENT", "TRACKING", "ON", "OPTIN", "NOLOOP")
       )
-      assertEquals(client.caching(true).frames, frame("CLIENT", "CACHING", "YES"))
+      // cached needs RESP3 on Dragonfly, as CLIENT CACHING does
+      val cached: Protocol[Option[String]] { type Needs = RESPVersion.RESP3 } = get[String](Key("k")).cached
+      assertEquals(cached.frames, frame("CLIENT", "CACHING", "YES") ++ frame("GET", "k"))
+      assert(compileErrors("""client.caching(true)""").nonEmpty)
       // Dragonfly has no REDIRECT, so no notices for a subscriber, and no BCAST
       assert(compileErrors("""client.invalidations""").nonEmpty)
       assert(compileErrors("""servertypes.trackingOptions.redirect(NonNegLong(1L))""").nonEmpty)
@@ -918,6 +931,45 @@ final class VersionImportsSpec extends BaseSpec {
     }
   }
 
+  test("only dragonfly_2_0 lacks PFADD with no elements, which Dragonfly refuses") {
+    import laserdisc.literals.*
+
+    assertEquals(laserdisc.redis_6_2.pfadd("k").frames, frame("PFADD", "k"))
+    assertEquals(laserdisc.valkey_9_1.pfadd("k").frames, frame("PFADD", "k"))
+    assertEquals(laserdisc.dragonfly_2_0.pfadd("k", "a").frames, frame("PFADD", "k", "a"))
+    assertEquals(laserdisc.dragonfly_2_0.pfmerge("d").frames, frame("PFMERGE", "d"))
+    assert(compileErrors("""laserdisc.dragonfly_2_0.pfadd("k")""").nonEmpty)
+  }
+
+  test("dragonfly_2_0 takes a radius, width and height above 0, as Dragonfly refuses 0, where the others take 0") {
+    import laserdisc.literals.*
+
+    {
+      import laserdisc.dragonfly_2_0.*
+      import geotypes.*
+      val c = GeoCoordinates(38.11, 13.36)
+      assertEquals(georadius("k", c, 1.5, GeoUnit.kilometers).frames, frame("GEORADIUS", "k", "13.36", "38.11", "1.5", "km"))
+      assertEquals(
+        geosearch("k", GeoArea.box(GeoCenter.member("m"), 2.0, 3.0, GeoUnit.meters)).frames,
+        frame("GEOSEARCH", "k", "FROMMEMBER", "m", "BYBOX", "2", "3", "m")
+      )
+      assert(compileErrors("""georadius("k", c, 0.0, GeoUnit.kilometers)""").nonEmpty)
+      assert(compileErrors("""georadius("k", c, NonNegDouble(1.5), GeoUnit.kilometers)""").nonEmpty)
+      assert(compileErrors("""GeoArea.radius(GeoCenter.member("m"), 0.0, GeoUnit.meters)""").nonEmpty)
+      assert(compileErrors("""GeoArea.box(GeoCenter.member("m"), 0.0, 1.0, GeoUnit.meters)""").nonEmpty)
+    }
+    {
+      import laserdisc.redis_8_10.*
+      import geotypes.*
+      val c = GeoCoordinates(38.11, 13.36)
+      assertEquals(georadius("k", c, 0.0, GeoUnit.kilometers).frames, frame("GEORADIUS", "k", "13.36", "38.11", "0", "km"))
+      assertEquals(
+        geosearch("k", GeoArea.box(GeoCenter.member("m"), 0.0, 0.0, GeoUnit.meters)).frames,
+        frame("GEOSEARCH", "k", "FROMMEMBER", "m", "BYBOX", "0", "0", "m")
+      )
+    }
+  }
+
   test("dragonfly_2_0 reads geohashes as text under RESP2, and distances and geohashes as doubles under RESP3, unlike the others") {
     val k      = Key("k")
     val c      = protocol.GeoP.Coordinates(Latitude(38.11), Longitude(13.36))
@@ -927,7 +979,7 @@ final class VersionImportsSpec extends BaseSpec {
 
     {
       import laserdisc.dragonfly_2_0.*
-      val all = georadius(k, c, NonNegDouble(10d), protocol.GeoP.Unit.kilometers, protocol.GeoP.RadiusMode.all)
+      val all = georadius(k, c, PosDouble(10d), protocol.GeoP.Unit.kilometers, protocol.GeoP.RadiusMode.all)
       // and the geohash as text under RESP2
       assertEquals(all.decodeRESP2(Arr(Arr(Bulk("pa"), Bulk("0.5"), Bulk("7"), Arr(Bulk("13.36"), Bulk("38.11"))))), found)
       assert(all.decodeRESP2(Arr(Arr(Bulk("pa"), Bulk("0.5"), Num(7L), Arr(Bulk("13.36"), Bulk("38.11"))))).isLeft)
@@ -1006,11 +1058,11 @@ final class VersionImportsSpec extends BaseSpec {
 
     {
       import laserdisc.dragonfly_2_0.*
-      assertEquals(incrbyfloat(k, NonZeroDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
+      assertEquals(incrbyfloat(k, FiniteDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
     }
     {
       import laserdisc.redis_8_10.*
-      assertEquals(incrbyfloat(k, NonZeroDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
+      assertEquals(incrbyfloat(k, FiniteDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
     }
   }
 
@@ -1019,12 +1071,12 @@ final class VersionImportsSpec extends BaseSpec {
 
     {
       import laserdisc.dragonfly_2_0.*
-      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
-      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decodeRESP2(Bulk("1.5")), 1.5)
+      assertEquals(hincrby(k, f, FiniteDouble(0.5)).decode(Dbl(1.5), RESPVersion.RESP3), 1.5)
+      assertEquals(hincrby(k, f, FiniteDouble(0.5)).decodeRESP2(Bulk("1.5")), 1.5)
     }
     {
       import laserdisc.redis_8_10.*
-      assertEquals(hincrby(k, f, NonZeroDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
+      assertEquals(hincrby(k, f, FiniteDouble(0.5)).decode(Bulk("1.5"), RESPVersion.RESP3), 1.5)
     }
   }
 
@@ -1728,7 +1780,7 @@ final class VersionImportsSpec extends BaseSpec {
     val array = laserdisc.redis_8_8.keytypes.KeyType.array
     assertEquals(laserdisc.redis_6_2.typeof("k").decodeRESP2(Str("array")), Some(laserdisc.redis_6_2.keytypes.KeyType.other("array")))
     assertEquals(laserdisc.redis_8_8.typeof("k").decodeRESP2(Str("array")), Some(array))
-    assertEquals(laserdisc.redis_8_8.scan(0L, array).frames, frame("SCAN", "0", "TYPE", "array"))
+    assertEquals(laserdisc.redis_8_8.scan(Cursor.start, array).frames, frame("SCAN", "0", "TYPE", "array"))
     laserdisc.redis_6_2.typeof("k").decodeRESP2(Str("array")) match {
       case Right(Some(laserdisc.redis_6_2.keytypes.KeyType.other(name))) => assertEquals(name, Key("array"))
       case other                                                         => fail(s"expected other, was $other")

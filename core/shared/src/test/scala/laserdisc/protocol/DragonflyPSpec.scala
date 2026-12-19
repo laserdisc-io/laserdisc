@@ -74,10 +74,10 @@ final class DragonflyPSpec extends BaseSpec with DragonflyP {
   }
 
   test("The Dragonfly protocol using rm sends the options and reads the next cursor and how many it deleted") {
-    assertEquals(rm(NonNegLong(0L)).encode, bulks("RM", "0"))
+    assertEquals(rm(Cursor.start).encode, bulks("RM", "0"))
     val options = dragonflytypes.rmOptions.pattern(GlobPattern("k*")).keyType(KeyP.Type.string).count(PosInt(5))
-    assertEquals(rm(NonNegLong(3L), options).encode, bulks("RM", "3", "MATCH", "k*", "TYPE", "string", "COUNT", "5"))
-    assertEquals(rm(NonNegLong(0L)).decodeRESP2(Arr(Bulk("3"), Num(10L))), Rm(NonNegLong(3L), NonNegLong(10L)))
+    assertEquals(rm(cursor(3L), options).encode, bulks("RM", "3", "MATCH", "k*", "TYPE", "string", "COUNT", "5"))
+    assertEquals(rm(Cursor.start).decodeRESP2(Arr(Bulk("3"), Num(10L))), Rm(cursor(3L), NonNegLong(10L)))
   }
 
   test("The Dragonfly protocol using role reads a primary and its replicas, and a replica and its primaries") {

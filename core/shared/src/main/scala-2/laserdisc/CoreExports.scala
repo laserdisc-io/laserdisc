@@ -80,14 +80,14 @@ trait CoreExports extends Literals {
   final type Loop[A]           = laserdisc.Loop[A]
   final type KV[A]             = laserdisc.KV[A]
   final type Scan[A]           = laserdisc.Scan[A]
-  final type ScanKV            = laserdisc.ScanKV
+  final type Cursor            = laserdisc.Cursor
   final type Time              = laserdisc.Time
   final type Direction         = laserdisc.Direction
   final val Protocols: laserdisc.Protocols.type = laserdisc.Protocols
   final val Loop: laserdisc.Loop.type           = laserdisc.Loop
   final val KV: laserdisc.KV.type               = laserdisc.KV
   final val Scan: laserdisc.Scan.type           = laserdisc.Scan
-  final val ScanKV: laserdisc.ScanKV.type       = laserdisc.ScanKV
+  final val Cursor: laserdisc.Cursor.type       = laserdisc.Cursor
   final val Time: laserdisc.Time.type           = laserdisc.Time
   final val Direction: laserdisc.Direction.type = laserdisc.Direction
 
@@ -96,6 +96,7 @@ trait CoreExports extends Literals {
   final type BlockingSeconds       = laserdisc.BlockingSeconds
   final type ConnectionName        = laserdisc.ConnectionName
   final type DbIndex               = laserdisc.DbIndex
+  final type Decrement             = laserdisc.Decrement
   final type GeoHash               = laserdisc.GeoHash
   final type GlobPattern           = laserdisc.GlobPattern
   final type AclCommand            = laserdisc.AclCommand
@@ -104,10 +105,12 @@ trait CoreExports extends Literals {
   final type IpAddress             = laserdisc.IpAddress
   final type Index                 = laserdisc.Index
   final type Key                   = laserdisc.Key
+  final type FiniteDouble          = laserdisc.FiniteDouble
   final type Latitude              = laserdisc.Latitude
   final type Longitude             = laserdisc.Longitude
   final type NodeId                = laserdisc.NodeId
   final type NonNegDouble          = laserdisc.NonNegDouble
+  final type PosDouble             = laserdisc.PosDouble
   final type NonNegInt             = laserdisc.NonNegInt
   final type NonNegLong            = laserdisc.NonNegLong
   final type NonZeroDouble         = laserdisc.NonZeroDouble
@@ -136,6 +139,7 @@ trait CoreExports extends Literals {
   final val BlockingSeconds: laserdisc.BlockingSeconds.type             = laserdisc.BlockingSeconds
   final val ConnectionName: laserdisc.ConnectionName.type               = laserdisc.ConnectionName
   final val DbIndex: laserdisc.DbIndex.type                             = laserdisc.DbIndex
+  final val Decrement: laserdisc.Decrement.type                         = laserdisc.Decrement
   final val GeoHash: laserdisc.GeoHash.type                             = laserdisc.GeoHash
   final val GlobPattern: laserdisc.GlobPattern.type                     = laserdisc.GlobPattern
   final val AclCommand: laserdisc.AclCommand.type                       = laserdisc.AclCommand
@@ -144,10 +148,12 @@ trait CoreExports extends Literals {
   final val IpAddress: laserdisc.IpAddress.type                         = laserdisc.IpAddress
   final val Index: laserdisc.Index.type                                 = laserdisc.Index
   final val Key: laserdisc.Key.type                                     = laserdisc.Key
+  final val FiniteDouble: laserdisc.FiniteDouble.type                   = laserdisc.FiniteDouble
   final val Latitude: laserdisc.Latitude.type                           = laserdisc.Latitude
   final val Longitude: laserdisc.Longitude.type                         = laserdisc.Longitude
   final val NodeId: laserdisc.NodeId.type                               = laserdisc.NodeId
   final val NonNegDouble: laserdisc.NonNegDouble.type                   = laserdisc.NonNegDouble
+  final val PosDouble: laserdisc.PosDouble.type                         = laserdisc.PosDouble
   final val NonNegInt: laserdisc.NonNegInt.type                         = laserdisc.NonNegInt
   final val NonNegLong: laserdisc.NonNegLong.type                       = laserdisc.NonNegLong
   final val NonZeroDouble: laserdisc.NonZeroDouble.type                 = laserdisc.NonZeroDouble

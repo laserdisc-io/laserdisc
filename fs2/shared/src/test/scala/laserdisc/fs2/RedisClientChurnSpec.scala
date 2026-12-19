@@ -33,17 +33,30 @@ import munit.CatsEffectSuite
 import scala.concurrent.duration.*
 
 // connections ending while sends are queued: a send taken off the queue just as its connection ends, or waiting for a connection closed
-// while idle, must still be answered, with a reply or a failure, and never be left waiting for its timeout
+// while idle, must still be answered, with a reply or a failure, and never be left waiting for its timeout. A send that outlives its timeout
+// by grace, or a client whose release takes longer than grace, fails the test at once, saying which: the client stopped keeping its time,
+// or its release hung. A test that runs into munit's limit without either means the runtime itself stopped
 final class RedisClientChurnSpec extends CatsEffectSuite {
 
   override val munitIOTimeout: Duration = 5.minutes
 
   private val timeout = 20.seconds
+  private val grace   = 10.seconds
 
   // what each send got: a reply, a failure, or nothing before its timeout
   private def outcomes(client: RedisClient[IO], sends: Int, spacing: Option[FiniteDuration]): IO[List[Either[Throwable, Option[String]]]] =
     (0 until sends).toList.parTraverse { i =>
-      spacing.fold(IO.unit)(s => IO.sleep(s * (i % 20).toLong)) >> client.send(get[String]("k"), timeout).attempt.map(_.flatten)
+      val outlived =
+        new AssertionError(s"send $i of $sends outlived its timeout of $timeout by $grace: the client stopped keeping its time")
+      spacing.fold(IO.unit)(s => IO.sleep(s * (i % 20).toLong)) >>
+        client.send(get[String]("k"), timeout).attempt.map(_.flatten).timeoutTo(timeout + grace, IO.raiseError(outlived))
+    }
+
+  // the sends of a client of its own, n-th of the test's, released within grace
+  private def sending[A](port: Port, n: Int)(sends: RedisClient[IO] => IO[A]): IO[A] =
+    RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).allocated.flatMap { case (client, release) =>
+      val hung = new AssertionError(s"releasing client $n took longer than $grace: its release hung")
+      sends(client).attempt.flatMap(sent => release.timeoutTo(grace, IO.raiseError(hung)) >> IO.fromEither(sent))
     }
 
   private def check(results: List[Either[Throwable, Option[String]]], took: FiniteDuration): Unit = {
@@ -57,11 +70,10 @@ final class RedisClientChurnSpec extends CatsEffectSuite {
     val closing = FakeRedisServer((n, requests) => requests.take((n % 4 + 1).toLong).as(bulk("v")))
     closing.use { port =>
       (1 to 10).toList
-        .traverse { _ =>
-          RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use(client => outcomes(client, 200, None).timed).map {
-            case (took, results) =>
-              check(results, took)
-              results
+        .traverse { n =>
+          sending(port, n)(client => outcomes(client, 200, None).timed).map { case (took, results) =>
+            check(results, took)
+            results
           }
         }
         .map(all => assert(all.flatten.contains(Right(Some("v"))), "no send was answered"))
@@ -78,11 +90,9 @@ final class RedisClientChurnSpec extends CatsEffectSuite {
       }
     FakeRedisServer((_, requests) => closingWhenIdle(requests)).use { port =>
       (1 to 10).toList
-        .traverse { _ =>
+        .traverse { n =>
           // groups of sends 33ms apart, so that each comes just as the connection is closed for having been idle for 30ms
-          RedisClient[IO]
-            .to("127.0.0.1", port, cluster = ClusterMode.Standalone)
-            .use(client => outcomes(client, 100, Some(33.millis)).timed)
+          sending(port, n)(client => outcomes(client, 100, Some(33.millis)).timed)
             .map { case (took, results) =>
               check(results, took)
               results

@@ -69,6 +69,39 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     }
   }
 
+  test("CLIENT CACHING alone fails without being sent, as it would apply to the next command, but goes in a transaction typed") {
+    IO.ref(Vector.empty[List[String]]).flatMap { received =>
+      val server = FakeRedisServer { (_, requests) =>
+        requests.evalMap {
+          case Arr(words) =>
+            val typed = words.collect { case Bulk(w) => w }
+            received.update(_ :+ typed).as(if (typed.head == "MULTI" || typed.head == "EXEC") "+OK\r\n" else "+QUEUED\r\n")
+          case other => IO.raiseError(new Exception(s"unexpected command $other"))
+        }
+      }
+      def typed(words: String*) = Protocol(words.head, words.tail.toList).as(using protocol.RESPRead.raw)
+      server.use { port =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+          for {
+            alone      <- client.send(typed("CLIENT", "CACHING", "YES"))
+            lowerCase  <- client.send(typed("client", "caching", "no"))
+            _          <- client.send(typed("MULTI"))
+            inMulti    <- client.send(typed("CLIENT", "CACHING", "YES"))
+            _          <- client.send(typed("EXEC"))
+            afterwards <- client.send(typed("CLIENT", "CACHING", "YES"))
+            sent       <- received.get
+          } yield {
+            assertEquals(alone, Left(CachingCommandRefused))
+            assertEquals(lowerCase, Left(CachingCommandRefused))
+            assertEquals(inMulti, Right(Str("QUEUED")))
+            assertEquals(afterwards, Left(CachingCommandRefused))
+            assertEquals(sent, Vector(List("MULTI"), List("CLIENT", "CACHING", "YES"), List("EXEC")))
+          }
+        }
+      }
+    }
+  }
+
   test("a reply that isn't RESP2 fails the commands waiting for it with UnreadableReply, saying why") {
     // the first isn't a reply, and the second is one that can't be read
     List("?not RESP2\r\n", ":not a number\r\n").traverse_ { reply =>
@@ -189,6 +222,58 @@ final class RedisClientSendSpec extends CatsEffectSuite {
           assertEquals(after.left.toOption, Some(ClientTerminated: Throwable))
         }
       }
+  }
+
+  // holds MULTI's OK until it's let go, and keeps the names of the commands it gets
+  private def holdingMulti(atMulti: Deferred[IO, Unit], letGo: Deferred[IO, Unit], seen: Ref[IO, Vector[String]]) =
+    FakeRedisServer { (_, commands) =>
+      commands.evalMap { command =>
+        seen.update(_ :+ name(command)) >> (name(command) match {
+          case "MULTI" => atMulti.complete(()) >> letGo.get.as("+OK\r\n")
+          case "GET"   => IO.pure(bulk("v"))
+          case _       => IO.pure("+OK\r\n")
+        })
+      }
+    }
+
+  test("a send that times out while MULTI waits for its OK sends DISCARD instead of the transaction, and nothing after it") {
+    (Deferred[IO, Unit], Deferred[IO, Unit], IO.ref(Vector.empty[String])).tupled.flatMap { case (atMulti, letGo, seen) =>
+      holdingMulti(atMulti, letGo, seen).use { port =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+          for {
+            result <- client.send(multi(set("inside", "one")), set("after", "two"), 300.millis).attempt
+            _      <- letGo.complete(())
+            // the connection sends in order, so once this is answered, what the batch before it sent is in
+            next     <- client.send(get[String]("next"), 5.seconds)
+            commands <- seen.get
+          } yield {
+            assert(result.left.exists(_.isInstanceOf[RequestTimedOut[?]]), s"expected a timeout, got $result")
+            assertEquals(next, Right(Some("v")))
+            assertEquals(commands, Vector("MULTI", "DISCARD", "GET"))
+          }
+        }
+      }
+    }
+  }
+
+  test("a send cancelled while MULTI waits for its OK sends DISCARD instead of the transaction, and nothing after it") {
+    (Deferred[IO, Unit], Deferred[IO, Unit], IO.ref(Vector.empty[String])).tupled.flatMap { case (atMulti, letGo, seen) =>
+      holdingMulti(atMulti, letGo, seen).use { port =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+          for {
+            sending  <- client.send(multi(set("inside", "one")), set("after", "two"), 30.seconds).start
+            _        <- atMulti.get.timeout(5.seconds)
+            _        <- sending.cancel
+            _        <- letGo.complete(())
+            next     <- client.send(get[String]("next"), 5.seconds)
+            commands <- seen.get
+          } yield {
+            assertEquals(next, Right(Some("v")))
+            assertEquals(commands, Vector("MULTI", "DISCARD", "GET"))
+          }
+        }
+      }
+    }
   }
 
   // takes each command as it comes, and answers them in order, BLPOP 1.5 seconds after the reply before it and anything else a second

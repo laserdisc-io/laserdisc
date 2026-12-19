@@ -135,9 +135,9 @@ final class SetPSpec extends BaseSpec with SetP {
   }
 
   test("The Set protocol using sscan sends each of its options, and reads members") {
-    val (k, c, g, n) = (Key("k"), NonNegLong(5L), GlobPattern("a*"), PosInt(2))
+    val (k, c, g, n) = (Key("k"), cursor(5L), GlobPattern("a*"), PosInt(2))
     val reply        = Arr(Bulk("0"), Arr(Bulk("a")))
-    val scan         = Scan(NonNegLong(0L), Some(Seq("a")))
+    val scan         = Scan(Cursor.start, Some(Seq("a")))
 
     assertEquals(sscan[String](k, c).encode, bulks("SSCAN", "k", "5"))
     assertEquals(sscan[String](k, c, g).encode, bulks("SSCAN", "k", "5", "MATCH", "a*"))

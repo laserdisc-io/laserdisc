@@ -137,10 +137,10 @@ object DragonflyP {
   }
 
   /** RM's reply: the cursor to go on from, which is 0 when it's done, and how many keys this call deleted */
-  final case class Rm(next: NonNegLong, deleted: NonNegLong)
+  final case class Rm(next: Cursor, deleted: NonNegLong)
 
   private[protocol] final val rm: Read[Arr.AsTuple[Bulk *: Num *: EmptyTuple], Rm] =
-    Read[Arr.AsTuple[Bulk *: Num *: EmptyTuple], NonNegLong *: NonNegLong *: EmptyTuple].map { case next *: deleted *: _ =>
+    Read[Arr.AsTuple[Bulk *: Num *: EmptyTuple], Cursor *: NonNegLong *: EmptyTuple].map { case next *: deleted *: _ =>
       Rm(next, deleted)
     }
 }
@@ -189,8 +189,8 @@ trait DragonflyP extends Features {
   final def repltakeover(timeoutSeconds: PosInt): Single[OK] = Protocol("REPLTAKEOVER", timeoutSeconds).as[Str, OK]
 
   /** Deletes keys while going through them like SCAN, from cursor 0 until it replies 0 */
-  final def rm(cursor: NonNegLong): Single[Rm]                     = Protocol("RM", cursor).as(using RESPRead.instance(DragonflyP.rm))
-  final def rm(cursor: NonNegLong, options: RmOptions): Single[Rm] =
+  final def rm(cursor: Cursor): Single[Rm]                     = Protocol("RM", cursor).as(using RESPRead.instance(DragonflyP.rm))
+  final def rm(cursor: Cursor, options: RmOptions): Single[Rm] =
     Protocol("RM", cursor *: options.params *: EmptyTuple).as(using RESPRead.instance(DragonflyP.rm))
 
   /** Adds members to a set that each expire after `seconds`, and replies how many were added */

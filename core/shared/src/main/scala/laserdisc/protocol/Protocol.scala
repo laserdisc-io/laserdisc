@@ -22,6 +22,8 @@
 package laserdisc
 package protocol
 
+import scala.annotation.nowarn
+
 /** A command, or a transaction of commands, to send with a client, whose reply is read as an `A`. A version's import, such as
   * `laserdisc.redis_8_10`, has its commands
   */
@@ -49,6 +51,17 @@ sealed trait Protocol[+A] { self =>
 
   // the command, when it's sent across slots
   private[laserdisc] def inParts: Option[Protocol.Single.AcrossSlots[A]] = None
+
+  // one of its parts, when it's sent across slots, as it's sent
+  private[laserdisc] def asPart(part: Protocol.Single[RESP]): Protocol[RESP] = part
+
+  // the command in a transaction after `before`, read as the command is: for one that has to come right after `before`, which applies only
+  // to the command after it, as CLIENT CACHING, while something else that does the same, as ASKING, has to come before both. A transaction
+  // keeps both until EXEC. Only a single command can be
+  private[laserdisc] def inTransactionAfter(@nowarn before: Protocol.Single[Any]): Option[Protocol.Multi[A]] = None
+
+  // a cached command, as a transaction of its CLIENT CACHING and the command: none for any other
+  private[laserdisc] def cachedInTransaction: Option[Protocol.Multi[A]] = None
 }
 
 object Protocol {
@@ -78,6 +91,25 @@ object Protocol {
     override private[laserdisc] final def frames: Seq[RESP]                                                 = Seq(encode)
     override private[laserdisc] final def decodeReplies(replies: Seq[RESP], version: RESPVersion): Maybe[A] =
       decode(replies.head, version)
+
+    // a command the server refused to queue, as one whose slot moved, says more than EXEC's refusal. The server can queue `before` and
+    // refuse it only once EXEC runs it, as CLIENT CACHING without tracking: its result is read first, and its refusal is the result
+    override private[laserdisc] final def inTransactionAfter(before: Single[Any]): Option[Multi[A]] =
+      Some(new Multi[A] {
+        override type Needs = self.Needs
+        override final val protocols: List[Single[Any]] = List(before, self)
+
+        override private[laserdisc] final val frames: Seq[RESP] = List(Arr(Bulk("MULTI")), before.encode, self.encode, Arr(Bulk("EXEC")))
+
+        override private[laserdisc] final def decodeReplies(replies: Seq[RESP], version: RESPVersion): Maybe[A] =
+          replies.init
+            .collectFirst { case err: Err => err }
+            .fold[Maybe[A]](replies.last match {
+              case Arr(first :: reply :: Nil) => before.decode(first, version).flatMap(_ => self.decode(reply, version))
+              case err: Err                   => Left(err)
+              case other                      => Left(RESPDecErr(s"Expected the results of 2 commands but got: ${RESPDecErr.shown(other)}"))
+            })(Left(_))
+      })
 
     override def map[B, N >: Needs <: Needs](f: A => B): Single.Aux[B, N] =
       new Single[B] {
@@ -282,6 +314,44 @@ object Protocol {
           self.decodeReplies(replies, version)
       }
   }
+
+  /** A command whose keys are tracked, or not, as `on` says: CLIENT CACHING YES or NO, then the command, which the caching applies to, as
+    * the version imports' `cached` makes. They go together, so nothing comes in between, and the command's result is its own: it fails with
+    * the server's refusal of CLIENT CACHING, when it's refused
+    */
+  sealed trait Cached[+A] extends Protocol[A] { self =>
+    private[laserdisc] val on: Boolean
+    private[laserdisc] val command: Single[A]
+
+    // the CLIENT CACHING sent before the command
+    private[laserdisc] final def caching: Single[OK] =
+      Protocol("CLIENT", "CACHING" :: (if (on) "YES" else "NO") :: Nil).as[Str, OK]
+
+    // its parts, when its command is sent across slots, each sent with the same CLIENT CACHING, as it applies only to the command after it
+    override private[laserdisc] final def inParts: Option[Single.AcrossSlots[A]]     = command.inParts
+    override private[laserdisc] final def asPart(part: Single[RESP]): Protocol[RESP] = Protocol.cachedNeeding[RESP, Needs](on, part)
+
+    // both in a transaction, as after an ASK, where ASKING lets in only the command after it
+    override private[laserdisc] final def cachedInTransaction: Option[Multi[A]] = command.inTransactionAfter(caching)
+
+    override private[laserdisc] final def frames: Seq[RESP] = Seq(caching.encode, command.encode)
+
+    override private[laserdisc] final def decodeReplies(replies: Seq[RESP], version: RESPVersion): Maybe[A] =
+      caching.decode(replies.head, version).flatMap(_ => command.decode(replies(1), version))
+
+    override final def map[B, N >: Needs <: Needs](f: A => B): Cached[B] { type Needs = N } =
+      Protocol.cachedNeeding[B, N](on, command.map[B, command.Needs](f))
+
+    override final def toString: String = s"Protocol(CLIENT CACHING ${if (on) "YES" else "NO"} ${command.command})"
+  }
+
+  // the command, cached as `on` says, needing N: what the command needs, or RESP3, where CLIENT CACHING does
+  private[laserdisc] final def cachedNeeding[A, N <: RESPVersion](on0: Boolean, command0: Single[A]): Cached[A] { type Needs = N } =
+    new Cached[A] {
+      override type Needs = N
+      override private[laserdisc] val on: Boolean        = on0
+      override private[laserdisc] val command: Single[A] = command0
+    }
 
   sealed abstract class PartiallyAppliedProtocol[L: RESPParamWrite](
       private final val command: String,

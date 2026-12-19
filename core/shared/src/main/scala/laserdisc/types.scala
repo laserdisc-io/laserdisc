@@ -22,8 +22,30 @@
 package laserdisc
 
 final case class KV[A](key: Key, value: A)
-final case class ScanKV(cursor: NonNegLong, maybeValues: Option[Seq[KV[String]]])
-final case class Scan[A](cursor: NonNegLong, values: Option[Seq[A]])
+final case class Scan[A](cursor: Cursor, values: Option[Seq[A]])
+
+/** Where a scan, as SCAN, HSCAN, SSCAN or ZSCAN, is up to: an unsigned 64-bit number, which the server gives with each page. Start with
+  * `Cursor.start`, and carry on with the cursor of the page before, until it's back at the start. To keep one for later, store its `value`,
+  * and read it back with `Cursor.from`
+  */
+final class Cursor private (private val bits: Long) {
+  def value: String                        = java.lang.Long.toUnsignedString(bits)
+  def isStart: Boolean                     = bits == 0L
+  override def equals(other: Any): Boolean = other match {
+    case that: Cursor => bits == that.bits
+    case _            => false
+  }
+  override def hashCode: Int    = java.lang.Long.hashCode(bits)
+  override def toString: String = s"Cursor($value)"
+}
+object Cursor {
+  final val start: Cursor = new Cursor(0L)
+
+  /** A cursor written as its `value`: digits, up to 18446744073709551615 */
+  def from(value: String): Either[String, Cursor] =
+    Numbers.toUnsignedLong(value).map(new Cursor(_)).toRight(s"a cursor is a number from 0 to 18446744073709551615, not $value")
+}
+
 final case class Time(timestamp: NonNegLong, elapsedMicroseconds: NonNegLong)
 
 sealed trait Direction

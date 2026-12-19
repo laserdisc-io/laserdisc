@@ -25,6 +25,7 @@ package fs2
 import cats.effect.std.Queue
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
+import laserdisc.fs2.literals.*
 import laserdisc.protocol.Feed.{Invalidation, Unreadable}
 import munit.CatsEffectSuite
 
@@ -48,14 +49,113 @@ final class InvalidationsSpec extends CatsEffectSuite {
     }
 
   test("a notice dropped as the stream reads all there was is followed by Everything, though no other notice comes") {
-    (Queue.bounded[IO, Notice](1), Ref.of[IO, List[Notice]](Nil), Ref.of[IO, Boolean](false)).flatMapN { (queue, read, behind) =>
-      val emptied = emptiedAsItsFull(queue, queue.tryTake.flatMap(_.traverse_(notice => read.update(_ :+ notice))))
-      val reader  = new Invalidations.Reader[IO](emptied, behind)
-      reader.offer(a) >> reader.offer(b) >>
-        (read.get, reader.stream.take(1).compile.toList.timeout(2.seconds)).tupled.map { case (before, after) =>
-          assertEquals(before, List(a))
-          assertEquals(after, List(Right(Invalidation.Everything)))
+    (Queue.bounded[IO, Notice](1), Ref.of[IO, List[Notice]](Nil), Ref.of[IO, Boolean](false), IO.deferred[Throwable]).flatMapN {
+      (queue, read, behind, ended) =>
+        val emptied = emptiedAsItsFull(queue, queue.tryTake.flatMap(_.traverse_(notice => read.update(_ :+ notice))))
+        val reader  = new Invalidations.Reader[IO](emptied, behind, ended)
+        reader.offer(a) >> reader.offer(b) >>
+          (read.get, reader.stream.take(1).compile.toList.timeout(2.seconds)).tupled.map { case (before, after) =>
+            assertEquals(before, List(a))
+            assertEquals(after, List(Right(Invalidation.Everything)))
+          }
+    }
+  }
+
+  test(
+    "once closed, each stream gets Everything and fails with ClientTerminated, and so does one started after, though tracking is restored"
+  ) {
+    (Invalidations[IO], IO.unique).flatMapN { (notices, connection) =>
+      (notices.stream.attempt.compile.toList.start, notices.stream.attempt.compile.toList.start).tupled.flatMap { case (first, second) =>
+        for {
+          _       <- IO.sleep(100.millis)
+          _       <- notices.offer(a)
+          _       <- notices.close
+          one     <- first.joinWithNever.timeout(2.seconds)
+          other   <- second.joinWithNever.timeout(2.seconds)
+          _       <- notices.restored(connection)
+          _       <- notices.refused(connection, new RuntimeException("refused"))
+          started <- notices.stream.attempt.compile.toList.timeout(2.seconds)
+        } yield {
+          // a notice not taken yet may be left for Everything, which covers it
+          val ending = List(Right(Right(Invalidation.Everything)), Left(ClientTerminated))
+          assertEquals(one.takeRight(2), ending)
+          assertEquals(other.takeRight(2), ending)
+          assertEquals(started, ending)
         }
+      }
+    }
+  }
+
+  test("tracking refused on one connection fails the streams started after until it's turned on again on that one, or it's closed") {
+    (Invalidations[IO], IO.unique, IO.unique).flatMapN { (notices, refusing, other) =>
+      val refusal = TrackingRefused(RedisAddress("127.0.0.1", 7102), "NOPERM")
+      // whether a stream started now fails with the refusal, or else waits for notices
+      val fails = notices.stream.compile.drain.attempt.timeout(300.millis).attempt.map(_ == Right(Left(refusal)))
+      for {
+        _             <- notices.refused(refusing, refusal)
+        refused       <- fails
+        _             <- notices.restored(other)
+        elsewhere     <- fails
+        _             <- notices.restored(refusing)
+        there         <- fails
+        _             <- notices.refused(refusing, refusal)
+        _             <- notices.forget(refusing)
+        closedForGood <- fails
+      } yield {
+        assert(refused, "a stream started after the refusal didn't fail")
+        assert(elsewhere, "tracking turned on on another connection let a stream start")
+        assert(!there, "tracking turned on again on the connection that refused it didn't let a stream start")
+        assert(!closedForGood, "the connection that refused it, closed for good, still failed a stream")
+      }
+    }
+  }
+
+  test("a tracking stop never waits for a stream that doesn't take it, which gets those it had room for, then those after") {
+    Invalidations[IO].flatMap { notices =>
+      def stop(n: Int) = TrackingRefused(RedisAddress("127.0.0.1", 6379), s"stopped $n")
+      val stops        = (1 to 40).toList.map(stop)
+      // the stream is held at its first stop
+      (IO.deferred[Unit], IO.ref(List.empty[TrackingRefused])).flatMapN { (held, taken) =>
+        val late = stop(41)
+        notices.stopping.evalTap(stop => taken.update(_ :+ stop) >> held.get).takeThrough(_ != late).compile.drain.start.flatMap { reading =>
+          for {
+            _       <- IO.sleep(100.millis)
+            stopped <- stops.traverse_(notices.stopped).timeout(1.second).attempt
+            _       <- held.complete(())
+            _       <- IO.sleep(100.millis)
+            _       <- notices.stopped(late)
+            _       <- reading.joinWithNever.timeout(2.seconds)
+            got     <- taken.get
+          } yield {
+            assertEquals(stopped, Right(()))
+            // the first ones, as many as it had room for, at least the 16 its queue holds, but not all, then the one after it took them. How
+            // many more depends on when it takes them: on the JVM, the one it waits for comes to it without taking room in its queue
+            val first = got.dropRight(1)
+            assertEquals(first, stops.take(first.size))
+            assert(first.size >= 16 && first.size < stops.size, s"got ${first.size}")
+            assertEquals(got.lastOption, Some(late))
+          }
+        }
+      }
+    }
+  }
+
+  test("once closed, the tracking stops end with ClientTerminated, and so does a stream of them started after") {
+    Invalidations[IO].flatMap { notices =>
+      val stop = TrackingRefused(RedisAddress("127.0.0.1", 6379), "stopped")
+      notices.stopping.attempt.compile.toList.start.flatMap { reading =>
+        for {
+          _       <- IO.sleep(100.millis)
+          _       <- notices.stopped(stop)
+          _       <- IO.sleep(100.millis)
+          _       <- notices.close
+          before  <- reading.joinWithNever.timeout(2.seconds)
+          started <- notices.stopping.attempt.compile.toList.timeout(2.seconds)
+        } yield {
+          assertEquals(before, List(Right(stop), Left(ClientTerminated)))
+          assertEquals(started, List(Left(ClientTerminated)))
+        }
+      }
     }
   }
 }

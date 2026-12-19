@@ -225,10 +225,10 @@ trait HashBaseP extends Features {
   final def hgetall[A: Read[Arr.OfPairs[Bulk, Bulk], _]: Read[Dict.Of[Bulk, Bulk], _]](key: Key): Single[A] =
     Protocol("HGETALL", key).as[Arr.OfPairs[Bulk, Bulk], A].whenRESP3[Dict.Of[Bulk, Bulk]]
 
-  final def hincrby(key: Key, field: Key, increment: NonZeroLong): Single[Long] =
+  final def hincrby(key: Key, field: Key, increment: Long): Single[Long] =
     Protocol("HINCRBY", key *: field *: increment *: EmptyTuple).as[Num, Long]
   // Dragonfly replies with a double under RESP3
-  def hincrby(key: Key, field: Key, increment: NonZeroDouble): Single[Double] =
+  def hincrby(key: Key, field: Key, increment: FiniteDouble): Single[Double] =
     Protocol("HINCRBYFLOAT", key *: field *: increment *: EmptyTuple).as[Bulk, Double]
 
   final def hkeys(key: Key): Single[Seq[Key]] = Protocol("HKEYS", key).as[Arr.Of[Bulk], Seq[Key]]
@@ -257,21 +257,23 @@ trait HashBaseP extends Features {
       .as[Arr.OfPairs[Bulk, Bulk], Seq[(Key, A)]]
       .whenRESP3[Arr.Of[Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]]]
 
-  final def hscan(key: Key, cursor: NonNegLong): Single[ScanKV] =
-    Protocol("HSCAN", key *: cursor *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
-  final def hscan(key: Key, cursor: NonNegLong, pattern: GlobPattern): Single[ScanKV] =
-    Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
-  final def hscan(key: Key, cursor: NonNegLong, count: PosInt): Single[ScanKV] =
-    Protocol("HSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
-  final def hscan(key: Key, cursor: NonNegLong, pattern: GlobPattern, count: PosInt): Single[ScanKV] =
-    Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], ScanKV]
+  /** HSCAN: the fields and their values, read as `A`: `hscan[String]` for text, `hscan[Bulk]` for the bytes as they are */
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor): Single[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern): Single[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, count: PosInt): Single[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple)
+      .as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
 
-  /** HSCAN from cursor 0 until the server is done, as a [[Loop]]. A field may come more than once */
-  final def hscanAll(key: Key): Loop[KV[String]]                                      = Loop.cursor(hscan(key, _))(scannedKV)
-  final def hscanAll(key: Key, pattern: GlobPattern): Loop[KV[String]]                = Loop.cursor(hscan(key, _, pattern))(scannedKV)
-  final def hscanAll(key: Key, count: PosInt): Loop[KV[String]]                       = Loop.cursor(hscan(key, _, count))(scannedKV)
-  final def hscanAll(key: Key, pattern: GlobPattern, count: PosInt): Loop[KV[String]] =
-    Loop.cursor(hscan(key, _, pattern, count))(scannedKV)
+  /** HSCAN from cursor 0 until the server is done, as a [[Loop]], with the values read as `A`. A field may come more than once */
+  final def hscanAll[A: Read[Bulk, _]](key: Key): Loop[KV[A]]                       = Loop.cursor(hscan[A](key, _))(scanned)
+  final def hscanAll[A: Read[Bulk, _]](key: Key, pattern: GlobPattern): Loop[KV[A]] = Loop.cursor(hscan[A](key, _, pattern))(scanned)
+  final def hscanAll[A: Read[Bulk, _]](key: Key, count: PosInt): Loop[KV[A]]        = Loop.cursor(hscan[A](key, _, count))(scanned)
+  final def hscanAll[A: Read[Bulk, _]](key: Key, pattern: GlobPattern, count: PosInt): Loop[KV[A]] =
+    Loop.cursor(hscan[A](key, _, pattern, count))(scanned)
 
   final def hset[A: Show](key: Key, field: Key, value: A): Single[Boolean] =
     Protocol("HSET", key *: field *: value *: EmptyTuple).as[Num, Boolean]
@@ -295,13 +297,13 @@ trait HashBaseP extends Features {
 trait HashScanNoValuesP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("HSCAN: NOVALUES")
 
-  final def hscannovalues(key: Key, cursor: NonNegLong): Single[Scan[Key]] =
+  final def hscannovalues(key: Key, cursor: Cursor): Single[Scan[Key]] =
     Protocol("HSCAN", key *: cursor *: "NOVALUES" *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def hscannovalues(key: Key, cursor: NonNegLong, pattern: GlobPattern): Single[Scan[Key]] =
+  final def hscannovalues(key: Key, cursor: Cursor, pattern: GlobPattern): Single[Scan[Key]] =
     Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: "NOVALUES" *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def hscannovalues(key: Key, cursor: NonNegLong, count: PosInt): Single[Scan[Key]] =
+  final def hscannovalues(key: Key, cursor: Cursor, count: PosInt): Single[Scan[Key]] =
     Protocol("HSCAN", key *: cursor *: "COUNT" *: count *: "NOVALUES" *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
-  final def hscannovalues(key: Key, cursor: NonNegLong, pattern: GlobPattern, count: PosInt): Single[Scan[Key]] =
+  final def hscannovalues(key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[Scan[Key]] =
     Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: "NOVALUES" *: EmptyTuple)
       .as[ScanOf[Arr.Of[Bulk]], Scan[Key]]
 
@@ -563,7 +565,7 @@ trait HashSetExKeyConditionP extends Features {
 
 /** HINCRBYFLOAT as Dragonfly replies under RESP3, with a double, where the others reply with text */
 trait HashIncrByFloatDragonflyP extends HashBaseP {
-  override def hincrby(key: Key, field: Key, increment: NonZeroDouble): Single[Double] =
+  override def hincrby(key: Key, field: Key, increment: FiniteDouble): Single[Double] =
     Protocol("HINCRBYFLOAT", key *: field *: increment *: EmptyTuple).as[Bulk, Double].whenRESP3[Dbl]
 }
 

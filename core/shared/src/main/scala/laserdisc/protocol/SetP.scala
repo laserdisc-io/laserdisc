@@ -115,13 +115,13 @@ trait SetBaseP extends Features {
   final def srem[A: Show](key: Key, members: OneOrMore[A]): Single[NonNegInt] =
     Protocol("SREM", key *: members.value *: EmptyTuple).as[Num, NonNegInt]
 
-  final def sscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong): Single[Scan[A]] =
+  final def sscan[A: Read[Bulk, _]](key: Key, cursor: Cursor): Single[Scan[A]] =
     Protocol("SSCAN", key *: cursor *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
-  final def sscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, pattern: GlobPattern): Single[Scan[A]] =
+  final def sscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern): Single[Scan[A]] =
     Protocol("SSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
-  final def sscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, count: PosInt): Single[Scan[A]] =
+  final def sscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, count: PosInt): Single[Scan[A]] =
     Protocol("SSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
-  final def sscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, pattern: GlobPattern, count: PosInt): Single[Scan[A]] =
+  final def sscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[Scan[A]] =
     Protocol("SSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
 
   /** SSCAN from cursor 0 until the server is done, as a [[Loop]]. A member may come more than once */

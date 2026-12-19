@@ -110,11 +110,18 @@ object RedisChannel {
     }
 
     // what comes together, as a batch's commands, is written at once
-    def write[F[_]: MonadThrow](socketWrite: Chunk[Byte] => F[Unit])(resps: Chunk[RESP])(implicit logSelector: LogSelector[F]): F[Unit] = {
-      val written = RESPWriter(resps.iterator)
+    def write[F[_]: MonadThrow](socketWrite: Chunk[Byte] => F[Unit])(resps: Chunk[RESP])(implicit logSelector: LogSelector[F]): F[Unit] =
+      writeInPieces(socketWrite, RESPWriter.PieceSize)(resps)
+
+    // in as many writes as there are pieces, as an array holds about 2 GiB at most
+    def writeInPieces[F[_]: MonadThrow](socketWrite: Chunk[Byte] => F[Unit], pieceSize: Int)(resps: Chunk[RESP])(
+        implicit logSelector: LogSelector[F]
+    ): F[Unit] =
       resps.traverse_(resp => logSelector.log.trace(s"sending ${command(resp)}")) >>
-        socketWrite(Chunk.array(written.array, 0, written.length))
-    }
+        MonadThrow[F].unit.map(_ => RESPWriter(resps.iterator, pieceSize)).flatMap { written =>
+          written.full.traverse_ { case (array, length) => socketWrite(Chunk.array(array, 0, length)) } >>
+            socketWrite(Chunk.array(written.array, 0, written.length))
+        }
 
     def send[F[_]: MonadThrow](socketWrite: Chunk[Byte] => F[Unit])(
         implicit logSelector: LogSelector[F]

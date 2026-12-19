@@ -585,13 +585,13 @@ trait SortedSetBaseP extends Features {
   final def zrevrank(key: Key, member: Key): Single[Option[NonNegInt]] =
     Protocol("ZREVRANK", key *: member *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegInt]].whenRESP3[OrNull[Num]]
 
-  final def zscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong): Single[Scan[(A, Double)]] =
+  final def zscan[A: Read[Bulk, _]](key: Key, cursor: Cursor): Single[Scan[(A, Double)]] =
     Protocol("ZSCAN", key *: cursor *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[(A, Double)]]
-  final def zscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, pattern: GlobPattern): Single[Scan[(A, Double)]] =
+  final def zscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern): Single[Scan[(A, Double)]] =
     Protocol("ZSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[(A, Double)]]
-  final def zscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, count: PosInt): Single[Scan[(A, Double)]] =
+  final def zscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, count: PosInt): Single[Scan[(A, Double)]] =
     Protocol("ZSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[(A, Double)]]
-  final def zscan[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, pattern: GlobPattern, count: PosInt): Single[Scan[(A, Double)]] =
+  final def zscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[Scan[(A, Double)]] =
     Protocol("ZSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple)
       .as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[(A, Double)]]
 
@@ -731,13 +731,13 @@ trait SortedSetRankWithScoreP extends Features {
 trait SortedSetScanNoScoresP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("ZSCAN: NOSCORES")
 
-  final def zscannoscores[A: Read[Bulk, _]](key: Key, cursor: NonNegLong): Single[Scan[A]] =
+  final def zscannoscores[A: Read[Bulk, _]](key: Key, cursor: Cursor): Single[Scan[A]] =
     Protocol("ZSCAN", key *: cursor *: "NOSCORES" *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
-  final def zscannoscores[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, pattern: GlobPattern): Single[Scan[A]] =
+  final def zscannoscores[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern): Single[Scan[A]] =
     Protocol("ZSCAN", key *: cursor *: "MATCH" *: pattern *: "NOSCORES" *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
-  final def zscannoscores[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, count: PosInt): Single[Scan[A]] =
+  final def zscannoscores[A: Read[Bulk, _]](key: Key, cursor: Cursor, count: PosInt): Single[Scan[A]] =
     Protocol("ZSCAN", key *: cursor *: "COUNT" *: count *: "NOSCORES" *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
-  final def zscannoscores[A: Read[Bulk, _]](key: Key, cursor: NonNegLong, pattern: GlobPattern, count: PosInt): Single[Scan[A]] =
+  final def zscannoscores[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[Scan[A]] =
     Protocol("ZSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: "NOSCORES" *: EmptyTuple).as[ScanOf[Arr.Of[Bulk]], Scan[A]]
 
   /** ZSCAN with NOSCORES from cursor 0 until the server is done, as a [[Loop]]. A member may come more than once */

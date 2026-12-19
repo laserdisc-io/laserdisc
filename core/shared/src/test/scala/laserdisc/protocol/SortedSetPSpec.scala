@@ -385,9 +385,9 @@ final class SortedSetPSpec extends BaseSpec with SortedSetP with BSortedSetP {
   }
 
   test("The SortedSet protocol using zscan sends each of its options, and reads members with their scores") {
-    val (k, c, g, n) = (Key("k"), NonNegLong(5L), GlobPattern("a*"), PosInt(2))
+    val (k, c, g, n) = (Key("k"), cursor(5L), GlobPattern("a*"), PosInt(2))
     val reply        = Arr(Bulk("0"), Arr(Bulk("a"), Bulk("1.5")))
-    val scan         = Scan(NonNegLong(0L), Some(Seq("a" -> 1.5d)))
+    val scan         = Scan(Cursor.start, Some(Seq("a" -> 1.5d)))
 
     assertEquals(zscan[String](k, c).encode, bulks("ZSCAN", "k", "5"))
     assertEquals(zscan[String](k, c, g).encode, bulks("ZSCAN", "k", "5", "MATCH", "a*"))
@@ -398,9 +398,9 @@ final class SortedSetPSpec extends BaseSpec with SortedSetP with BSortedSetP {
   }
 
   test("The SortedSet protocol using zscannoscores sends each of its options, and reads only members") {
-    val (k, c, g, n) = (Key("k"), NonNegLong(5L), GlobPattern("a*"), PosInt(2))
+    val (k, c, g, n) = (Key("k"), cursor(5L), GlobPattern("a*"), PosInt(2))
     val reply        = Arr(Bulk("0"), Arr(Bulk("a")))
-    val scan         = Scan(NonNegLong(0L), Some(Seq("a")))
+    val scan         = Scan(Cursor.start, Some(Seq("a")))
 
     assertEquals(zscannoscores[String](k, c).encode, bulks("ZSCAN", "k", "5", "NOSCORES"))
     assertEquals(zscannoscores[String](k, c, g).encode, bulks("ZSCAN", "k", "5", "MATCH", "a*", "NOSCORES"))

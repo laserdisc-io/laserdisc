@@ -541,24 +541,24 @@ trait StringAlgoP extends Features {
     super.supported ++ List("STRALGO: IDX KEYS LCS LEN MINMATCHLEN STRINGS WITHMATCHLEN")
 
   /** The longest common substring of the two values */
-  final def stralgolcs[A: Read[Bulk, _]](input: StrAlgoInput): Single[A] =
-    Protocol("STRALGO", "LCS" *: input.params *: EmptyTuple).as[Bulk, A]
+  final def stralgolcs[A: Read[Bulk, _]](input: StrAlgoInput): SingleRO[A] =
+    Protocol("STRALGO", "LCS" *: input.params *: EmptyTuple).asReadOnly[Bulk, A]
 
   /** The length of the longest common substring of the two values */
-  final def stralgolcslen(input: StrAlgoInput): Single[NonNegInt] =
-    Protocol("STRALGO", "LCS" *: input.params *: "LEN" *: EmptyTuple).as[Num, NonNegInt]
+  final def stralgolcslen(input: StrAlgoInput): SingleRO[NonNegInt] =
+    Protocol("STRALGO", "LCS" *: input.params *: "LEN" *: EmptyTuple).asReadOnly[Num, NonNegInt]
 
   /** Where the matches are in each value, with their lengths */
-  final def stralgolcsidx(input: StrAlgoInput): Single[LcsMatches] =
+  final def stralgolcsidx(input: StrAlgoInput): SingleRO[LcsMatches] =
     Protocol("STRALGO", "LCS" *: input.params *: List("IDX", "WITHMATCHLEN") *: EmptyTuple)
-      .as(using RESPRead.instance(StringP.lcsMatches))
+      .asReadOnly(using RESPRead.instance(StringP.lcsMatches))
       .whenRESP3(using RESPRead.instance(StringP.lcsMatches.resp3))
-  final def stralgolcsidx(input: StrAlgoInput, minMatchLength: PosInt): Single[LcsMatches] =
+  final def stralgolcsidx(input: StrAlgoInput, minMatchLength: PosInt): SingleRO[LcsMatches] =
     Protocol(
       "STRALGO",
       "LCS" *: input.params *: List("IDX", "MINMATCHLEN", Show[PosInt].show(minMatchLength), "WITHMATCHLEN") *: EmptyTuple
     )
-      .as(using RESPRead.instance(StringP.lcsMatches))
+      .asReadOnly(using RESPRead.instance(StringP.lcsMatches))
       .whenRESP3(using RESPRead.instance(StringP.lcsMatches.resp3))
 }
 

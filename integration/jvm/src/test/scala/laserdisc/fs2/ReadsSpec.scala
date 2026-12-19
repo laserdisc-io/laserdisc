@@ -46,6 +46,9 @@ abstract class ReadsSpec(p: Port, server: String, version: Features) extends Las
     "typeof"          -> "type",
     "lcsidx"          -> "lcs",
     "lcslen"          -> "lcs",
+    "stralgolcs"      -> "stralgo",
+    "stralgolcslen"   -> "stralgo",
+    "stralgolcsidx"   -> "stralgo",
     "xinfostreamfull" -> "xinfostream",
     "rogeoradius"     -> "georadiusro",
     "evalroargs"      -> "evalro",
@@ -57,7 +60,7 @@ abstract class ReadsSpec(p: Port, server: String, version: Features) extends Las
   private val builtBy: Map[String, String] = Map("georadiusbymemberro" -> "georadiusro")
 
   // the server's commands flagged readonly that have keys, subcommands as OBJECT ENCODING, by name, and those it flags readonly without
-  // listing their subcommands, as Dragonfly does MEMORY and XINFO
+  // listing their subcommands, as Redis 6.2 does OBJECT and XINFO, and Dragonfly MEMORY and XINFO
   private lazy val (serverReads: Set[String], readGroups: Set[String]) = {
     def strings(resp: RESP): List[String] = resp match {
       case Arr(all)  => all.collect { case Str(s) => s; case Bulk(s) => s }
@@ -73,8 +76,8 @@ abstract class ReadsSpec(p: Port, server: String, version: Features) extends Las
       case _ => Nil
     }
     def groups(entry: RESP): List[String] = entry match {
-      case Arr(name :: _ :: flags :: Num(0L) :: rest) if readonly(flags) && rest.drop(5).isEmpty => strings(Arr(name :: Nil)).map(named)
-      case _                                                                                     => Nil
+      case Arr(name :: _ :: flags :: _ :: rest) if readonly(flags) && rest.drop(5).isEmpty => strings(Arr(name :: Nil)).map(named)
+      case _                                                                               => Nil
     }
     client.send(Protocol("COMMAND", EmptyTuple).as(using protocol.RESPRead.raw)).unsafeRunSync()(using runtime) match {
       case Right(Arr(all)) => (all.flatMap(reads).toSet, all.flatMap(groups).toSet)
@@ -84,10 +87,11 @@ abstract class ReadsSpec(p: Port, server: String, version: Features) extends Las
 
   // a read, as the server flags it, or a subcommand of one it flags without listing them
   private def readByServer(name: String): Boolean =
-    serverReads(name) || readGroups.exists(group => name.startsWith(group) && name != group && supported(name))
+    serverReads(name) || (subcommands(name) && readGroups.exists(group => name.startsWith(group) && name != group))
 
-  // the commands of the import, by name
-  private val supported: Set[String] = version.supported.map(s => named(s.takeWhile(_ != ':'))).toSet
+  // the commands of the import, by name, and those of them that are subcommands, as OBJECT ENCODING
+  private val supported: Set[String]   = version.supported.map(s => named(s.takeWhile(_ != ':'))).toSet
+  private val subcommands: Set[String] = version.supported.map(_.takeWhile(_ != ':')).filter(_.contains(' ')).map(named).toSet
 
   private def commands(m: Method): Boolean = classOf[Protocol.Single[?]].isAssignableFrom(m.getReturnType)
   private def isRead(m: Method): Boolean   = classOf[Protocol.SingleRO[?]].isAssignableFrom(m.getReturnType)

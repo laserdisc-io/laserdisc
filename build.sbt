@@ -261,7 +261,8 @@ ThisBuild / githubWorkflowAddedJobs ++= List(
 // publishing waits for every check, through the job that gathers them, not only for the build
 ThisBuild / githubWorkflowPublishNeeds := Seq("ci-passed")
 
-ThisBuild / tlSitePublishBranch := Some("master")
+// no branch publishes the site, so each release's tag does: it shows the version on Maven Central and only what that version has
+ThisBuild / tlSitePublishBranch := None
 
 ThisBuild / mergifyLabelPaths    := Map.empty
 ThisBuild / mergifyStewardConfig := Some(MergifyStewardConfig(action = MergifyAction.Merge(Some("squash"))))

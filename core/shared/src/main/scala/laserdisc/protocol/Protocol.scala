@@ -92,7 +92,8 @@ object Protocol {
     override private[laserdisc] final def decodeReplies(replies: Seq[RESP], version: RESPVersion): Maybe[A] =
       decode(replies.head, version)
 
-    // a command the server refused to queue, as one whose slot moved, says more than EXEC's refusal
+    // a command the server refused to queue, as one whose slot moved, says more than EXEC's refusal. The server can queue `before` and
+    // refuse it only once EXEC runs it, as CLIENT CACHING without tracking: its result is read first, and its refusal is the result
     override private[laserdisc] final def inTransactionAfter(before: Single[Any]): Option[Multi[A]] =
       Some(new Multi[A] {
         override type Needs = self.Needs
@@ -104,9 +105,9 @@ object Protocol {
           replies.init
             .collectFirst { case err: Err => err }
             .fold[Maybe[A]](replies.last match {
-              case Arr(_ :: reply :: Nil) => self.decode(reply, version)
-              case err: Err               => Left(err)
-              case other                  => Left(RESPDecErr(s"Expected the results of 2 commands but got: ${RESPDecErr.shown(other)}"))
+              case Arr(first :: reply :: Nil) => before.decode(first, version).flatMap(_ => self.decode(reply, version))
+              case err: Err                   => Left(err)
+              case other                      => Left(RESPDecErr(s"Expected the results of 2 commands but got: ${RESPDecErr.shown(other)}"))
             })(Left(_))
       })
 

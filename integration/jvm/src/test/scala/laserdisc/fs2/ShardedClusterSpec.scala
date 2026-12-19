@@ -277,6 +277,28 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     }
   }
 
+  test("a key read with tracking opted in, sent on with ASK to a primary not tracking, fails with its refusal of CLIENT CACHING") {
+    ready
+    val from                                           = idOf(ports(0))
+    val to                                             = idOf(ports(1))
+    def setslot(port: Port, step: Protocol.Single[OK]) = assertEquals(at(port)(step), Right(OK))
+    send(del("b"))
+    // b's slot, 3300, moving from the first primary to the second, whose connection doesn't track
+    setslot(ports(1), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.importing, from))
+    setslot(ports(0), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.migrating, to))
+    val read = RedisClient
+      .resp3[IO]
+      .to("127.0.0.1", p)
+      .use { own =>
+        own.send(server.client.tracking(server.servertypes.trackingOptions.here.optin)).flatMap(IO.fromEither) >>
+          own.node(RedisAddress("127.0.0.1", ports(1))).send(server.client.trackingoff).flatMap(IO.fromEither) >>
+          own.send(get[String]("b").cached)
+      }
+      .unsafeRunSync()(using runtime)
+    ports.take(2).foreach(port => setslot(port, cluster.setslot(Slot(3300))))
+    assert(read.left.exists(_.getMessage.contains("CLIENT CACHING")), s"$read")
+  }
+
   test("keys read across slots with tracking opted in are tracked on the primary of each slot") {
     ready
     val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>

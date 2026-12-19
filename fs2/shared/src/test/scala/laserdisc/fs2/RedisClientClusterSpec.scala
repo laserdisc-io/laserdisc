@@ -648,6 +648,19 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("after an ASK, a cached command fails with CLIENT CACHING's refusal, which comes only once EXEC runs it, not with the read") {
+    val refusing: List[String] => IO[String] = {
+      case List("EXEC") => IO.pure(s"*2\r\n-ERR CLIENT CACHING can be called only when the client is in tracking mode\r\n${bulk("first")}")
+      case other        => transacting(other)
+    }
+    cluster((_, _, _) => refusing, (a, _, _) => askingFoo(a)).use { case (port, _, _) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(_.send(get[String]("foo").cached))
+        .map(got => assert(got.left.exists(_.getMessage.contains("CLIENT CACHING")), s"$got"))
+    }
+  }
+
   test("after an ASK, with keys watched, a cached command fails with the ASK, as a transaction would end the watch") {
     cluster((_, _, _) => transacting, (a, _, _) => askingFoo(a)).use { case (port, gotA, _) =>
       RedisClient[IO]

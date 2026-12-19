@@ -192,6 +192,19 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
     )
   }
 
+  test("A cached command sent in a transaction fails with CLIENT CACHING's refusal, which comes only once EXEC runs it") {
+    import laserdisc.redis_6_2.CachedOps
+    val queued  = Seq(Str("OK"), Str("QUEUED"), Str("QUEUED"))
+    val refusal = Err("ERR CLIENT CACHING can be called only when the client is in tracking mode with OPTIN or OPTOUT mode enabled")
+    List(redis_6_2.get[String](Key("a")).cached, redis_6_2.get[String](Key("a")).notCached).foreach { cached =>
+      val inTransaction = cached.cachedInTransaction.getOrElse(fail("not in a transaction"))
+      assertEquals(inTransaction.decodeReplies(queued :+ Arr(Str("OK"), Bulk("v"))), Some("v"))
+      assertLeftEquals(inTransaction.decodeReplies(queued :+ Arr(refusal, Bulk("v"))), refusal)
+      assertLeftEquals(inTransaction.decodeReplies(queued :+ Arr(Str("OK"), Err("WRONGTYPE no"))), Err("WRONGTYPE no"))
+      assertLeftEquals(inTransaction.decodeReplies(queued :+ Arr(refusal, Err("WRONGTYPE no"))), refusal)
+    }
+  }
+
   test("CLIENT TRACKING sends its options, and CLIENT TRACKINGINFO and GETREDIR read where the notices go") {
     val c  = redis_6_2.client
     val o  = redis_6_2.servertypes.trackingOptions

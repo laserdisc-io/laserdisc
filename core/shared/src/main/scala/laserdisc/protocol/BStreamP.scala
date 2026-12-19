@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 /** XREAD and XREADGROUP that wait, up to `blockMilliseconds`, for entries to read. While they wait, the connection is held: commands sent
   * after them on the same client get their replies only once they return. The client adds the wait to the send's timeout
@@ -39,20 +39,20 @@ trait BStreamBaseP extends Features {
   final def xread[A: Read[Bulk, _]](
       streams: OneOrMore[(Key, From)],
       blockMilliseconds: PosLong
-  ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
+  ): SingleRO[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREAD", "BLOCK" :: Show[PosLong].show(blockMilliseconds) :: streamsParams(streams)(_.param))
-      .as(using entries[A])
+      .asReadOnly(using entries[A])
       .whenRESP3(using StreamP.maybeStreamsRESP3[A])
   final def xread[A: Read[Bulk, _]](
       streams: OneOrMore[(Key, From)],
       blockMilliseconds: PosLong,
       count: PosLong
-  ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
+  ): SingleRO[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol(
       "XREAD",
       "COUNT" :: Show[PosLong].show(count) :: "BLOCK" :: Show[PosLong].show(blockMilliseconds) :: streamsParams(streams)(_.param)
     )
-      .as(using entries[A])
+      .asReadOnly(using entries[A])
       .whenRESP3(using StreamP.maybeStreamsRESP3[A])
 
   private final def group(group: Key, consumer: Key): List[String] = List("GROUP", group.value, consumer.value)
@@ -260,18 +260,18 @@ trait BStreamReadLimitsP extends Features {
       streams: OneOrMore[(Key, From)],
       blockMilliseconds: PosLong,
       limits: ReadLimits
-  ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
+  ): SingleRO[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREAD", limits.params ++ blockParams(blockMilliseconds) ++ streamsParams(streams)(_.param))
-      .as(using maybeStreams[A])
+      .asReadOnly(using maybeStreams[A])
       .whenRESP3(using StreamP.maybeStreamsRESP3[A])
   final def xread[A: Read[Bulk, _]](
       streams: OneOrMore[(Key, From)],
       blockMilliseconds: PosLong,
       count: PosLong,
       limits: ReadLimits
-  ): Single[Option[Seq[KV[Seq[Entry[A]]]]]] =
+  ): SingleRO[Option[Seq[KV[Seq[Entry[A]]]]]] =
     Protocol("XREAD", limits.withCount(count) ++ blockParams(blockMilliseconds) ++ streamsParams(streams)(_.param))
-      .as(using maybeStreams[A])
+      .asReadOnly(using maybeStreams[A])
       .whenRESP3(using StreamP.maybeStreamsRESP3[A])
 
   private final def group(group: Key, consumer: Key): List[String] = List("GROUP", group.value, consumer.value)

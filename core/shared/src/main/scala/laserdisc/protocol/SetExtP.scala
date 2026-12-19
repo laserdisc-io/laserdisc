@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 trait SetExtP { this: SetBaseP =>
 
@@ -32,7 +32,7 @@ trait SetExtP { this: SetBaseP =>
     sadd(key, OneOrMore.unsafeFrom(member :: members.toList))
 
   //SDIFF
-  final def sdiff[A: Read[Bulk, _]](key1: Key, key2: Key, keys: Key*): Single[Seq[A]] =
+  final def sdiff[A: Read[Bulk, _]](key1: Key, key2: Key, keys: Key*): SingleRO[Seq[A]] =
     sdiff[A](TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: keys.toList))
 
   //SDIFFSTORE
@@ -78,7 +78,7 @@ trait SetExtP { this: SetBaseP =>
     sdiffstore(TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: key3 :: key4 :: key5 :: key6 :: key7 :: key8 :: key9 :: key10 :: key11 :: key12 :: key13 :: key14 :: key15 :: key16 :: key17 :: key18 :: key19 :: key20 :: key21 :: Nil), destinationKey)
 
   //SINTER
-  final def sinter[A: Read[Bulk, _]](key1: Key, key2: Key, keys: Key*): Single[Seq[A]] =
+  final def sinter[A: Read[Bulk, _]](key1: Key, key2: Key, keys: Key*): SingleRO[Seq[A]] =
     sinter[A](TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: keys.toList))
 
   //SINTERSTORE
@@ -128,7 +128,7 @@ trait SetExtP { this: SetBaseP =>
     srem(key, OneOrMore.unsafeFrom(member :: members.toList))
 
   //SUNION
-  final def sunion[A: Read[Bulk, _]](key1: Key, key2: Key, keys: Key*): Single[Seq[A]] =
+  final def sunion[A: Read[Bulk, _]](key1: Key, key2: Key, keys: Key*): SingleRO[Seq[A]] =
     sunion[A](TwoOrMoreKeys.unsafeFrom(key1 :: key2 :: keys.toList))
 
   //SUNIONSTORE

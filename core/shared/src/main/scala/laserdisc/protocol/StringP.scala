@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 object StringP {
   sealed trait Bit
@@ -346,23 +346,23 @@ trait StringBaseP extends Features {
 
   final def append[A: Show](key: Key, value: A): Single[NonNegInt] = Protocol("APPEND", key *: value *: EmptyTuple).as[Num, NonNegInt]
 
-  final def bitcount(key: Key): Single[NonNegLong]                           = Protocol("BITCOUNT", key).as[Num, NonNegLong]
-  final def bitcount(key: Key, start: Index, end: Index): Single[NonNegLong] =
-    Protocol("BITCOUNT", key *: start *: end *: EmptyTuple).as[Num, NonNegLong]
+  final def bitcount(key: Key): SingleRO[NonNegLong]                           = Protocol("BITCOUNT", key).asReadOnly[Num, NonNegLong]
+  final def bitcount(key: Key, start: Index, end: Index): SingleRO[NonNegLong] =
+    Protocol("BITCOUNT", key *: start *: end *: EmptyTuple).asReadOnly[Num, NonNegLong]
 
   final def bitfield(key: Key, steps: BitField): Single[Seq[Option[Long]]] =
     Protocol("BITFIELD", key *: steps.params *: EmptyTuple)
       .as(using RESPRead.instance(StringP.bitFieldResults))
       .whenRESP3(using RESPRead.instance(StringP.bitFieldResultsRESP3))
 
-  final def bitfieldro(key: Key, gets: OneOrMore[(BitField.Encoding, BitField.Offset)]): Single[Seq[Long]] =
+  final def bitfieldro(key: Key, gets: OneOrMore[(BitField.Encoding, BitField.Offset)]): SingleRO[Seq[Long]] =
     Protocol("BITFIELD_RO", key *: gets.value.flatMap { case (e, o) => List("GET", e.param, o.param) } *: EmptyTuple)
-      .as[Arr.Of[Num], Seq[Long]]
+      .asReadOnly[Arr.Of[Num], Seq[Long]]
   final def bitfieldro(
       key: Key,
       get: (BitField.Encoding, BitField.Offset),
       gets: (BitField.Encoding, BitField.Offset)*
-  ): Single[Seq[Long]] =
+  ): SingleRO[Seq[Long]] =
     bitfieldro(key, OneOrMore.unsafeFrom(get :: gets.toList))
 
   final def bitop(bitwise: Bitwise, keys: TwoOrMoreKeys, destinationKey: Key): Single[NonNegInt] =
@@ -371,24 +371,26 @@ trait StringBaseP extends Features {
   final def bitopnot(key: Key, destinationKey: Key): Single[NonNegInt] =
     Protocol("BITOP", "NOT" :: destinationKey.value :: key.value :: Nil).as[Num, NonNegInt]
 
-  final def bitpos(key: Key, bit: Bit): Single[Option[NonNegLong]] = Protocol("BITPOS", key *: bit *: EmptyTuple).as(using minusOneIsNone)
-  final def bitpos(key: Key, bit: Bit, start: Index): Single[Option[NonNegLong]] =
-    Protocol("BITPOS", key *: bit *: start *: EmptyTuple).as(using minusOneIsNone)
-  final def bitpos(key: Key, bit: Bit, start: Index, end: Index): Single[Option[NonNegLong]] =
-    Protocol("BITPOS", key *: bit *: start *: end *: EmptyTuple).as(using minusOneIsNone)
+  final def bitpos(key: Key, bit: Bit): SingleRO[Option[NonNegLong]] =
+    Protocol("BITPOS", key *: bit *: EmptyTuple).asReadOnly(using minusOneIsNone)
+  final def bitpos(key: Key, bit: Bit, start: Index): SingleRO[Option[NonNegLong]] =
+    Protocol("BITPOS", key *: bit *: start *: EmptyTuple).asReadOnly(using minusOneIsNone)
+  final def bitpos(key: Key, bit: Bit, start: Index, end: Index): SingleRO[Option[NonNegLong]] =
+    Protocol("BITPOS", key *: bit *: start *: end *: EmptyTuple).asReadOnly(using minusOneIsNone)
 
   final def decr[A: Read[Num, _]](key: Key): Single[A] = Protocol("DECR", key).as[Num, A]
 
   final def decrby[A: Read[Num, _]](key: Key, decrement: Decrement): Single[A] =
     Protocol("DECRBY", key *: decrement *: EmptyTuple).as[Num, A]
 
-  final def get[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
-    Protocol("GET", key).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
+  final def get[A: Read[Bulk, _]](key: Key): SingleRO[Option[A]] =
+    Protocol("GET", key).asReadOnly[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
-  final def getbit(key: Key, offset: StringLength): Single[Bit] = Protocol("GETBIT", key *: offset *: EmptyTuple).as[Num, Bit]
+  final def getbit(key: Key, offset: StringLength): SingleRO[Bit] =
+    Protocol("GETBIT", key *: offset *: EmptyTuple).asReadOnly[Num, Bit]
 
-  final def getrange[A: Read[Bulk, _]](key: Key, start: Index, end: Index): Single[A] =
-    Protocol("GETRANGE", key *: start *: end *: EmptyTuple).as[Bulk, A]
+  final def getrange[A: Read[Bulk, _]](key: Key, start: Index, end: Index): SingleRO[A] =
+    Protocol("GETRANGE", key *: start *: end *: EmptyTuple).asReadOnly[Bulk, A]
 
   final def getdel[A: Read[Bulk, _]](key: Key): Single[Option[A]] =
     Protocol("GETDEL", key).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
@@ -413,8 +415,8 @@ trait StringBaseP extends Features {
   /** The values of the keys, as a tuple of as many (a missing key is `None` where the tuple has an `Option`, and an error anywhere else),
     * or as a `Seq` of `Option`s
     */
-  final def mget[A: Read[Arr.Of[OrNullBulk[Bulk]], _]: Read[Arr.Of[OrNull[Bulk]], _]](keys: OneOrMoreKeys): Single.Splittable[A] =
-    Protocol("MGET", keys.value).as[Arr.Of[OrNullBulk[Bulk]], A].whenRESP3[Arr.Of[OrNull[Bulk]]].splitting(1, Single.Join.InOrder)
+  final def mget[A: Read[Arr.Of[OrNullBulk[Bulk]], _]: Read[Arr.Of[OrNull[Bulk]], _]](keys: OneOrMoreKeys): SingleRO.Splittable[A] =
+    Protocol("MGET", keys.value).asReadOnly[Arr.Of[OrNullBulk[Bulk]], A].whenRESP3[Arr.Of[OrNull[Bulk]]].splitting(1, Single.Join.InOrder)
 
   final def mset[L <: NonEmptyTuple: RESPParamWrite: LUBConstraint[_, (Key, ?)]](l: L): Single.Splittable[OK] =
     Protocol("MSET", l).as[Str, OK].splitting(2, Single.Join.AllOK)
@@ -466,11 +468,11 @@ trait StringBaseP extends Features {
   final def setrange[A: Show](key: Key, offset: RangeOffset, value: A): Single[NonNegInt] =
     Protocol("SETRANGE", key *: offset *: value *: EmptyTuple).as[Num, NonNegInt]
 
-  final def strlen(key: Key): Single[NonNegInt] = Protocol("STRLEN", key *: EmptyTuple).as[Num, NonNegInt]
+  final def strlen(key: Key): SingleRO[NonNegInt] = Protocol("STRLEN", key *: EmptyTuple).asReadOnly[Num, NonNegInt]
 
   /** The older name of GETRANGE, which servers still have */
-  final def substr[A: Read[Bulk, _]](key: Key, start: Index, end: Index): Single[A] =
-    Protocol("SUBSTR", key *: start *: end *: EmptyTuple).as[Bulk, A]
+  final def substr[A: Read[Bulk, _]](key: Key, start: Index, end: Index): SingleRO[A] =
+    Protocol("SUBSTR", key *: start *: end *: EmptyTuple).asReadOnly[Bulk, A]
 }
 
 /** Redis 7.0 allowed NX and XX with GET */
@@ -523,11 +525,12 @@ trait StringBitUnitP extends Features {
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("BITCOUNT: BIT BYTE", "BITPOS: BIT BYTE")
 
-  final def bitcount(key: Key, start: Index, end: Index, unit: BitUnit): Single[NonNegLong] =
-    Protocol("BITCOUNT", key *: start *: end *: unit *: EmptyTuple).as[Num, NonNegLong]
+  final def bitcount(key: Key, start: Index, end: Index, unit: BitUnit): SingleRO[NonNegLong] =
+    Protocol("BITCOUNT", key *: start *: end *: unit *: EmptyTuple).asReadOnly[Num, NonNegLong]
 
-  final def bitpos(key: Key, bit: Bit, start: Index, end: Index, unit: BitUnit): Single[Option[NonNegLong]] =
-    Protocol("BITPOS", key *: bit *: start *: end *: unit *: EmptyTuple).as(using RESPRead.instance(Read.numMinusOneIsNone[NonNegLong]))
+  final def bitpos(key: Key, bit: Bit, start: Index, end: Index, unit: BitUnit): SingleRO[Option[NonNegLong]] =
+    Protocol("BITPOS", key *: bit *: start *: end *: unit *: EmptyTuple)
+      .asReadOnly(using RESPRead.instance(Read.numMinusOneIsNone[NonNegLong]))
 }
 
 /** STRALGO LCS: Redis 6.2 and KeyDB. Redis 7.0 replaced it with LCS */
@@ -566,20 +569,20 @@ trait StringLcsP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("LCS: IDX LEN MINMATCHLEN WITHMATCHLEN")
 
   /** The longest common substring of the values at the two keys */
-  final def lcs[A: Read[Bulk, _]](key1: Key, key2: Key): Single[A] = Protocol("LCS", key1 :: key2 :: Nil).as[Bulk, A]
+  final def lcs[A: Read[Bulk, _]](key1: Key, key2: Key): SingleRO[A] = Protocol("LCS", key1 :: key2 :: Nil).asReadOnly[Bulk, A]
 
   /** The length of the longest common substring of the values at the two keys */
-  final def lcslen(key1: Key, key2: Key): Single[NonNegInt] =
-    Protocol("LCS", key1.value :: key2.value :: "LEN" :: Nil).as[Num, NonNegInt]
+  final def lcslen(key1: Key, key2: Key): SingleRO[NonNegInt] =
+    Protocol("LCS", key1.value :: key2.value :: "LEN" :: Nil).asReadOnly[Num, NonNegInt]
 
   /** Where the matches are in each value, with their lengths */
-  final def lcsidx(key1: Key, key2: Key): Single[LcsMatches] =
+  final def lcsidx(key1: Key, key2: Key): SingleRO[LcsMatches] =
     Protocol("LCS", key1.value :: key2.value :: "IDX" :: "WITHMATCHLEN" :: Nil)
-      .as(using RESPRead.instance(StringP.lcsMatches))
+      .asReadOnly(using RESPRead.instance(StringP.lcsMatches))
       .whenRESP3(using RESPRead.instance(StringP.lcsMatches.resp3))
-  final def lcsidx(key1: Key, key2: Key, minMatchLength: PosInt): Single[LcsMatches] =
+  final def lcsidx(key1: Key, key2: Key, minMatchLength: PosInt): SingleRO[LcsMatches] =
     Protocol("LCS", key1 *: key2 *: "IDX" *: "MINMATCHLEN" *: minMatchLength *: "WITHMATCHLEN" *: EmptyTuple)
-      .as(using RESPRead.instance(StringP.lcsMatches))
+      .asReadOnly(using RESPRead.instance(StringP.lcsMatches))
       .whenRESP3(using RESPRead.instance(StringP.lcsMatches.resp3))
 }
 
@@ -604,7 +607,8 @@ trait StringDigestAndDelExP extends Features {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("DELEX: IFDEQ IFDNE IFEQ IFNE", "DIGEST")
 
   /** A hash of the value at the key, which IFDEQ and IFDNE compare against */
-  final def digest(key: Key): Single[Option[String]] = Protocol("DIGEST", key).as[OrNullBulk[Bulk], Option[String]].whenRESP3[OrNull[Bulk]]
+  final def digest(key: Key): SingleRO[Option[String]] =
+    Protocol("DIGEST", key).asReadOnly[OrNullBulk[Bulk], Option[String]].whenRESP3[OrNull[Bulk]]
 
   /** Deletes the key, like DEL with one key, and replies whether it did */
   final def delex(key: Key): Single[Boolean]                   = Protocol("DELEX", key).as[Num, Boolean]

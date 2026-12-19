@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 /** The replies and options of the commands that inspect a server: SLOWLOG, LATENCY, MEMORY, COMMAND, MODULE, HOTKEYS and COMMANDLOG */
 object ServerInspection {
@@ -768,12 +768,14 @@ trait MemoryCoreCommands extends Features {
     .whenRESP3(using RESPRead.instance(ServerInspection.memoryStats.resp3))
 
   /** How many bytes the key and its value use, or `None` when it doesn't exist */
-  def usage(key: Key): Single[Option[NonNegLong]] =
-    Protocol("MEMORY", "USAGE" :: key.value :: Nil).as[OrNullBulk[Num], Option[NonNegLong]].whenRESP3[OrNull[Num]]
+  def usage(key: Key): SingleRO[Option[NonNegLong]] =
+    Protocol("MEMORY", "USAGE" :: key.value :: Nil).asReadOnly[OrNullBulk[Num], Option[NonNegLong]].whenRESP3[OrNull[Num]]
 
   /** Like `usage`, estimating a collection from `samples` of its elements, or from all of them when 0 */
-  def usage(key: Key, samples: NonNegInt): Single[Option[NonNegLong]] =
-    Protocol("MEMORY", "USAGE" *: key *: "SAMPLES" *: samples *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegLong]].whenRESP3[OrNull[Num]]
+  def usage(key: Key, samples: NonNegInt): SingleRO[Option[NonNegLong]] =
+    Protocol("MEMORY", "USAGE" *: key *: "SAMPLES" *: samples *: EmptyTuple)
+      .asReadOnly[OrNullBulk[Num], Option[NonNegLong]]
+      .whenRESP3[OrNull[Num]]
 }
 
 /** MEMORY, under `memory`. Redis 6.2 */

@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 object ListP {
   sealed trait Position
@@ -155,14 +155,14 @@ trait ListBaseP extends Features {
   private final val minusOneIsNone = RESPRead.instance(Read.numMinusOneIsNone[NonNegInt])
   private final val zeroIsNone     = RESPRead.instance(Read.numZeroIsNone[PosInt])
 
-  final def lindex[A: Read[Bulk, _]](key: Key, index: Index): Single[Option[A]] =
-    Protocol("LINDEX", key *: index *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
+  final def lindex[A: Read[Bulk, _]](key: Key, index: Index): SingleRO[Option[A]] =
+    Protocol("LINDEX", key *: index *: EmptyTuple).asReadOnly[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
   /** The length of the list after the insert, 0 if there's no list, or None if the pivot isn't in it */
   final def linsert[A: Show](key: Key, position: ListPosition, pivot: A, value: A): Single[Option[NonNegInt]] =
     Protocol("LINSERT", key *: position *: pivot *: value *: EmptyTuple).as(using minusOneIsNone)
 
-  final def llen(key: Key): Single[NonNegInt] = Protocol("LLEN", key).as[Num, NonNegInt]
+  final def llen(key: Key): SingleRO[NonNegInt] = Protocol("LLEN", key).asReadOnly[Num, NonNegInt]
 
   final def lmove[A: Read[Bulk, _]](source: Key, destination: Key, from: ListSide, to: ListSide): Single[Option[A]] =
     Protocol("LMOVE", source *: destination *: from *: to *: EmptyTuple).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
@@ -172,15 +172,15 @@ trait ListBaseP extends Features {
   final def lpop[A: Read[Bulk, _]](key: Key, count: PosInt): Single[Option[Seq[A]]] =
     Protocol("LPOP", key *: count *: EmptyTuple).as(using popped[A]).whenRESP3(using poppedRESP3[A])
 
-  final def lpos[A: Show](key: Key, element: A): Single[Option[NonNegInt]] =
-    Protocol("LPOS", key *: element *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegInt]].whenRESP3[OrNull[Num]]
-  final def lpos[A: Show](key: Key, element: A, search: ListSearch): Single[Option[NonNegInt]] =
-    Protocol("LPOS", key *: element *: search.params *: EmptyTuple).as[OrNullBulk[Num], Option[NonNegInt]].whenRESP3[OrNull[Num]]
-  final def lpos[A: Show](key: Key, element: A, count: NonNegInt): Single[Seq[NonNegInt]] =
-    Protocol("LPOS", key *: element *: "COUNT" *: count *: EmptyTuple).as[Arr.Of[Num], Seq[NonNegInt]]
-  final def lpos[A: Show](key: Key, element: A, count: NonNegInt, search: ListSearch): Single[Seq[NonNegInt]] =
+  final def lpos[A: Show](key: Key, element: A): SingleRO[Option[NonNegInt]] =
+    Protocol("LPOS", key *: element *: EmptyTuple).asReadOnly[OrNullBulk[Num], Option[NonNegInt]].whenRESP3[OrNull[Num]]
+  final def lpos[A: Show](key: Key, element: A, search: ListSearch): SingleRO[Option[NonNegInt]] =
+    Protocol("LPOS", key *: element *: search.params *: EmptyTuple).asReadOnly[OrNullBulk[Num], Option[NonNegInt]].whenRESP3[OrNull[Num]]
+  final def lpos[A: Show](key: Key, element: A, count: NonNegInt): SingleRO[Seq[NonNegInt]] =
+    Protocol("LPOS", key *: element *: "COUNT" *: count *: EmptyTuple).asReadOnly[Arr.Of[Num], Seq[NonNegInt]]
+  final def lpos[A: Show](key: Key, element: A, count: NonNegInt, search: ListSearch): SingleRO[Seq[NonNegInt]] =
     Protocol("LPOS", key *: element *: "COUNT" *: count *: search.params *: EmptyTuple)
-      .as[Arr.Of[Num], Seq[NonNegInt]]
+      .asReadOnly[Arr.Of[Num], Seq[NonNegInt]]
 
   final def lpush[A: Show](key: Key, values: OneOrMore[A]): Single[PosInt] =
     Protocol("LPUSH", key *: values.value *: EmptyTuple).as[Num, PosInt]
@@ -192,8 +192,8 @@ trait ListBaseP extends Features {
   final def lpushx[A: Show](key: Key, value1: A, value2: A, values: A*): Single[Option[PosInt]] =
     lpushx(key, OneOrMore.unsafeFrom(value1 :: value2 :: values.toList))
 
-  final def lrange[A: Read[Bulk, _]](key: Key, start: Index, end: Index): Single[Seq[A]] =
-    Protocol("LRANGE", key *: start *: end *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
+  final def lrange[A: Read[Bulk, _]](key: Key, start: Index, end: Index): SingleRO[Seq[A]] =
+    Protocol("LRANGE", key *: start *: end *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[A]]
 
   final def lrem[A: Show](key: Key, count: Index, value: A): Single[NonNegInt] =
     Protocol("LREM", key *: count *: value *: EmptyTuple).as[Num, NonNegInt]

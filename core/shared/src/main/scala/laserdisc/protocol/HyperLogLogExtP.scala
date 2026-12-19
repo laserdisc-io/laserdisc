@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 trait HyperLogLogExtP { this: HyperLogLogBaseP =>
 
@@ -32,7 +32,7 @@ trait HyperLogLogExtP { this: HyperLogLogBaseP =>
     pfadd(key, OneOrMore.unsafeFrom(element :: elements.toList))
 
   //PFCOUNT
-  final def pfcount(key: Key, keys: Key*): Single[NonNegLong] =
+  final def pfcount(key: Key, keys: Key*): SingleRO[NonNegLong] =
     pfcount(OneOrMoreKeys.unsafeFrom(key :: keys.toList))
 
   //PFMERGE

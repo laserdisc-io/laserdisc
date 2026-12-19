@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 object ScriptingP {
 
@@ -293,22 +293,28 @@ trait ScriptingReadOnlyP extends ScriptingCoreP {
   override private[laserdisc] def supported: List[String] = super.supported ++ List("EVAL_RO", "EVALSHA_RO")
 
   /** EVAL of a script that only reads, which may run on a replica */
-  final def evalro[R, A](script: String)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] = run("EVAL_RO", script, Nil, Nil)(R)
-  final def evalro[R, A](script: String, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
-    run("EVAL_RO", script, keys.value, Nil)(R)
-  final def evalroargs[R, A](script: String, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
-    run("EVAL_RO", script, Nil, args.value)(R)
-  final def evalro[R, A](script: String, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
-    run("EVAL_RO", script, keys.value, args.value)(R)
+  final def evalro[R, A](script: String)(implicit R: RESPRead.Aux[R, A]): SingleRO.Both[A] =
+    run("EVAL_RO", script, Nil, Nil)(R).readOnly
+  final def evalro[R, A](script: String, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): SingleRO.Both[A] =
+    run("EVAL_RO", script, keys.value, Nil)(R).readOnly
+  final def evalroargs[R, A](script: String, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): SingleRO.Both[A] =
+    run("EVAL_RO", script, Nil, args.value)(R).readOnly
+  final def evalro[R, A](script: String, keys: OneOrMoreKeys, args: OneOrMore[Value])(
+      implicit R: RESPRead.Aux[R, A]
+  ): SingleRO.Both[A] =
+    run("EVAL_RO", script, keys.value, args.value)(R).readOnly
 
   /** EVALSHA of a script that only reads, which may run on a replica */
-  final def evalsharo[R, A](sha: Sha1)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] = run("EVALSHA_RO", sha.value, Nil, Nil)(R)
-  final def evalsharo[R, A](sha: Sha1, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
-    run("EVALSHA_RO", sha.value, keys.value, Nil)(R)
-  final def evalsharoargs[R, A](sha: Sha1, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
-    run("EVALSHA_RO", sha.value, Nil, args.value)(R)
-  final def evalsharo[R, A](sha: Sha1, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
-    run("EVALSHA_RO", sha.value, keys.value, args.value)(R)
+  final def evalsharo[R, A](sha: Sha1)(implicit R: RESPRead.Aux[R, A]): SingleRO.Both[A] =
+    run("EVALSHA_RO", sha.value, Nil, Nil)(R).readOnly
+  final def evalsharo[R, A](sha: Sha1, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): SingleRO.Both[A] =
+    run("EVALSHA_RO", sha.value, keys.value, Nil)(R).readOnly
+  final def evalsharoargs[R, A](sha: Sha1, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): SingleRO.Both[A] =
+    run("EVALSHA_RO", sha.value, Nil, args.value)(R).readOnly
+  final def evalsharo[R, A](sha: Sha1, keys: OneOrMoreKeys, args: OneOrMore[Value])(
+      implicit R: RESPRead.Aux[R, A]
+  ): SingleRO.Both[A] =
+    run("EVALSHA_RO", sha.value, keys.value, args.value)(R).readOnly
 }
 
 /** EVAL_RO, EVALSHA_RO, FCALL and FCALL_RO, and FUNCTION under `function`. Redis 7.0 */
@@ -327,13 +333,16 @@ trait ScriptingFunctionsP extends ScriptingBaseP with ScriptingReadOnlyP {
     run("FCALL", function.value, keys.value, args.value)(R)
 
   /** FCALL of a function flagged `no-writes`, which may run on a replica */
-  final def fcallro[R, A](function: Key)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] = run("FCALL_RO", function.value, Nil, Nil)(R)
-  final def fcallro[R, A](function: Key, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
-    run("FCALL_RO", function.value, keys.value, Nil)(R)
-  final def fcallroargs[R, A](function: Key, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
-    run("FCALL_RO", function.value, Nil, args.value)(R)
-  final def fcallro[R, A](function: Key, keys: OneOrMoreKeys, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): Single.Both[A] =
-    run("FCALL_RO", function.value, keys.value, args.value)(R)
+  final def fcallro[R, A](function: Key)(implicit R: RESPRead.Aux[R, A]): SingleRO.Both[A] =
+    run("FCALL_RO", function.value, Nil, Nil)(R).readOnly
+  final def fcallro[R, A](function: Key, keys: OneOrMoreKeys)(implicit R: RESPRead.Aux[R, A]): SingleRO.Both[A] =
+    run("FCALL_RO", function.value, keys.value, Nil)(R).readOnly
+  final def fcallroargs[R, A](function: Key, args: OneOrMore[Value])(implicit R: RESPRead.Aux[R, A]): SingleRO.Both[A] =
+    run("FCALL_RO", function.value, Nil, args.value)(R).readOnly
+  final def fcallro[R, A](function: Key, keys: OneOrMoreKeys, args: OneOrMore[Value])(
+      implicit R: RESPRead.Aux[R, A]
+  ): SingleRO.Both[A] =
+    run("FCALL_RO", function.value, keys.value, args.value)(R).readOnly
 }
 
 trait ScriptAllCommands extends ScriptCommands with ScriptShowCommands

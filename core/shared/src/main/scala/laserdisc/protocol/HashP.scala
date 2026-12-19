@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 object HashP {
 
@@ -216,14 +216,14 @@ trait HashBaseP extends Features {
 
   final def hdel(key: Key, fields: OneOrMoreKeys): Single[NonNegInt] = Protocol("HDEL", key :: fields.value).as[Num, NonNegInt]
 
-  final def hexists(key: Key, field: Key): Single[Boolean] = Protocol("HEXISTS", key :: field :: Nil).as[Num, Boolean]
+  final def hexists(key: Key, field: Key): SingleRO[Boolean] = Protocol("HEXISTS", key :: field :: Nil).asReadOnly[Num, Boolean]
 
-  final def hget[A: Read[Bulk, _]](key: Key, field: Key): Single[Option[A]] =
-    Protocol("HGET", key :: field :: Nil).as[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
+  final def hget[A: Read[Bulk, _]](key: Key, field: Key): SingleRO[Option[A]] =
+    Protocol("HGET", key :: field :: Nil).asReadOnly[OrNullBulk[Bulk], Option[A]].whenRESP3[OrNull[Bulk]]
 
   /** All the fields of a hash, as a `Map`, a `Seq` of pairs, or a case class, whose fields are read by name */
-  final def hgetall[A: Read[Arr.OfPairs[Bulk, Bulk], _]: Read[Dict.Of[Bulk, Bulk], _]](key: Key): Single[A] =
-    Protocol("HGETALL", key).as[Arr.OfPairs[Bulk, Bulk], A].whenRESP3[Dict.Of[Bulk, Bulk]]
+  final def hgetall[A: Read[Arr.OfPairs[Bulk, Bulk], _]: Read[Dict.Of[Bulk, Bulk], _]](key: Key): SingleRO[A] =
+    Protocol("HGETALL", key).asReadOnly[Arr.OfPairs[Bulk, Bulk], A].whenRESP3[Dict.Of[Bulk, Bulk]]
 
   final def hincrby(key: Key, field: Key, increment: Long): Single[Long] =
     Protocol("HINCRBY", key *: field *: increment *: EmptyTuple).as[Num, Long]
@@ -231,25 +231,25 @@ trait HashBaseP extends Features {
   def hincrby(key: Key, field: Key, increment: FiniteDouble): Single[Double] =
     Protocol("HINCRBYFLOAT", key *: field *: increment *: EmptyTuple).as[Bulk, Double]
 
-  final def hkeys(key: Key): Single[Seq[Key]] = Protocol("HKEYS", key).as[Arr.Of[Bulk], Seq[Key]]
+  final def hkeys(key: Key): SingleRO[Seq[Key]] = Protocol("HKEYS", key).asReadOnly[Arr.Of[Bulk], Seq[Key]]
 
-  final def hlen(key: Key): Single[NonNegInt] = Protocol("HLEN", key).as[Num, NonNegInt]
+  final def hlen(key: Key): SingleRO[NonNegInt] = Protocol("HLEN", key).asReadOnly[Num, NonNegInt]
 
   /** The values of the fields, as a tuple of as many: a missing field is `None` where the tuple has an `Option`, and an error anywhere else
     */
   final def hmget[L <: Tuple: Read[Arr.Of[OrNullBulk[Bulk]], _]: Read[Arr.Of[OrNull[Bulk]], _]](
       key: Key,
       fields: OneOrMoreKeys
-  ): Single[L] =
-    Protocol("HMGET", key :: fields.value).as[Arr.Of[OrNullBulk[Bulk]], L].whenRESP3[Arr.Of[OrNull[Bulk]]]
+  ): SingleRO[L] =
+    Protocol("HMGET", key :: fields.value).asReadOnly[Arr.Of[OrNullBulk[Bulk]], L].whenRESP3[Arr.Of[OrNull[Bulk]]]
 
   final def hmset[L <: NonEmptyTuple: RESPParamWrite: LUBConstraint[_, (Key, ?)]](key: Key, l: L): Single[OK] =
     Protocol("HMSET", key *: l).as[Str, OK]
   final def hmset[P <: Product: RESPParamWrite: <:!<[EmptyTuple, _]](key: Key, product: P): Single[OK] =
     Protocol("HMSET", key *: product *: EmptyTuple).as[Str, OK]
 
-  final def hrandfield(key: Key): Single[Option[Key]] =
-    Protocol("HRANDFIELD", key).as[OrNullBulk[Bulk], Option[Key]].whenRESP3[OrNull[Bulk]]
+  final def hrandfield(key: Key): SingleRO[Option[Key]] =
+    Protocol("HRANDFIELD", key).asReadOnly[OrNullBulk[Bulk], Option[Key]].whenRESP3[OrNull[Bulk]]
   final def hrandfields(key: Key, count: NonZeroInt): Single[Seq[Key]] =
     Protocol("HRANDFIELD", key *: count *: EmptyTuple).as[Arr.Of[Bulk], Seq[Key]]
   final def hrandfieldswithvalues[A: Read[Bulk, _]](key: Key, count: NonZeroInt): Single[Seq[(Key, A)]] =
@@ -258,15 +258,15 @@ trait HashBaseP extends Features {
       .whenRESP3[Arr.Of[Arr.AsTuple[Bulk *: Bulk *: EmptyTuple]]]
 
   /** HSCAN: the fields and their values, read as `A`: `hscan[String]` for text, `hscan[Bulk]` for the bytes as they are */
-  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor): Single[Scan[KV[A]]] =
-    Protocol("HSCAN", key *: cursor *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
-  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern): Single[Scan[KV[A]]] =
-    Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
-  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, count: PosInt): Single[Scan[KV[A]]] =
-    Protocol("HSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
-  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): Single[Scan[KV[A]]] =
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor): SingleRO[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: EmptyTuple).asReadOnly[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern): SingleRO[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: EmptyTuple).asReadOnly[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, count: PosInt): SingleRO[Scan[KV[A]]] =
+    Protocol("HSCAN", key *: cursor *: "COUNT" *: count *: EmptyTuple).asReadOnly[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
+  final def hscan[A: Read[Bulk, _]](key: Key, cursor: Cursor, pattern: GlobPattern, count: PosInt): SingleRO[Scan[KV[A]]] =
     Protocol("HSCAN", key *: cursor *: "MATCH" *: pattern *: "COUNT" *: count *: EmptyTuple)
-      .as[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
+      .asReadOnly[ScanOf[Arr.OfPairs[Bulk, Bulk]], Scan[KV[A]]]
 
   /** HSCAN from cursor 0 until the server is done, as a [[Loop]], with the values read as `A`. A field may come more than once */
   final def hscanAll[A: Read[Bulk, _]](key: Key): Loop[KV[A]]                       = Loop.cursor(hscan[A](key, _))(scanned)
@@ -287,10 +287,10 @@ trait HashBaseP extends Features {
   final def hsetnx[A: Show](key: Key, field: Key, value: A): Single[Boolean] =
     Protocol("HSETNX", key *: field *: value *: EmptyTuple).as[Num, Boolean]
 
-  final def hstrlen(key: Key, field: Key): Single[NonNegInt] = Protocol("HSTRLEN", key :: field :: Nil).as[Num, NonNegInt]
+  final def hstrlen(key: Key, field: Key): SingleRO[NonNegInt] = Protocol("HSTRLEN", key :: field :: Nil).asReadOnly[Num, NonNegInt]
 
   /** Every value of the hash, as many as it has, in no set order */
-  final def hvals[A: Read[Bulk, _]](key: Key): Single[Seq[A]] = Protocol("HVALS", key).as[Arr.Of[Bulk], Seq[A]]
+  final def hvals[A: Read[Bulk, _]](key: Key): SingleRO[Seq[A]] = Protocol("HVALS", key).asReadOnly[Arr.Of[Bulk], Seq[A]]
 }
 
 /** HSCAN with NOVALUES: Redis 7.4, Valkey 8.0 */
@@ -346,14 +346,14 @@ trait HashFieldExpiryCoreP extends Features {
   ): Single[Seq[FieldExpireResponse]] =
     hexpire(key, seconds, condition, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
-  final def hpexpiretime(key: Key, fields: OneOrMoreKeys): Single[Seq[FieldExpireTimeResponse]] =
-    Protocol("HPEXPIRETIME", key *: HashP.fields(fields) *: EmptyTuple).as(using expireTimeResponses)
-  final def hpexpiretime(key: Key, field: Key, fields: Key*): Single[Seq[FieldExpireTimeResponse]] =
+  final def hpexpiretime(key: Key, fields: OneOrMoreKeys): SingleRO[Seq[FieldExpireTimeResponse]] =
+    Protocol("HPEXPIRETIME", key *: HashP.fields(fields) *: EmptyTuple).asReadOnly(using expireTimeResponses)
+  final def hpexpiretime(key: Key, field: Key, fields: Key*): SingleRO[Seq[FieldExpireTimeResponse]] =
     hpexpiretime(key, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
-  final def httl(key: Key, fields: OneOrMoreKeys): Single[Seq[FieldTTLResponse]] =
-    Protocol("HTTL", key *: HashP.fields(fields) *: EmptyTuple).as(using ttlResponses)
-  final def httl(key: Key, field: Key, fields: Key*): Single[Seq[FieldTTLResponse]] =
+  final def httl(key: Key, fields: OneOrMoreKeys): SingleRO[Seq[FieldTTLResponse]] =
+    Protocol("HTTL", key *: HashP.fields(fields) *: EmptyTuple).asReadOnly(using ttlResponses)
+  final def httl(key: Key, field: Key, fields: Key*): SingleRO[Seq[FieldTTLResponse]] =
     httl(key, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 }
 
@@ -435,9 +435,9 @@ trait HashFieldExpiryP extends HashFieldExpiryCoreP {
   ): Single[Seq[FieldExpireResponse]] =
     hpexpireat(key, milliseconds, condition, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
-  final def hexpiretime(key: Key, fields: OneOrMoreKeys): Single[Seq[FieldExpireTimeResponse]] =
-    Protocol("HEXPIRETIME", key *: HashP.fields(fields) *: EmptyTuple).as(using expireTimeResponses)
-  final def hexpiretime(key: Key, field: Key, fields: Key*): Single[Seq[FieldExpireTimeResponse]] =
+  final def hexpiretime(key: Key, fields: OneOrMoreKeys): SingleRO[Seq[FieldExpireTimeResponse]] =
+    Protocol("HEXPIRETIME", key *: HashP.fields(fields) *: EmptyTuple).asReadOnly(using expireTimeResponses)
+  final def hexpiretime(key: Key, field: Key, fields: Key*): SingleRO[Seq[FieldExpireTimeResponse]] =
     hexpiretime(key, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
   final def hpersist(key: Key, fields: OneOrMoreKeys): Single[Seq[FieldPersistResponse]] =
@@ -445,9 +445,9 @@ trait HashFieldExpiryP extends HashFieldExpiryCoreP {
   final def hpersist(key: Key, field: Key, fields: Key*): Single[Seq[FieldPersistResponse]] =
     hpersist(key, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
-  final def hpttl(key: Key, fields: OneOrMoreKeys): Single[Seq[FieldTTLResponse]] =
-    Protocol("HPTTL", key *: HashP.fields(fields) *: EmptyTuple).as(using ttlResponses)
-  final def hpttl(key: Key, field: Key, fields: Key*): Single[Seq[FieldTTLResponse]] =
+  final def hpttl(key: Key, fields: OneOrMoreKeys): SingleRO[Seq[FieldTTLResponse]] =
+    Protocol("HPTTL", key *: HashP.fields(fields) *: EmptyTuple).asReadOnly(using ttlResponses)
+  final def hpttl(key: Key, field: Key, fields: Key*): SingleRO[Seq[FieldTTLResponse]] =
     hpttl(key, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
 }

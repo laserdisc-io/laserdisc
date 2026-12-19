@@ -134,6 +134,7 @@ redisClient.send(get[String]("key").cached)
 redisClient.send(get[String]("key").notCached)
 ```
 
+Only reads have them: a write such as `set("key", "v").cached` doesn't compile.
 When the server refuses `CLIENT CACHING`, the command fails with its error. A
 `CLIENT CACHING` sent alone, as with `Protocol(...)`, fails with
 `CachingCommandRefused` and isn't sent.

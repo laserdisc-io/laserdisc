@@ -120,6 +120,9 @@ object Protocol {
         override def decodeRESP3(resp: RESP): Maybe[B] = self.decodeRESP3(resp).map(f(_))
       }
 
+    // the same command, read-only, for one built by a helper rather than with asReadOnly
+    private[protocol] final def readOnly: SingleRO[A] { type Needs = self.Needs } = SingleRO.of[A, self.Needs](self)
+
     // the same command, with the parameter at index set to value
     private[protocol] final def withParameter(index: Int, value: String): Single.Aux[A, self.Needs] =
       new Single[A] {
@@ -132,7 +135,7 @@ object Protocol {
 
     // the same command, which can be sent across slots: each of its keys comes with width - 1 parameters after it, and its parts' replies
     // are joined as join says
-    private[protocol] final def splitting(width: Int, join: Single.Join): Single.Splittable[A] { type Needs = self.Needs } =
+    private[protocol] def splitting(width: Int, join: Single.Join): Single.Splittable[A] { type Needs = self.Needs } =
       Single.splittable[A, self.Needs](self, width, join)
 
     override final def toString: String = s"Protocol($command)"
@@ -236,11 +239,11 @@ object Protocol {
         whole.flatMap(decode(_, version))
       }
 
-      override final def acrossSlots: AcrossSlots[A] { type Needs = self.Needs } = this
+      override def acrossSlots: AcrossSlots[A] { type Needs = self.Needs } = this
 
       override private[laserdisc] final def inParts: Option[AcrossSlots[A]] = Some(this)
 
-      override final def map[B, N >: Needs <: Needs](f: A => B): AcrossSlots[B] { type Needs = N } =
+      override def map[B, N >: Needs <: Needs](f: A => B): AcrossSlots[B] { type Needs = N } =
         Single.sentAcrossSlots[B, N](super.map[B, N](f), width, join)
     }
 
@@ -285,6 +288,93 @@ object Protocol {
       }
   }
 
+  /** A single command that reads keys and doesn't change them, as the server flags `readonly` in COMMAND INFO: only such a command can be
+    * sent `cached` or `notCached`, as the server tracks the keys of reads alone. The version imports' reads are, and `asReadOnly` makes one
+    * of your own
+    */
+  sealed trait SingleRO[+A] extends Single[A] { self =>
+    override def map[B, N >: Needs <: Needs](f: A => B): SingleRO[B] { type Needs = N } = SingleRO.of[B, N](super.map[B, N](f))
+
+    override private[protocol] def splitting(width: Int, join: Single.Join): SingleRO.Splittable[A] { type Needs = self.Needs } =
+      SingleRO.splittable[A, self.Needs](self, width, join)
+  }
+
+  object SingleRO {
+
+    /** A read-only command that works under either protocol, RESP2 or RESP3, as `asReadOnly` makes */
+    final type Both[+A] = SingleRO[A] { type Needs = RESPVersion }
+
+    /** A read-only command that only works under RESP3, as `asReadOnlyRESP3` makes */
+    final type RESP3[+A] = SingleRO[A] { type Needs = RESPVersion.RESP3 }
+
+    /** As [[Single.WhenRESP3]], keeping the command read-only */
+    implicit final class WhenRESP3[A](private val single: SingleRO.Both[A]) {
+
+      /** The same command, its reply read from the RESP3 reply kind `B` when the client speaks RESP3 */
+      def whenRESP3[B](implicit R: RESPRead.Aux[B, A]): SingleRO.Both[A] =
+        SingleRO.of[A, RESPVersion](Single.WhenRESP3(single).whenRESP3[B])
+    }
+
+    /** A read-only command whose keys can be in different slots of a cluster, as MGET and EXISTS: sent [[acrossSlots]], it stays so */
+    sealed trait Splittable[+A] extends Single.Splittable[A] with SingleRO[A] { self =>
+      override def acrossSlots: SingleRO.AcrossSlots[A] { type Needs = self.Needs } =
+        SingleRO.sentAcrossSlots[A, self.Needs](self, width, join)
+
+      override def map[B, N >: Needs <: Needs](f: A => B): SingleRO.Splittable[B] { type Needs = N } =
+        SingleRO.splittable[B, N](super.map[B, N](f), width, join)
+    }
+
+    /** A read-only command sent across slots, as [[Splittable.acrossSlots]] makes */
+    sealed trait AcrossSlots[+A] extends Single.AcrossSlots[A] with SingleRO.Splittable[A] { self =>
+      override final def acrossSlots: SingleRO.AcrossSlots[A] { type Needs = self.Needs } = this
+
+      override final def map[B, N >: Needs <: Needs](f: A => B): SingleRO.AcrossSlots[B] { type Needs = N } =
+        SingleRO.sentAcrossSlots[B, N](super.map[B, N](f), width, join)
+    }
+
+    // the command, read-only, needing N
+    private[protocol] final def of[A, N <: RESPVersion](single: Single[A]): SingleRO[A] { type Needs = N } =
+      new SingleRO[A] {
+        override type Needs = N
+        override val command: String                   = single.command
+        override val parameters: Seq[Bulk]             = single.parameters
+        override def decodeRESP2(resp: RESP): Maybe[A] = single.decodeRESP2(resp)
+        override def decodeRESP3(resp: RESP): Maybe[A] = single.decodeRESP3(resp)
+      }
+
+    private final def splittable[A, N <: RESPVersion](
+        single: Single[A],
+        width0: Int,
+        join0: Single.Join
+    ): SingleRO.Splittable[A] { type Needs = N } =
+      new SingleRO.Splittable[A] {
+        override type Needs = N
+        override val command: String                   = single.command
+        override val parameters: Seq[Bulk]             = single.parameters
+        override def decodeRESP2(resp: RESP): Maybe[A] = single.decodeRESP2(resp)
+        override def decodeRESP3(resp: RESP): Maybe[A] = single.decodeRESP3(resp)
+
+        override private[protocol] val width: Int        = width0
+        override private[protocol] val join: Single.Join = join0
+      }
+
+    private final def sentAcrossSlots[A, N <: RESPVersion](
+        single: Single[A],
+        width0: Int,
+        join0: Single.Join
+    ): SingleRO.AcrossSlots[A] { type Needs = N } =
+      new SingleRO.AcrossSlots[A] {
+        override type Needs = N
+        override val command: String                   = single.command
+        override val parameters: Seq[Bulk]             = single.parameters
+        override def decodeRESP2(resp: RESP): Maybe[A] = single.decodeRESP2(resp)
+        override def decodeRESP3(resp: RESP): Maybe[A] = single.decodeRESP3(resp)
+
+        override private[protocol] val width: Int        = width0
+        override private[protocol] val join: Single.Join = join0
+      }
+  }
+
   /** A transaction: MULTI, then its [[Single]] commands, then EXEC. Redis replies QUEUED to each command, and EXEC's reply holds their
     * results
     */
@@ -315,9 +405,9 @@ object Protocol {
       }
   }
 
-  /** A command whose keys are tracked, or not, as `on` says: CLIENT CACHING YES or NO, then the command, which the caching applies to, as
-    * the version imports' `cached` makes. They go together, so nothing comes in between, and the command's result is its own: it fails with
-    * the server's refusal of CLIENT CACHING, when it's refused
+  /** A read whose keys are tracked, or not, as `on` says: CLIENT CACHING YES or NO, then the read, which the caching applies to, as
+    * `cached` and `notCached` make. They go together, so nothing comes in between, and the command's result is its own: it fails with the
+    * server's refusal of CLIENT CACHING, when it's refused
     */
   sealed trait Cached[+A] extends Protocol[A] { self =>
     private[laserdisc] val on: Boolean
@@ -382,6 +472,17 @@ object Protocol {
         override final val parameters: Seq[Bulk]             = RESPParamWrite[L].write(l)
         override final def decodeRESP2(resp: RESP): Maybe[B] = R.read(resp)
       }
+
+    /** As `as`, for a command that reads keys and doesn't change them, which can then be sent `cached` or `notCached`
+      *
+      * {{{
+      * Protocol("JSON.GET", key).asReadOnly[Bulk, String].cached
+      * }}}
+      */
+    final def asReadOnly[A, B](implicit R: RESPRead.Aux[A, B]): SingleRO.Both[B] = SingleRO.of[B, RESPVersion](as[A, B])
+
+    /** As `asRESP3`, for a command that reads keys and doesn't change them */
+    final def asReadOnlyRESP3[A, B](implicit R: RESPRead.Aux[A, B]): SingleRO.RESP3[B] = SingleRO.of[B, RESPVersion.RESP3](asRESP3[A, B])
   }
 
   /** Reads the results of a tuple of [[Single]] commands, one for each, into a tuple of the same size */

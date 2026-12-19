@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 trait GeoExtP { this: GeoBaseP =>
   import GeoP.internal.*
@@ -33,11 +33,11 @@ trait GeoExtP { this: GeoBaseP =>
     geoadd(key, OneOrMore.unsafeFrom(position :: positions.toList))
 
   //GEOHASH
-  final def geohash(key: Key, member: Key, members: Key*): Single[Seq[Option[GeoHash]]] =
+  final def geohash(key: Key, member: Key, members: Key*): SingleRO[Seq[Option[GeoHash]]] =
     geohash(key, OneOrMoreKeys.unsafeFrom(member :: members.toList))
 
   //GEOPOS
-  final def geopos(key: Key, member: Key, members: Key*): Single[Seq[Option[GeoCoordinates]]] =
+  final def geopos(key: Key, member: Key, members: Key*): SingleRO[Seq[Option[GeoCoordinates]]] =
     geopos(key, OneOrMoreKeys.unsafeFrom(member :: members.toList))
   //format: on
 }

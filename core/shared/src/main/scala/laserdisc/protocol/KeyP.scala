@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 object KeyP {
 
@@ -354,10 +354,11 @@ trait KeyBaseP extends KeySortGetReplies {
   final def del(keys: OneOrMoreKeys): Single.Splittable[NonNegInt] =
     Protocol("DEL", keys.value).as[Num, NonNegInt].splitting(1, Single.Join.Sum)
 
-  final def dump(key: Key): Single[Option[Bulk]] = Protocol("DUMP", key).as[OrNullBulk[Bulk], Option[Bulk]].whenRESP3[OrNull[Bulk]]
+  final def dump(key: Key): SingleRO[Option[Bulk]] =
+    Protocol("DUMP", key).asReadOnly[OrNullBulk[Bulk], Option[Bulk]].whenRESP3[OrNull[Bulk]]
 
-  final def exists(keys: OneOrMoreKeys): Single.Splittable[Option[PosInt]] =
-    Protocol("EXISTS", keys.value).as(using zeroIsNone).splitting(1, Single.Join.Sum)
+  final def exists(keys: OneOrMoreKeys): SingleRO.Splittable[Option[PosInt]] =
+    Protocol("EXISTS", keys.value).asReadOnly(using zeroIsNone).splitting(1, Single.Join.Sum)
 
   // TODO check if we must support deletions via timeout < 0
   final def expire(key: Key, seconds: NonNegInt): Single[Boolean] = Protocol("EXPIRE", key *: seconds *: EmptyTuple).as[Num, Boolean]
@@ -378,7 +379,7 @@ trait KeyBaseP extends KeySortGetReplies {
   final def pexpireat(key: Key, millisecondsTimestamp: NonNegLong): Single[Boolean] =
     Protocol("PEXPIREAT", key *: millisecondsTimestamp *: EmptyTuple).as[Num, Boolean]
 
-  final def pttl(key: Key): Single[KeyTTLResponse] = Protocol("PTTL", key).as[Num, KeyTTLResponse]
+  final def pttl(key: Key): SingleRO[KeyTTLResponse] = Protocol("PTTL", key).asReadOnly[Num, KeyTTLResponse]
 
   final val randomkey: Single[Option[Key]] = Protocol("RANDOMKEY", EmptyTuple).as[OrNullBulk[Bulk], Option[Key]].whenRESP3[OrNull[Bulk]]
 
@@ -449,12 +450,12 @@ trait KeyBaseP extends KeySortGetReplies {
   final def sort(key: Key, options: KeySort, get: KeySortGet, destination: Key): Single[NonNegInt] =
     Protocol("SORT", key *: options.params *: get.params *: "STORE" *: destination *: EmptyTuple).as[Num, NonNegInt]
 
-  final def touch(keys: OneOrMoreKeys): Single.Splittable[NonNegInt] =
-    Protocol("TOUCH", keys.value).as[Num, NonNegInt].splitting(1, Single.Join.Sum)
+  final def touch(keys: OneOrMoreKeys): SingleRO.Splittable[NonNegInt] =
+    Protocol("TOUCH", keys.value).asReadOnly[Num, NonNegInt].splitting(1, Single.Join.Sum)
 
-  final def ttl(key: Key): Single[KeyTTLResponse] = Protocol("TTL", key).as[Num, KeyTTLResponse]
+  final def ttl(key: Key): SingleRO[KeyTTLResponse] = Protocol("TTL", key).asReadOnly[Num, KeyTTLResponse]
 
-  final def typeof(key: Key): Single[Option[KeyType]] = Protocol("TYPE", key).as[Str, Option[KeyType]]
+  final def typeof(key: Key): SingleRO[Option[KeyType]] = Protocol("TYPE", key).asReadOnly[Str, Option[KeyType]]
 
   final def unlink(keys: OneOrMoreKeys): Single.Splittable[NonNegInt] =
     Protocol("UNLINK", keys.value).as[Num, NonNegInt].splitting(1, Single.Join.Sum)
@@ -483,7 +484,7 @@ trait KeyExpireConditionP extends Features {
   final def expireat(key: Key, seconds: NonNegLong, condition: ExpireCondition): Single[Boolean] =
     Protocol("EXPIREAT", key *: seconds *: condition.params *: EmptyTuple).as[Num, Boolean]
 
-  final def expiretime(key: Key): Single[ExpireTimeResponse] = Protocol("EXPIRETIME", key).as[Num, ExpireTimeResponse]
+  final def expiretime(key: Key): SingleRO[ExpireTimeResponse] = Protocol("EXPIRETIME", key).asReadOnly[Num, ExpireTimeResponse]
 
   final def pexpire(key: Key, milliseconds: NonNegLong, condition: ExpireCondition): Single[Boolean] =
     Protocol("PEXPIRE", key *: milliseconds *: condition.params *: EmptyTuple).as[Num, Boolean]
@@ -491,7 +492,7 @@ trait KeyExpireConditionP extends Features {
   final def pexpireat(key: Key, millisecondsTimestamp: NonNegLong, condition: ExpireCondition): Single[Boolean] =
     Protocol("PEXPIREAT", key *: millisecondsTimestamp *: condition.params *: EmptyTuple).as[Num, Boolean]
 
-  final def pexpiretime(key: Key): Single[ExpireTimeResponse] = Protocol("PEXPIRETIME", key).as[Num, ExpireTimeResponse]
+  final def pexpiretime(key: Key): SingleRO[ExpireTimeResponse] = Protocol("PEXPIRETIME", key).asReadOnly[Num, ExpireTimeResponse]
 }
 
 /** SORT_RO: Redis 7.0 */
@@ -500,11 +501,11 @@ trait KeySortReadOnlyP extends KeySortGetReplies {
 
   override private[laserdisc] def supported: List[String] = super.supported ++ List("SORT_RO: ALPHA ASC BY DESC GET LIMIT")
 
-  final def sortro[A: Read[Bulk, _]](key: Key, options: Sort): Single[Seq[A]] =
-    Protocol("SORT_RO", key *: options.params *: EmptyTuple).as[Arr.Of[Bulk], Seq[A]]
-  final def sortro[A: Read[Bulk, _]](key: Key, options: Sort, get: SortGet): Single[Seq[Option[A]]] =
+  final def sortro[A: Read[Bulk, _]](key: Key, options: Sort): SingleRO[Seq[A]] =
+    Protocol("SORT_RO", key *: options.params *: EmptyTuple).asReadOnly[Arr.Of[Bulk], Seq[A]]
+  final def sortro[A: Read[Bulk, _]](key: Key, options: Sort, get: SortGet): SingleRO[Seq[Option[A]]] =
     Protocol("SORT_RO", key *: options.params *: get.params *: EmptyTuple)
-      .as(using sortedRESP2[A])
+      .asReadOnly(using sortedRESP2[A])
       .whenRESP3(using sortedRESP3[A])
 }
 
@@ -612,15 +613,15 @@ trait KeyObjectP extends Features {
   object obj {
     val help: Single[Seq[String]] = Protocol.help("OBJECT")
 
-    def encoding(key: Key): Single[Option[KeyP.Encoding]] =
-      Protocol("OBJECT", "ENCODING" :: key.value :: Nil).as[OrNullBulk[Bulk], Option[KeyP.Encoding]].whenRESP3[OrNull[Bulk]]
+    def encoding(key: Key): SingleRO[Option[KeyP.Encoding]] =
+      Protocol("OBJECT", "ENCODING" :: key.value :: Nil).asReadOnly[OrNullBulk[Bulk], Option[KeyP.Encoding]].whenRESP3[OrNull[Bulk]]
 
     /** The counter LFU eviction keeps of how often the key is used, which RESTORE's FREQ takes */
-    def freq(key: Key): Single[AccessFrequency] = Protocol("OBJECT", "FREQ" :: key.value :: Nil).as[Num, AccessFrequency]
+    def freq(key: Key): SingleRO[AccessFrequency] = Protocol("OBJECT", "FREQ" :: key.value :: Nil).asReadOnly[Num, AccessFrequency]
 
-    def idletime(key: Key): Single[NonNegInt] = Protocol("OBJECT", "IDLETIME" :: key.value :: Nil).as[Num, NonNegInt]
+    def idletime(key: Key): SingleRO[NonNegInt] = Protocol("OBJECT", "IDLETIME" :: key.value :: Nil).asReadOnly[Num, NonNegInt]
 
-    def refcount(key: Key): Single[NonNegInt] = Protocol("OBJECT", "REFCOUNT" :: key.value :: Nil).as[Num, NonNegInt]
+    def refcount(key: Key): SingleRO[NonNegInt] = Protocol("OBJECT", "REFCOUNT" :: key.value :: Nil).asReadOnly[Num, NonNegInt]
   }
 }
 

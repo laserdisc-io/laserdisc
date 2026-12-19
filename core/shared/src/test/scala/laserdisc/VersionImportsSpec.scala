@@ -727,14 +727,28 @@ final class VersionImportsSpec extends BaseSpec {
       assertEquals(client.trackingoff.frames, frame("CLIENT", "TRACKING", "OFF"))
       assertEquals(client.invalidations.confirmations, Set("__redis__:invalidate"))
       assertEquals(get[String](Key("k")).notCached.frames, frame("CLIENT", "CACHING", "NO") ++ frame("GET", "k"))
-      // a command that only works under RESP3 stays so once cached, and another doesn't need it
-      val here: Protocol[OK] { type Needs = RESPVersion.RESP3 } = client.tracking(servertypes.trackingOptions.here).cached
+      // a read that only works under RESP3 stays so once cached, and another doesn't need it
+      val here: Protocol[String] { type Needs = RESPVersion.RESP3 } = Protocol("GET", Key("k")).asReadOnlyRESP3[Bulk, String].cached
       assertEquals(here.frames.size, 2)
       assert(
         compileErrors(
           """val both: Protocol[Option[String]] { type Needs = RESPVersion.RESP3 } = get[String](Key("k")).cached"""
         ).nonEmpty
       )
+      // only a read is sent cached, also once mapped or sent across slots
+      assertEquals(get[String](Key("k")).map(_.size).cached.frames, frame("CLIENT", "CACHING", "YES") ++ frame("GET", "k"))
+      assertEquals(
+        mget[Option[String], Option[String]](Key("a"), Key("b")).acrossSlots.map(_._1).notCached.frames,
+        frame("CLIENT", "CACHING", "NO") ++ frame("MGET", "a", "b")
+      )
+      assertEquals(compileErrors("""set(Key("k"), "v")"""), "")
+      assert(compileErrors("""set(Key("k"), "v").cached""").nonEmpty)
+      assertEquals(compileErrors("""del(Key("a"), Key("b")).acrossSlots"""), "")
+      assert(compileErrors("""del(Key("a"), Key("b")).acrossSlots.notCached""").nonEmpty)
+      assertEquals(compileErrors("""watch(Key("k"))"""), "")
+      assert(compileErrors("""watch(Key("k")).cached""").nonEmpty)
+      assertEquals(compileErrors("""Protocol("GET", Key("k")).as[Bulk, String]"""), "")
+      assert(compileErrors("""Protocol("GET", Key("k")).as[Bulk, String].cached""").nonEmpty)
       assert(compileErrors("""client.caching(true)""").nonEmpty)
     }
     {

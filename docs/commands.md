@@ -222,6 +222,17 @@ and `whenRESP3(using reader)`.
 For a command that only works with RESP3, use `asRESP3` instead of `as`: only a
 client speaking RESP3 then sends it.
 
+For a command that reads keys without changing them, use `asReadOnly` instead
+of `as`, or `asReadOnlyRESP3` instead of `asRESP3`. Like LaserDisc's own reads,
+it can then be sent [`cached` or `notCached`](subscribing.md#knowing-when-keys-change):
+
+```scala mdoc:compile-only
+import laserdisc.redis_8_10.*
+
+// RedisJSON's JSON.GET, with its key tracked
+val user: Protocol[String] = Protocol("JSON.GET", "user:1").asReadOnly[Bulk, String].cached
+```
+
 ## Hashes
 
 You can store a case class in a hash, a field for each of its fields, and read

@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 object ServerP {
 
@@ -768,11 +768,11 @@ trait ClientDragonflyTrackingCommands extends Features {
   val trackingoff: Single[OK] = Protocol("CLIENT", "TRACKING" :: "OFF" :: Nil).as[Str, OK]
 }
 
-/** `cached` and `notCached`, for a command whose keys are tracked, or not, with tracking turned on with OPTIN or OPTOUT: Redis 6.2 */
+/** `cached` and `notCached`, for a read whose keys are tracked, or not, with tracking turned on with OPTIN or OPTOUT: Redis 6.2 */
 trait CachedP extends CachedLowP {
 
-  /** A command that only works under RESP3 stays so once cached, or not */
-  implicit final class CachedRESP3Ops[A](private val single: Single.RESP3[A]) {
+  /** A read that only works under RESP3 stays so once cached, or not */
+  implicit final class CachedRESP3Ops[A](private val single: SingleRO.RESP3[A]) {
     def cached: Protocol.Cached[A] { type Needs = RESPVersion.RESP3 }    = Protocol.cachedNeeding[A, RESPVersion.RESP3](on0 = true, single)
     def notCached: Protocol.Cached[A] { type Needs = RESPVersion.RESP3 } = Protocol.cachedNeeding[A, RESPVersion.RESP3](on0 = false, single)
   }
@@ -780,15 +780,16 @@ trait CachedP extends CachedLowP {
 
 trait CachedLowP {
 
-  /** `cached`: the command, with CLIENT CACHING YES before it, so that its keys are tracked when tracking was turned on with OPTIN.
+  /** `cached`: the read, with CLIENT CACHING YES before it, so that its keys are tracked when tracking was turned on with OPTIN.
     * `notCached`: with CLIENT CACHING NO, so that they aren't when it was turned on with OPTOUT. A server refuses either in the other mode.
-    * CLIENT CACHING applies only to the command after it, so both are sent together as one, and nothing comes in between
+    * CLIENT CACHING applies only to the command after it, so both are sent together as one, and nothing comes in between. Only reads have
+    * them, as the server tracks only the keys a command reads
     *
     * {{{
     * client.send(get[String]("key").cached)
     * }}}
     */
-  implicit final class CachedOps[A](private val single: Single[A]) {
+  implicit final class CachedOps[A](private val single: SingleRO[A]) {
     def cached: Protocol.Cached[A]    = Protocol.cachedNeeding[A, RESPVersion](on0 = true, single)
     def notCached: Protocol.Cached[A] = Protocol.cachedNeeding[A, RESPVersion](on0 = false, single)
   }
@@ -797,11 +798,12 @@ trait CachedLowP {
 /** `cached` and `notCached` as Dragonfly has them: only under RESP3 */
 trait CachedDragonflyP {
 
-  /** `cached`: the command, with CLIENT CACHING YES before it, so that its keys are tracked when tracking was turned on with OPTIN.
+  /** `cached`: the read, with CLIENT CACHING YES before it, so that its keys are tracked when tracking was turned on with OPTIN.
     * `notCached`: with CLIENT CACHING NO, so that they aren't when it was turned on with OPTOUT. A server refuses either in the other mode.
-    * CLIENT CACHING applies only to the command after it, so both are sent together as one, and nothing comes in between
+    * CLIENT CACHING applies only to the command after it, so both are sent together as one, and nothing comes in between. Only reads have
+    * them, as the server tracks only the keys a command reads
     */
-  implicit final class CachedDragonflyOps[A](private val single: Single[A]) {
+  implicit final class CachedDragonflyOps[A](private val single: SingleRO[A]) {
     def cached: Protocol.Cached[A] { type Needs = RESPVersion.RESP3 }    = Protocol.cachedNeeding[A, RESPVersion.RESP3](on0 = true, single)
     def notCached: Protocol.Cached[A] { type Needs = RESPVersion.RESP3 } = Protocol.cachedNeeding[A, RESPVersion.RESP3](on0 = false, single)
   }

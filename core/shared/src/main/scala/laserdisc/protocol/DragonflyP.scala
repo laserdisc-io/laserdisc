@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 object DragonflyP {
 
@@ -176,7 +176,8 @@ trait DragonflyP extends Features {
     fieldexpire(key, seconds, OneOrMoreKeys.unsafeFrom(field :: fields.toList))
 
   /** The expiry of a field of a hash, or a member of a set */
-  final def fieldttl(key: Key, field: Key): Single[FieldTtl] = Protocol("FIELDTTL", key *: field *: EmptyTuple).as[Num, FieldTtl]
+  final def fieldttl(key: Key, field: Key): SingleRO[FieldTtl] =
+    Protocol("FIELDTTL", key *: field *: EmptyTuple).asReadOnly[Num, FieldTtl]
 
   /** Puts the value before the one at the key, and replies with the new length */
   final def prepend[A: Show](key: Key, value: A): Single[NonNegLong] =

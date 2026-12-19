@@ -22,7 +22,7 @@
 package laserdisc
 package protocol
 
-import Protocol.Single
+import Protocol.{Single, SingleRO}
 
 trait HyperLogLogBaseP extends Features {
   override private[laserdisc] def supported: List[String] =
@@ -36,7 +36,7 @@ trait HyperLogLogBaseP extends Features {
   final def pfadd[A: Show](key: Key, elements: OneOrMore[A]): Single[Boolean] =
     Protocol("PFADD", key *: elements.value *: EmptyTuple).as[Num, Boolean]
 
-  final def pfcount(keys: OneOrMoreKeys): Single[NonNegLong] = Protocol("PFCOUNT", keys.value).as[Num, NonNegLong]
+  final def pfcount(keys: OneOrMoreKeys): SingleRO[NonNegLong] = Protocol("PFCOUNT", keys.value).asReadOnly[Num, NonNegLong]
 
   /** Merges the sources into the destination, which is one of them if it exists */
   final def pfmerge(sourceKeys: OneOrMoreKeys, destinationKey: Key): Single[OK] =

@@ -23,7 +23,6 @@ package laserdisc
 package fs2
 
 import _root_.fs2.Stream
-import _root_.fs2.concurrent.Topic
 import cats.effect.kernel.{Concurrent, Deferred, Ref, Resource, Unique}
 import cats.effect.std.Queue
 import cats.syntax.all.*
@@ -38,7 +37,7 @@ import laserdisc.protocol.Feed.{Invalidation, Unreadable}
 private[fs2] final class Invalidations[F[_]: Concurrent] private (
     state: Ref[F, Invalidations.State[F]],
     ids: Ref[F, Long],
-    stops: Topic[F, TrackingRefused],
+    stops: Ref[F, Map[Long, Queue[F, TrackingRefused]]],
     closed: Deferred[F, Unit]
 ) {
   def offer(notice: Either[Unreadable, Invalidation]): F[Unit] = state.get.flatMap(_.readers.values.toList.traverse_(_.offer(notice)))
@@ -65,12 +64,21 @@ private[fs2] final class Invalidations[F[_]: Concurrent] private (
       .modify(now => Invalidations.State[F](Map.empty, Map.empty, released = true) -> now.readers.values.toList)
       .flatMap(_.traverse_(_.end(ClientTerminated))) >> closed.complete(()).void
 
-  // tracking that sent its notices to another connection wasn't turned on again on a new connection, as that id may be another's by then
-  def stopped(error: TrackingRefused): F[Unit] = stops.publish1(error).void
+  // tracking that sent its notices to another connection wasn't turned on again on a new connection, as that id may be another's by then.
+  // It never waits for a stream, as the connection says so as it's set up: a stream with no room left misses this one, after those it
+  // hasn't taken yet, which say the same
+  def stopped(error: TrackingRefused): F[Unit] = stops.get.flatMap(_.values.toList.traverse_(_.tryOffer(error)))
 
   // each time tracking that sent its notices to another connection stops, from when the stream starts
   def stopping: Stream[F, TrackingRefused] =
-    stops.subscribe(Invalidations.stopsQueued).interruptWhen(closed.get.as(Either.left[Throwable, Unit](ClientTerminated)))
+    Stream
+      .resource(
+        Resource.make((ids.getAndUpdate(_ + 1), Queue.bounded[F, TrackingRefused](Invalidations.stopsQueued)).tupled.flatTap {
+          case (id, queue) => stops.update(_ + (id -> queue))
+        }) { case (id, _) => stops.update(_ - id) }
+      )
+      .flatMap { case (_, queue) => Stream.fromQueueUnterminated(queue) }
+      .interruptWhen(closed.get.as(Either.left[Throwable, Unit](ClientTerminated)))
 
   def stream: Stream[F, Either[Unreadable, Invalidation]] =
     Stream
@@ -100,7 +108,12 @@ private[fs2] object Invalidations {
   }
 
   def apply[F[_]: Concurrent]: F[Invalidations[F]] =
-    (Ref.of[F, State[F]](State(Map.empty, Map.empty, released = false)), Ref.of[F, Long](0L), Topic[F, TrackingRefused], Deferred[F, Unit])
+    (
+      Ref.of[F, State[F]](State(Map.empty, Map.empty, released = false)),
+      Ref.of[F, Long](0L),
+      Ref.of[F, Map[Long, Queue[F, TrackingRefused]]](Map.empty),
+      Deferred[F, Unit]
+    )
       .mapN(new Invalidations(_, _, _, _))
 
   // notices for a client, until it's released

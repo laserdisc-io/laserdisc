@@ -110,6 +110,36 @@ final class InvalidationsSpec extends CatsEffectSuite {
     }
   }
 
+  test("a tracking stop never waits for a stream that doesn't take it, which gets those it had room for, then those after") {
+    Invalidations[IO].flatMap { notices =>
+      def stop(n: Int) = TrackingRefused(RedisAddress("127.0.0.1", 6379), s"stopped $n")
+      val stops        = (1 to 40).toList.map(stop)
+      // the stream is held at its first stop
+      (IO.deferred[Unit], IO.ref(List.empty[TrackingRefused])).flatMapN { (held, taken) =>
+        val late = stop(41)
+        notices.stopping.evalTap(stop => taken.update(_ :+ stop) >> held.get).takeThrough(_ != late).compile.drain.start.flatMap { reading =>
+          for {
+            _       <- IO.sleep(100.millis)
+            stopped <- stops.traverse_(notices.stopped).timeout(1.second).attempt
+            _       <- held.complete(())
+            _       <- IO.sleep(100.millis)
+            _       <- notices.stopped(late)
+            _       <- reading.joinWithNever.timeout(2.seconds)
+            got     <- taken.get
+          } yield {
+            assertEquals(stopped, Right(()))
+            // the first ones, as many as it had room for, at least the one it was held at and the 16 queued meanwhile, but not all, then the
+            // one after it took them
+            val first = got.dropRight(1)
+            assertEquals(first, stops.take(first.size))
+            assert(first.size >= 17 && first.size < stops.size, s"got ${first.size}")
+            assertEquals(got.lastOption, Some(late))
+          }
+        }
+      }
+    }
+  }
+
   test("once closed, the tracking stops end with ClientTerminated, and so does a stream of them started after") {
     Invalidations[IO].flatMap { notices =>
       val stop = TrackingRefused(RedisAddress("127.0.0.1", 6379), "stopped")

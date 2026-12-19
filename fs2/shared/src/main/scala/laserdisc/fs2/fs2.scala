@@ -163,7 +163,9 @@ package fs2 {
     /** A [[TrackingRefused]] each time the client connects again while tracking sent its notices to another connection, as a subscriber's,
       * with `client.tracking(servertypes.trackingOptions.redirect(id))`, from when the stream starts: tracking isn't turned on again, as
       * that id may be another connection's by then, so what's read isn't tracked. Empty your cache, and send `client.tracking` again with
-      * the id of a subscriber that's still open. Once the client is released, the stream fails with [[ClientTerminated]]
+      * the id of a subscriber that's still open. If your code reads the stream slowly, up to 16 stops wait for it and any more are dropped.
+      * Each one says the same thing, so you still find out tracking stopped. Reconnecting never waits for your stream. Once the client is
+      * released, the stream fails with [[ClientTerminated]]
       */
     def trackingStops: _root_.fs2.Stream[F, TrackingRefused] =
       client match {

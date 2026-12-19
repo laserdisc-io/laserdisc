@@ -225,7 +225,9 @@ The notices are the same as with RESP3, but:
 - **A reconnect stops tracking.** `trackingStops` gives a `TrackingRefused`
   each time, as the subscriber's id may be another connection's by then. Empty
   your cache, and send `client.tracking` again with the id of a subscriber
-  that's still open.
+  that's still open. If your code reads `trackingStops` slowly, up to 16 stops
+  wait for it and any more are dropped. Each one says the same thing, so you
+  still find out tracking stopped.
 - **`trackingStops` fails with `ClientTerminated`** once the client is
   released.
 - **Notices stop if the subscriber's connection drops.** Its stream fails. Open

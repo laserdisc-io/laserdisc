@@ -145,7 +145,7 @@ final class RedisClientInvalidationsSpec extends CatsEffectSuite {
                 _       <- redis.send(get[String]("a"))
                 _       <- untilReplied(redis.send(get[String]("b"), 2.seconds))
                 ended   <- reading.joinWithNever.timeout(5.seconds)
-                after   <- redis.invalidations.compile.toList.attempt
+                after   <- redis.invalidations.attempt.compile.toList
                 again   <- redis.send(client.tracking(servertypes.trackingOptions.here))
                 tracked <- redis.invalidations.take(1).compile.toList.start.flatMap { next =>
                   IO.sleep(200.millis) >> redis.send(get[String]("c")) >> next.joinWithNever.timeout(5.seconds)
@@ -153,7 +153,7 @@ final class RedisClientInvalidationsSpec extends CatsEffectSuite {
               } yield {
                 assertEquals(ended.last, Left(lost))
                 assert(ended.init.contains(Right(Right(Invalidation.Everything))), ended.toString)
-                assertEquals(after, Left(lost))
+                assertEquals(after, List(Right(Right(Invalidation.Everything)), Left(lost)))
                 assertEquals(again, Right(OK))
                 assertEquals(tracked, List(Right(Invalidation.Keys(List(Key("c"))))))
               }
@@ -196,7 +196,7 @@ final class RedisClientInvalidationsSpec extends CatsEffectSuite {
             assertEquals(first.takeRight(2), ending)
             assertEquals(second.takeRight(2), ending)
             assertEquals(ended, List(Left(ClientTerminated)))
-            assertEquals(after, List(Left(ClientTerminated)))
+            assertEquals(after, ending)
             assertEquals(again, List(Right(Invalidation.Keys(List(Key("b"))))))
           }
         }

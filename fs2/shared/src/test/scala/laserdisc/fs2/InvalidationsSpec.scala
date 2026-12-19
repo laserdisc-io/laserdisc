@@ -80,7 +80,7 @@ final class InvalidationsSpec extends CatsEffectSuite {
           val ending = List(Right(Right(Invalidation.Everything)), Left(ClientTerminated))
           assertEquals(one.takeRight(2), ending)
           assertEquals(other.takeRight(2), ending)
-          assertEquals(started, List(Left(ClientTerminated)))
+          assertEquals(started, ending)
         }
       }
     }

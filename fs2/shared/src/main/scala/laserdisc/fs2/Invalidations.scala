@@ -86,7 +86,7 @@ private[fs2] final class Invalidations[F[_]: Concurrent] private (
           }
         )(_.traverse_ { case (id, _) => state.update(now => now.copy(readers = now.readers - id)) })
       )
-      .flatMap(_.fold(Stream.raiseError[F](_), _._2.stream))
+      .flatMap(_.fold(Stream.emit(Right(Invalidation.Everything)) ++ Stream.raiseError[F](_), _._2.stream))
 }
 
 private[fs2] object Invalidations {

@@ -116,6 +116,17 @@ object CachingCommandRefused
       false
     )
 
+/** `command`, such as WATCH, MULTI or SUBSCRIBE, was sent `cached` or `notCached`: the client looks out for it only when it's sent as it
+  * is, and caching only applies to commands that read keys, so it wasn't sent
+  */
+final case class CachedCommandRefused(command: String)
+    extends RuntimeException(
+      s"$command isn't sent cached: send it as it is, as caching only applies to commands that read keys",
+      null,
+      true,
+      false
+    )
+
 /** No server could be reached, or each closed the connection before answering: `cause` is why the last attempt failed */
 final case class ServerUnavailable(cause: Throwable)
     extends RuntimeException(s"No server available: ${Reason.of(cause)}", cause, true, false)

@@ -108,6 +108,7 @@ A command that fails gives a `Left` with one of these:
 | `TransactionLost` | The connection of a transaction typed one command at a time, as at the [command line](cli.md), is gone. Commands until `EXEC` or `DISCARD` fail with this and aren't sent. |
 | `WatchCleanupRefused` | As `WatchLost`, and the server also refused to end the watch. None of the transaction ran. |
 | `FeedCommandRefused` | Commands such as `SUBSCRIBE` and `MONITOR` need a [subscriber](subscribing.md). It isn't sent. |
+| `CachedCommandRefused` | A command such as `WATCH`, `MULTI` or `SUBSCRIBE` was sent `cached` or `notCached`, which only apply to reads. It isn't sent. |
 | `CachingCommandRefused` | `CLIENT CACHING` sent alone could apply to another command: send that command `cached` or `notCached`. It isn't sent. |
 | `CrossSlotRefused` | The command's keys are in different slots of a cluster. It isn't sent: see [Clusters](#clusters). |
 | `AcrossSlotsFailed` | A part of a command sent across slots failed, and the other parts may have run: see [Clusters](#clusters). |

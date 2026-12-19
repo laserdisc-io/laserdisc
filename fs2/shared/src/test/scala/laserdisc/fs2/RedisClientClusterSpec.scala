@@ -587,6 +587,30 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("a watch sent cached fails without being sent or watching, so a transaction after it in another slot isn't refused for it") {
+    // a transaction of one command
+    val one: List[String] => IO[String] = {
+      case List("EXEC") => IO.pure("*1\r\n+OK\r\n")
+      case other        => transacting(other)
+    }
+    cluster((_, _, _) => one, (_, _, _) => one).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use { client =>
+          val watching = Protocol.cachedNeeding[OK, RESPVersion](on0 = true, watch("foo"))
+          (client.send(watching), client.send(multi(set("b", "x")))).tupled
+        }
+        .flatMap { case (watched, ran) =>
+          (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
+            assertEquals(watched, Left(CachedCommandRefused("WATCH")))
+            assertEquals(ran, Right(Some(Right(OK))))
+            assertEquals(onA, Vector("MULTI", "SET b x", "EXEC"))
+            assertEquals(onB, Vector.empty[String])
+          }
+        }
+    }
+  }
+
   test("a cached command goes with its CLIENT CACHING to the command's node") {
     cluster((_, _, _) => cachingOk("first"), (_, _, _) => cachingOk("second")).use { case (port, gotA, gotB) =>
       RedisClient[IO]

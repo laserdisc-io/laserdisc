@@ -64,6 +64,10 @@ object Request {
   // CLIENT CACHING sent alone, which isn't sent, as it would apply to whatever goes next on the connection
   private[fs2] final val Caching: String = "CLIENT CACHING"
 
+  // one of those sent cached, which isn't sent, as the client wouldn't look out for it, and caching only applies to reads: named as
+  // "CACHED", then the command's name
+  private[fs2] final val CachedPrefix: String = "CACHED "
+
   private final val Special: Set[String] = FeedCommands ++ TransactionCommands ++ KeptCommands
 
   private def special(protocol: Protocol[?]): Option[String] = protocol match {
@@ -71,8 +75,13 @@ object Request {
       Special.find(_.equalsIgnoreCase(single.command)).map { name =>
         if (name == "CLIENT" && single.parameters.headOption.exists(_.value.equalsIgnoreCase("CACHING"))) Caching else name
       }
-    case _ => None
+    case cached: Protocol.Cached[?] => special(cached.command).map(CachedPrefix + _)
+    case _                          => None
   }
+
+  // the command of one sent cached that the client looks out for, if it's one
+  private[fs2] def cachedSpecial[F[_]](request: Request[F]): Option[String] =
+    request.special.filter(_.startsWith(CachedPrefix)).map(_.drop(CachedPrefix.length))
 }
 
 // the requests of one send, which go to the server together and in order. Whoever takes the claim first has them: the connection, which

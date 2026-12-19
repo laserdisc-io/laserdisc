@@ -973,7 +973,10 @@ private[fs2] object ClusterRouter {
       requests
         .traverse { case (request, commands) =>
           (typed.get, watched.get).flatMapN { (pinned, watching) =>
-            if (pinned.isEmpty && setsEveryConnection(request, commands))
+            // one sent cached that the client looks out for isn't sent, and is refused before it can watch keys or pin a transaction
+            val refused = Request.cachedSpecial(request).map(command => Left(CachedCommandRefused(command)): Either[Throwable, Target])
+            if (refused.isDefined) F.pure((request, refused, nothingEnded))
+            else if (pinned.isEmpty && setsEveryConnection(request, commands))
               F.pure((request, Option.empty[Either[Throwable, Target]], nothingEnded))
             else
               target(topology, found, request, commands, batch.due, replicas = true).flatMap { routed =>

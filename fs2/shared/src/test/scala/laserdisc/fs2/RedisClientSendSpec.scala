@@ -102,6 +102,33 @@ final class RedisClientSendSpec extends CatsEffectSuite {
     }
   }
 
+  test("a command the client looks out for, sent cached, fails without being sent, as the client wouldn't look out for it then") {
+    IO.ref(Vector.empty[String]).flatMap { received =>
+      FakeRedisServer((_, requests) => requests.evalTap(c => received.update(_ :+ name(c))).as(bulk("v"))).use { port =>
+        RedisClient[IO].to("127.0.0.1", port, cluster = ClusterMode.Standalone).use { client =>
+          def cached[A](command: Protocol.Single[A]) = Protocol.cachedNeeding[A, RESPVersion](on0 = true, command)
+          val raw                                    = protocol.RESPRead.raw
+          val special                                = List[(String, Protocol[Any])](
+            "WATCH"     -> cached(watch("k")),
+            "MULTI"     -> cached(Protocol("MULTI", EmptyTuple).as(using raw)),
+            "SUBSCRIBE" -> cached(Protocol("SUBSCRIBE", List("c")).as(using raw)),
+            "CLIENT"    -> cached(Protocol("CLIENT", List("SETNAME", "me")).as(using raw)),
+            "HELLO"     -> cached(Protocol("HELLO", List("2")).as(using raw))
+          )
+          for {
+            refused <- special.traverse { case (_, command) => client.send(command) }
+            after   <- client.send(get[String]("k"))
+            sent    <- received.get
+          } yield {
+            assertEquals(refused, special.map { case (command, _) => Left(CachedCommandRefused(command)) })
+            assertEquals(after, Right(Some("v")))
+            assertEquals(sent, Vector("GET"))
+          }
+        }
+      }
+    }
+  }
+
   test("a reply that isn't RESP2 fails the commands waiting for it with UnreadableReply, saying why") {
     // the first isn't a reply, and the second is one that can't be read
     List("?not RESP2\r\n", ":not a number\r\n").traverse_ { reply =>

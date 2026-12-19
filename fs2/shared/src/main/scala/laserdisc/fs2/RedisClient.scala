@@ -711,8 +711,10 @@ object RedisClient {
                   typedMulti.get.flatMap { multi =>
                     val asTheyAre = multi.forall(_ == connection) &&
                       requests.forall(
-                        _.special
-                          .forall(name => !Request.FeedCommands(name) && name != "MULTI" && (name != Request.Caching || multi.isDefined))
+                        _.special.forall { name =>
+                          !Request.FeedCommands(name) && name != "MULTI" && (name != Request.Caching || multi.isDefined) &&
+                          !name.startsWith(Request.CachedPrefix)
+                        }
                       )
                     if (asTheyAre) requests.pure[F] else guardedEach(address, connection, requests)
                   }
@@ -724,7 +726,11 @@ object RedisClient {
                       if (name.exists(Request.FeedCommands)) {
                         val asGiven = wordsOf(request.protocol).headOption.getOrElse(name.getOrElse(""))
                         request.callback(Left(FeedCommandRefused(asGiven))).as(Option.empty[Request[F]])
-                      } else
+                      } else if (Request.cachedSpecial(request).isDefined)
+                        request
+                          .callback(Left(CachedCommandRefused(Request.cachedSpecial(request).getOrElse(""))))
+                          .as(Option.empty[Request[F]])
+                      else
                         multi match {
                           case Some(on) if on != connection =>
                             val ends = name.exists(n => n == "EXEC" || n == "DISCARD")

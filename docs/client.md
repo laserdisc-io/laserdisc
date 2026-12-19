@@ -286,7 +286,8 @@ whose keys are in different slots fails with `CrossSlotRefused`, and isn't
 sent. So does a transaction whose keys aren't in the slot of the keys watched
 for it. A watched transaction goes to the node the keys were watched on: if
 their slot has moved since, the node refuses it, and if the node has left the
-cluster, it fails with `WatchLost`. Either way, none of it runs.
+cluster, it fails with `WatchLost`. Either way, none of it runs. While their
+slot is moving, `watch` fails with the server's `ASK` error: try again later.
 
 `MGET`, `MSET`, `DEL`, `UNLINK`, `EXISTS` and `TOUCH` can be sent across slots
 instead. Add `.acrossSlots`, and the client sends one command for each slot,

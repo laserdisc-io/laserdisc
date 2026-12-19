@@ -210,6 +210,37 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     assertEquals(names.map(_.map(_.map(_.value))), List.fill(3)(Right(Some("tracked"))))
   }
 
+  test("a watch whose slot is moving fails with the ASK, instead of watching on another node than the transaction goes to") {
+    ready
+    val List(from, to) = ports.take(2).map(port => at(port)(cluster.myid).fold(e => fail(e.getMessage), identity))
+    def setslot(port: Port, step: Protocol.Single[OK]) = assertEquals(at(port)(step), Right(OK))
+    send(del("b"))
+    // b's slot, 3300, moving from the first primary to the second: the first sends a key it doesn't have on with ASK
+    setslot(ports(1), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.importing, from))
+    setslot(ports(0), cluster.setslot(Slot(3300), cluster.clustertypes.ClusterSetSlotMode.migrating, to))
+    val outcome = RedisClient[IO]
+      .to("127.0.0.1", p)
+      .use { own =>
+        for {
+          watching <- own.send(watch("b"))
+          // the move is called off: the first primary serves the slot again, and another writes the key
+          _     <- IO(ports.take(2).foreach(port => setslot(port, cluster.setslot(Slot(3300)))))
+          _     <- IO(send(set("b", "other")))
+          tx    <- own.send(multi(set("b", "mine")))
+          after <- IO(send(get[String]("b")))
+        } yield (watching, tx, after)
+      }
+      .unsafeRunSync()(using runtime)
+    ports.take(2).foreach(port => at(port)(cluster.setslot(Slot(3300))))
+    send(del("b"))
+    outcome match {
+      case (watching, tx, after) =>
+        assert(watching.left.exists(_.getMessage.startsWith("ASK 3300 ")), watching.toString)
+        assertEquals(tx, Right(Some(Right(OK))))
+        assertEquals(after, Right(Some("mine")))
+    }
+  }
+
   test("a key read with tracking opted in, sent on with ASK to the primary its slot is moving to, is tracked there") {
     ready
     val asking         = Protocol("ASKING", EmptyTuple).as[Str, OK]

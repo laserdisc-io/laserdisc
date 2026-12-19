@@ -1118,7 +1118,8 @@ private[fs2] object ClusterRouter {
     // a request whose reply says it goes elsewhere is sent there, as part of the same send, without its caller hearing of it: after a
     // MOVED, to the primary that serves the slot now, which the client goes on using; after an ASK, to the node importing the slot, with
     // ASKING before it; after a TRYAGAIN, to the same node a moment later. A transaction refused this way didn't run, so it's sent again too,
-    // unless keys were watched for it, as the watch stays where it was, or the reply is an ASK. A request that wasn't sent, as its node
+    // unless keys were watched for it, as the watch stays where it was, or the reply is an ASK. Nor is a WATCH after an ASK: the transaction
+    // goes where the keys are watched, and the node importing the slot would refuse it. A request that wasn't sent, as its node
     // couldn't be reached, is sent where the slots, read again, say its slot is served now, if that's another node
     private def redirecting(
         request: Request[F],
@@ -1161,8 +1162,11 @@ private[fs2] object ClusterRouter {
             case Some(Redirection.Moved(movedSlot, to)) =>
               val watchedThere = watched.update(_.map(_.copy(at = Some(to)))).whenA(request.special.contains("WATCH"))
               moved(movedSlot, to) >> watchedThere >> again(Some(to), asking = false, Duration.Zero)
-            // ASKING lets in only the command after it, and a transaction's commands come after its MULTI
-            case Some(Redirection.Ask(_)) if request.protocol.isInstanceOf[Protocol.Multi[?]] => request.callback(Left(error))
+            // ASKING lets in only the command after it, and a transaction's commands come after its MULTI. A WATCH sent on would watch the
+            // keys on the node importing the slot, while the transaction went to the node it's moving from, which runs it without the watch
+            // once the move is called off
+            case Some(Redirection.Ask(_)) if request.protocol.isInstanceOf[Protocol.Multi[?]] || request.special.contains("WATCH") =>
+              request.callback(Left(error))
             case Some(Redirection.Ask(to))  => again(Some(to), asking = true, Duration.Zero)
             case Some(Redirection.TryAgain) => again(at, asking = false, TryAgainAfter)
             case None                       => request.callback(Left(error))

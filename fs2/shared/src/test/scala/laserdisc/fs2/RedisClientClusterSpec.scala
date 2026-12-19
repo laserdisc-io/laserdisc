@@ -662,6 +662,28 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("a watch answered with ASK fails with it, and isn't sent on, so the transaction after it goes where the slot is served, unwatched") {
+    val askingWatch: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
+      case "WATCH" :: _  => IO.pure(s"-ASK 12182 127.0.0.1:${a.value}\r\n")
+      case List("MULTI") => IO.pure("+OK\r\n")
+      case List("EXEC")  => IO.pure("*1\r\n+OK\r\n")
+      case _             => IO.pure("+QUEUED\r\n")
+    }
+    cluster((_, _, _) => transacting, askingWatch).use { case (port, gotA, gotB) =>
+      RedisClient[IO]
+        .to("127.0.0.1", port)
+        .use(client => (client.send(watch("foo")), client.send(multi(set("foo", "x")))).tupled)
+        .flatMap { case (watching, ran) =>
+          (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
+            assert(watching.left.exists(_.getMessage.startsWith("ASK 12182")), s"$watching")
+            assertEquals(ran, Right(Some(Right(OK))))
+            assertEquals(onA, Vector.empty[String])
+            assertEquals(onB, Vector("WATCH foo", "MULTI", "SET foo x", "EXEC"))
+          }
+        }
+    }
+  }
+
   test("a setting for every connection, sent as a node's connection opens, is set on that connection too") {
     val (first, second)  = (address(Port.unsafeFrom(17001)), address(Port.unsafeFrom(17002)))
     val slotsReply: RESP = Arr(

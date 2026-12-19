@@ -22,7 +22,7 @@
 package laserdisc
 package fs2
 
-import cats.Functor
+import cats.{Apply, Functor}
 import cats.effect.kernel.{Concurrent, Deferred, Ref}
 
 import scala.concurrent.duration.FiniteDuration
@@ -107,8 +107,13 @@ object Batch {
 }
 
 // a send's claim, or the claim of one part of a send split among a cluster's nodes, each part going to its node's connection: they share
-// whether the caller gave up, so that giving up keeps back every part not taken yet. A part taken is sent, even if the caller then gives up
-private[fs2] final class Claim[F[_]] private (shared: Ref[F, Claim.State], part: Int) {
+// whether the caller gave up, so that giving up keeps back every part not taken yet. A part taken is sent, even if the caller then gives up.
+// They also share the turn of the send's request redirected last, which the next one redirected waits for
+private[fs2] final class Claim[F[_]] private (
+    shared: Ref[F, Claim.State],
+    part: Int,
+    redirected: Ref[F, Option[Deferred[F, Unit]]]
+) {
 
   // by a connection: true when it has the part to send, false when the caller gave up first, or another connection took it
   def take: F[Boolean] = shared.modify { state =>
@@ -131,14 +136,18 @@ private[fs2] final class Claim[F[_]] private (shared: Ref[F, Claim.State], part:
   def givenUp(implicit F: Functor[F]): F[Boolean] = F.map(shared.get)(_.givenUp)
 
   // the claim of another part of the same send
-  def another: F[Claim[F]] = shared.modify(state => state.copy(parts = state.parts + 1) -> new Claim(shared, state.parts))
+  def another: F[Claim[F]] = shared.modify(state => state.copy(parts = state.parts + 1) -> new Claim(shared, state.parts, redirected))
+
+  // by a request of the send that's redirected, with what it completes once it's on its way: the turn of the send's request redirected
+  // before it, if any, which it waits for
+  def redirectedAfter(mine: Deferred[F, Unit]): F[Option[Deferred[F, Unit]]] = redirected.getAndSet(Some(mine))
 }
 
 private[fs2] object Claim {
   final case class State(givenUp: Boolean, taken: Set[Int], parts: Int)
 
-  def apply[F[_]](implicit F: Ref.Make[F], M: Functor[F]): F[Claim[F]] =
-    M.map(Ref.of[F, State](State(givenUp = false, Set.empty, 1)))(new Claim(_, 0))
+  def apply[F[_]](implicit F: Ref.Make[F], M: Apply[F]): F[Claim[F]] =
+    M.map2(Ref.of[F, State](State(givenUp = false, Set.empty, 1)), Ref.of[F, Option[Deferred[F, Unit]]](None))(new Claim(_, 0, _))
 }
 
 // a request sent to the server: its reply is due by due, and it's answered once all the expected replies have arrived. setup says it's

@@ -1067,6 +1067,35 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     }
   }
 
+  test("a send redirected by ASK isn't held up by another send's redirect waiting for the slots to be read again") {
+    (IO.ref(false), IO.deferred[Unit], IO.ref(false)).flatMapN { (failed, gate, asked) =>
+      // once the second fails, CLUSTER SLOTS is answered only once the gate opens
+      val slotsNow: (Port, Port) => IO[String] =
+        (a, b) => failed.get.flatMap(f => if (f) gate.get.as(onlyFirst(a)) else IO.pure(slots(a, b)))
+      // the first sends GET b on to itself with ASK, as when b's slot is moving, and answers it after ASKING
+      val asking: (Port, Port, Received) => List[String] => IO[String] = (a, _, _) => {
+        case List("ASKING")   => asked.set(true).as("+OK\r\n")
+        case List("GET", "b") => asked.getAndSet(false).map(after => if (after) bulk("first") else s"-ASK 3300 127.0.0.1:${a.value}\r\n")
+        case _                => IO.pure(bulk("first"))
+      }
+      failing(asking, (_, _, _) => named("second"), slotsNow).use { case (port, _, gotA, _, stopSecond, _) =>
+        RedisClient[IO].to("127.0.0.1", port).use { client =>
+          client.send(get[String]("c")) >> failed.set(true) >> stopSecond >>
+            client.send(get[String]("foo"), 5.seconds).start.flatMap { waiting =>
+              IO.sleep(300.millis) >> client.send(get[String]("b"), 2.seconds).attempt.timed.flatMap { case (took, reply) =>
+                commands(gotA).flatMap { sent =>
+                  gate.complete(()) >> waiting.join.void >> IO {
+                    assertEquals(reply, Right(Right(Some("first"))), s"the first got $sent")
+                    assert(took < 1.second, took)
+                  }
+                }
+              }
+            }
+        }
+      }
+    }
+  }
+
   test("a command sent to a primary that then fails isn't sent again, as it may have run, and the slots are read again") {
     IO.ref(false).flatMap { failed =>
       val slotsNow: (Port, Port) => IO[String] = (a, b) => failed.get.map(f => if (f) onlyFirst(a) else slots(a, b))

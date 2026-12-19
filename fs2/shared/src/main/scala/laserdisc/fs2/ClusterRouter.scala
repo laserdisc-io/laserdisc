@@ -215,12 +215,11 @@ private[fs2] object ClusterRouter {
               Map.empty
             )
           ),
-          Ref.of[F, Int](0),
-          Deferred[F, Unit].flatTap(_.complete(())).flatMap(Ref.of[F, Deferred[F, Unit]](_))
+          Ref.of[F, Int](0)
         ).tupled
       )
       router = {
-        val (nodes, known, detecting, described, refreshes, watched, typed, endings, settings, turns, lastRedirected) = state
+        val (nodes, known, detecting, described, refreshes, watched, typed, endings, settings, turns) = state
         new Router(
           seed,
           open,
@@ -239,8 +238,7 @@ private[fs2] object ClusterRouter {
           typed,
           endings,
           settings,
-          turns,
-          lastRedirected
+          turns
         )
       }
       // the slots read again every refreshSlotsEvery, stopped before the connections close
@@ -274,9 +272,7 @@ private[fs2] object ClusterRouter {
       // what the client's connections were set to, as their name or tracking, which a connection opened later is set to first
       settings: Ref[F, Settings[F]],
       // which of a slot's replicas the next command that only reads goes to
-      turns: Ref[F, Int],
-      // done once the last request redirected is on its way to where it was redirected
-      lastRedirected: Ref[F, Deferred[F, Unit]]
+      turns: Ref[F, Int]
   )(implicit F: Async[F], logSelector: LogSelector[F])
       extends Nodes[F] {
     private val log = logSelector.log
@@ -1103,13 +1099,15 @@ private[fs2] object ClusterRouter {
 
     // a redirected request is sent on in the order the replies came, which a connection answers one by one, so that a send's commands
     // reach the node they're redirected to in the send's order: each waits, along with the others, for what it waits for itself, as the
-    // slots read again or TRYAGAIN's moment, then for the request redirected before it to be on its way, before it goes. No connection
-    // keeps the send's time meanwhile, so the wait does: once it's up, the send expires, as on a connection, and isn't sent on
+    // slots read again or TRYAGAIN's moment, then for the send's request redirected before it to be on its way, before it goes. Another
+    // send's redirects don't wait for these. No connection keeps the send's time meanwhile, so the wait does: once it's up, the send
+    // expires, as on a connection, and isn't sent on
     private def inTurn[A](request: Request[F], batch: Batch[F], waiting: F[A])(sending: A => F[Unit]): F[Unit] =
       Deferred[F, Unit].flatMap { mine =>
-        lastRedirected.getAndSet(mine).flatMap { before =>
-          val going = waiting.flatMap(ready => before.get >> sending(ready)).handleErrorWith(e => request.callback(Left(e)))
-          val sent  = RedisClient.impl.until(going, batch.due, batch.expire)
+        batch.claim.redirectedAfter(mine).flatMap { before =>
+          val going =
+            waiting.flatMap(ready => before.traverse_(_.get) >> sending(ready)).handleErrorWith(e => request.callback(Left(e)))
+          val sent = RedisClient.impl.until(going, batch.due, batch.expire)
           // the turn is passed on however it ends, even when the supervisor, as the client is released, no longer starts it
           supervisor.supervise(sent.guarantee(mine.complete(()).void)).void.onError { case _ => mine.complete(()).void }
         }

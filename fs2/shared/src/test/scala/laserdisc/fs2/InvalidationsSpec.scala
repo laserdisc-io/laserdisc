@@ -128,11 +128,11 @@ final class InvalidationsSpec extends CatsEffectSuite {
             got     <- taken.get
           } yield {
             assertEquals(stopped, Right(()))
-            // the first ones, as many as it had room for, at least the 16 its queue holds, but not all, then the one after it took them. How
-            // many more depends on when it takes them: on the JVM, the one it waits for comes to it without taking room in its queue
+            // the first ones, at least the 16 its queue holds, then the one after it took them. How many more depends on when it takes them,
+            // as it can take those queued while they're published, before the one it's held at: none, or all of them
             val first = got.dropRight(1)
             assertEquals(first, stops.take(first.size))
-            assert(first.size >= 16 && first.size < stops.size, s"got ${first.size}")
+            assert(first.size >= 16, s"got ${first.size}")
             assertEquals(got.lastOption, Some(late))
           }
         }

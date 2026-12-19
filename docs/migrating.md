@@ -121,8 +121,8 @@ georadius("k", at, PosDouble.unsafeFrom(r), GeoUnit.kilometers)
 
 ### Caching with tracking
 
-`client.caching` is gone: `cached` sends it with the command it applies to, so
-nothing can come in between.
+`client.caching` is gone. `cached` sends `CLIENT CACHING` together with the
+command it applies to, so nothing can come in between.
 
 ```scala
 // 0.8
@@ -135,6 +135,26 @@ redisClient.send(get[String]("key").cached(true))
 When the server refuses `CLIENT CACHING`, the command fails with its error. A
 `CLIENT CACHING` sent alone, as with `Protocol(...)`, fails with
 `CachingCommandRefused` and isn't sent.
+
+### What behaves differently
+
+Your code compiles as it is, but:
+
+- **On a cluster, a command the client can't route fails.** When it can't run
+  `COMMAND INFO`, a command fails with `CommandInfoUnavailable` instead of
+  going to any primary. See [Clusters](client.md#clusters).
+- **`watch` fails while its keys' slot is moving**, with the server's `ASK`
+  error. Try again later.
+- **A name that isn't valid UTF-8 isn't read as a `Key`.** The command fails
+  with `RESPDecErr`. See [Arguments](commands.md#arguments).
+- **`invalidations` fails with `TrackingRefused`** when a server refuses to turn
+  tracking on again after a reconnect: stop caching then. With RESP2, the new
+  `trackingStops` tells you each time a reconnect stops tracking. See [Knowing
+  when keys change](subscribing.md#knowing-when-keys-change).
+- **`invalidations` fails with `ClientTerminated`** once the client is
+  released, instead of waiting forever.
+- **A dedicated client's `node(address)` waits its turn**, as the dedicated
+  client's own commands do, and that wait counts towards its timeout.
 
 ## From 0.7
 

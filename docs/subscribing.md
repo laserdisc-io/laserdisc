@@ -179,10 +179,11 @@ Each notice is `Right(Invalidation.Keys(keys))`, or
 - **Start the stream before reading the keys you cache.** It only gets the
   notices that come once it's started. Each stream from `invalidations` gets
   every notice.
-- **With `optin` or `optout`, use `cached`** to say whether a command's keys
-  are tracked: `redisClient.send(get[String]("key").cached(true))`. It sends
-  `CLIENT CACHING` and the command together, as `CLIENT CACHING` only applies
-  to the next command. On a cluster, both go to the node of the command's
+- **With `optin`, send a command `cached`** to track its keys:
+  `redisClient.send(get[String]("key").cached)`. **With `optout`, send it
+  `notCached`** to leave them out. The server refuses either in the other
+  mode. Each sends `CLIENT CACHING` and the command together, as
+  `CLIENT CACHING` only applies to the next command. On a cluster, both go to the node of the command's
   keys, and a command sent `acrossSlots` gets one before each part. While a
   slot moves, the node it moves to gets them in a transaction. If keys are
   watched then, the command fails with the server's `ASK` error instead, as

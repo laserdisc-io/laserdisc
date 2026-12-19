@@ -232,7 +232,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     cluster((_, _, _) => cachingKeyed("first"), (_, _, _) => cachingKeyed("second")).use { case (port, gotA, gotB) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use(_.send(mget[String, String]("b", "foo").acrossSlots.cached(true)))
+        .use(_.send(mget[String, String]("b", "foo").acrossSlots.cached))
         .flatMap { got =>
           (commands(gotA), commands(gotB)).tupled.map { case (a, b) =>
             assertEquals(got, Right(("b first", "foo second")))
@@ -247,7 +247,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     cluster((_, _, _) => cachingKeyed("first"), (_, _, _) => cachingKeyed("second", "-ERR no\r\n")).use { case (port, _, _) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use(_.send(mget[String, String]("b", "foo").acrossSlots.cached(true)))
+        .use(_.send(mget[String, String]("b", "foo").acrossSlots.cached))
         .map(got => assertEquals(got, Left(AcrossSlotsFailed("MGET", 12182, Err("ERR no")))))
     }
   }
@@ -565,7 +565,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
       RedisClient[IO]
         .to("127.0.0.1", port)
         .use { client =>
-          client.send(mget[String, String]("b", "foo").cached(false)).flatMap { got =>
+          client.send(mget[String, String]("b", "foo").notCached).flatMap { got =>
             assert(got.left.exists(_.isInstanceOf[CrossSlotRefused]), got)
             client.send(get[String]("b")).map(after => assertEquals(after, Right(Some("first"))))
           }
@@ -591,7 +591,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     cluster((_, _, _) => cachingOk("first"), (_, _, _) => cachingOk("second")).use { case (port, gotA, gotB) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use(_.send(get[String]("foo").cached(true)))
+        .use(_.send(get[String]("foo").cached))
         .flatMap { got =>
           (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
             assertEquals(got, Right(Some("second")))
@@ -610,7 +610,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     cluster((_, _, _) => cachingOk("first"), movingFoo).use { case (port, gotA, gotB) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use(_.send(get[String]("foo").cached(true)))
+        .use(_.send(get[String]("foo").cached))
         .flatMap { got =>
           (commands(gotA), commands(gotB)).tupled.map { case (onA, onB) =>
             assertEquals(got, Right(Some("first")))
@@ -638,7 +638,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     cluster((_, _, _) => transacting, (a, _, _) => askingFoo(a)).use { case (port, gotA, _) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use(_.send(get[String]("foo").cached(true)))
+        .use(_.send(get[String]("foo").cached))
         .flatMap { got =>
           commands(gotA).map { onA =>
             assertEquals(got, Right(Some("first")))
@@ -652,7 +652,7 @@ final class RedisClientClusterSpec extends CatsEffectSuite {
     cluster((_, _, _) => transacting, (a, _, _) => askingFoo(a)).use { case (port, gotA, _) =>
       RedisClient[IO]
         .to("127.0.0.1", port)
-        .use(client => client.send(watch("foo")) >> client.send(get[String]("foo").cached(true)))
+        .use(client => client.send(watch("foo")) >> client.send(get[String]("foo").cached))
         .flatMap { got =>
           commands(gotA).map { onA =>
             assert(got.left.exists(_.getMessage.startsWith("ASK 12182")), s"$got")

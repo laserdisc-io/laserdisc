@@ -418,7 +418,7 @@ Other differences from Redis:
   section, or `all`.
 - `ACL LOAD`, `ACL SAVE` and `CONFIG REWRITE` need Dragonfly started with those
   files.
-- `client.tracking` and `cached` need
+- `client.tracking`, `cached` and `notCached` need
   [RESP3](subscribing.md#knowing-when-keys-change).
 
 ## Commands LaserDisc doesn't send

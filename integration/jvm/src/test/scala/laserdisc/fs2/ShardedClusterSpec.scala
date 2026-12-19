@@ -253,7 +253,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>
       own.invalidations.take(1).compile.toList.start.flatMap { reading =>
         IO.sleep(200.millis) >> own.send(server.client.tracking(server.servertypes.trackingOptions.here.optin)).flatMap(IO.fromEither) >>
-          own.send(get[String]("b").cached(true)).flatMap { read =>
+          own.send(get[String]("b").cached).flatMap { read =>
             LiveServers.connector.to("127.0.0.1", ports(1), cluster = ClusterMode.Standalone).use(_.send(asking, set("b", 1))) >>
               reading.joinWithNever.timeout(10.seconds).attempt.tupleLeft(read)
           }
@@ -277,7 +277,7 @@ abstract class ShardedClusterSpec(p: Port, server: Base6_2, saysEveryNode: Boole
     val seen = RedisClient.resp3[IO].to("127.0.0.1", p).use { own =>
       own.invalidations.take(2).compile.toList.start.flatMap { reading =>
         IO.sleep(200.millis) >> own.send(server.client.tracking(server.servertypes.trackingOptions.here.optin)).flatMap(IO.fromEither) >>
-          own.send(mget[Option[String], Option[String]]("b", "foo").acrossSlots.cached(true)).flatMap { read =>
+          own.send(mget[Option[String], Option[String]]("b", "foo").acrossSlots.cached).flatMap { read =>
             IO(send(set("b", 1))) >> IO(send(set("foo", 2))) >> reading.joinWithNever.timeout(10.seconds).attempt.tupleLeft(read)
           }
       }

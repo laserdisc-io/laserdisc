@@ -106,11 +106,11 @@ final case class FeedCommandRefused(command: String)
     extends RuntimeException(s"$command isn't sent on a client: use RedisSubscriber", null, true, false)
 
 /** CLIENT CACHING applies to the next command on its connection, which can be another send's, so it wasn't sent alone: send the command
-  * it's for `cached`, which sends both together
+  * it's for `cached` or `notCached`, which send both together
   */
 object CachingCommandRefused
     extends RuntimeException(
-      "CLIENT CACHING isn't sent alone, as it applies to the next command on the connection: send that command cached",
+      "CLIENT CACHING isn't sent alone, as it applies to the next command on the connection: send that command cached or notCached",
       null,
       true,
       false

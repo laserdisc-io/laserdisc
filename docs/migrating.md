@@ -121,15 +121,17 @@ georadius("k", at, PosDouble.unsafeFrom(r), GeoUnit.kilometers)
 
 ### Caching with tracking
 
-`client.caching` is gone. `cached` sends `CLIENT CACHING` together with the
-command it applies to, so nothing can come in between.
+`client.caching` is gone. `cached` and `notCached` send `CLIENT CACHING`
+together with the command it applies to, so nothing can come in between.
 
 ```scala
 // 0.8
 redisClient.send(client.caching(true), get[String]("key"))
+redisClient.send(client.caching(false), get[String]("key"))
 
 // 0.9
-redisClient.send(get[String]("key").cached(true))
+redisClient.send(get[String]("key").cached)
+redisClient.send(get[String]("key").notCached)
 ```
 
 When the server refuses `CLIENT CACHING`, the command fails with its error. A

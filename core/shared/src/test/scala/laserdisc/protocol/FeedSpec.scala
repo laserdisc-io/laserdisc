@@ -172,15 +172,15 @@ final class FeedSpec extends BaseSpec with PublishShardP with MonitorP {
 
   test("A cached command sends CLIENT CACHING right before it, and its result is the command's, or CLIENT CACHING's refusal") {
     import laserdisc.redis_6_2.CachedOps
-    val read = redis_6_2.get[String](Key("a")).cached(true)
+    val read = redis_6_2.get[String](Key("a")).cached
     assertEquals(read.frames, Seq(bulks("CLIENT", "CACHING", "YES"), bulks("GET", "a")))
-    assertEquals(redis_6_2.get[String](Key("a")).cached(false).frames.head, bulks("CLIENT", "CACHING", "NO"))
+    assertEquals(redis_6_2.get[String](Key("a")).notCached.frames.head, bulks("CLIENT", "CACHING", "NO"))
     assertEquals(read.decodeReplies(Seq(Str("OK"), Bulk("v"))), Some("v"))
     assertEquals(read.decodeReplies(Seq(Str("OK"), NullBulk)), Option.empty[String])
     assertLeftEquals(read.decodeReplies(Seq(Err("ERR no tracking"), Bulk("v"))), Err("ERR no tracking"))
     assertEquals(read.map(_.map(_.length)).decodeReplies(Seq(Str("OK"), Bulk("abc"))), Some(3))
     // sent across slots, each part has its own CLIENT CACHING, as it applies only to the command after it
-    val across = redis_6_2.mget[String, String](Key("b"), Key("foo")).acrossSlots.cached(false)
+    val across = redis_6_2.mget[String, String](Key("b"), Key("foo")).acrossSlots.notCached
     assertEquals(across.inParts.map(_.parts.size), Some(2))
     across.inParts.toList.flatMap(_.parts).foreach { case (_, _, part) =>
       assertEquals(across.asPart(part).frames, Seq(bulks("CLIENT", "CACHING", "NO"), part.encode))

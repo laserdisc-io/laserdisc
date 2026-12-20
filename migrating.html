@@ -6,7 +6,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="generator" content="Typelevel Laika + Helium Theme" />
-  <title>Upgrading from 0.7</title>
+  <title>Upgrading</title>
   
   <meta name="author" content="Julien Sirocchi"/>
   
@@ -77,7 +77,7 @@
     <li class="level1 nav-leaf"><a href="circe.html">JSON with circe</a></li>
     <li class="level1 nav-leaf"><a href="cli.html">Command line</a></li>
     <li class="level1 nav-leaf"><a href="platform-notes.html">Platform notes</a></li>
-    <li class="level1 active nav-leaf"><a href="#">Upgrading from 0.7</a></li>
+    <li class="level1 active nav-leaf"><a href="#">Upgrading</a></li>
     <li class="level1 nav-leaf"><a href="contributing.html">Contributing</a></li>
   </ul>
 
@@ -87,15 +87,27 @@
 
       
 <nav id="page-nav">
-  <p class="header"><a href="#">Upgrading from 0.7</a></p>
+  <p class="header"><a href="#">Upgrading</a></p>
 
   <ul class="nav-list">
-    <li class="level1 nav-leaf"><a href="#imports">Imports</a></li>
-    <li class="level1 nav-leaf"><a href="#commands">Commands</a></li>
-    <li class="level1 nav-leaf"><a href="#types">Types</a></li>
-    <li class="level1 nav-leaf"><a href="#the-client">The client</a></li>
-    <li class="level1 nav-leaf"><a href="#circe">circe</a></li>
-    <li class="level1 nav-leaf"><a href="#the-command-line">The command line</a></li>
+    <li class="level1 nav-node"><a href="#from-0-8">From 0.8</a></li>
+    <li class="level2 nav-leaf"><a href="#scan-cursors">Scan cursors</a></li>
+    <li class="level2 nav-leaf"><a href="#hash-scans">Hash scans</a></li>
+    <li class="level2 nav-leaf"><a href="#hyperloglog">HyperLogLog</a></li>
+    <li class="level2 nav-leaf"><a href="#reconnecting-and-resubscribing">Reconnecting and resubscribing</a></li>
+    <li class="level2 nav-leaf"><a href="#memory-stats">Memory stats</a></li>
+    <li class="level2 nav-leaf"><a href="#decimal-increments">Decimal increments</a></li>
+    <li class="level2 nav-leaf"><a href="#whole-number-increments">Whole-number increments</a></li>
+    <li class="level2 nav-leaf"><a href="#dragonfly-s-geo-radius">Dragonfly&#39;s geo radius</a></li>
+    <li class="level2 nav-leaf"><a href="#caching-with-tracking">Caching with tracking</a></li>
+    <li class="level2 nav-leaf"><a href="#what-behaves-differently">What behaves differently</a></li>
+    <li class="level1 nav-node"><a href="#from-0-7">From 0.7</a></li>
+    <li class="level2 nav-leaf"><a href="#imports">Imports</a></li>
+    <li class="level2 nav-leaf"><a href="#commands">Commands</a></li>
+    <li class="level2 nav-leaf"><a href="#types">Types</a></li>
+    <li class="level2 nav-leaf"><a href="#the-client">The client</a></li>
+    <li class="level2 nav-leaf"><a href="#circe">circe</a></li>
+    <li class="level2 nav-leaf"><a href="#the-command-line">The command line</a></li>
   </ul>
 
   <p class="footer"></p>
@@ -104,10 +116,132 @@
 
       <main class="content">
 
-        <h1 id="upgrading-from-0-7" class="title">Upgrading from 0.7</h1>
+        <h1 id="upgrading" class="title">Upgrading</h1>
+        
+        <h2 id="from-0-8" class="section"><a class="anchor-link left" href="#from-0-8"><i class="icofont-laika link">&#xef71;</i></a>From 0.8</h2>
+        
+        <h3 id="scan-cursors" class="section"><a class="anchor-link left" href="#scan-cursors"><i class="icofont-laika link">&#xef71;</i></a>Scan cursors</h3>
+        <p><code>SCAN</code>, <code>HSCAN</code>, <code>SSCAN</code>, <code>ZSCAN</code> and Dragonfly&#39;s <code>RM</code> take and give a
+        <code>Cursor</code>, as cursors go up to 18446744073709551615, past a <code>Long</code>:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.8
+</span><span class="identifier">scan</span><span>(</span><span class="number-literal">0L</span><span>).</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">page</span><span> =&gt; </span><span class="identifier">scan</span><span>(</span><span class="identifier">page</span><span>.</span><span class="identifier">cursor</span><span>))
+
+</span><span class="comment">// 0.9
+</span><span class="identifier">scan</span><span>(</span><span class="type-name">Cursor</span><span>.</span><span class="identifier">start</span><span>).</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">page</span><span> =&gt; </span><span class="identifier">scan</span><span>(</span><span class="identifier">page</span><span>.</span><span class="identifier">cursor</span><span>))</span></code></pre>
+        <p>To keep a cursor for later, store its <code>value</code>, and read it back with
+        <code>Cursor.from</code>. The loops, like <code>scanAll</code>, don&#39;t change.</p>
+        
+        <h3 id="hash-scans" class="section"><a class="anchor-link left" href="#hash-scans"><i class="icofont-laika link">&#xef71;</i></a>Hash scans</h3>
+        <p><code>hscan</code> and <code>hscanAll</code> read the values as the type you ask for, as <code>sscan</code>
+        does, and <code>hscan</code> gives a <code>Scan[KV[A]]</code> instead of a <code>ScanKV</code>. Ask for <code>Bulk</code>
+        to get the values as their bytes:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.8
+</span><span class="identifier">hscan</span><span>(</span><span class="string-literal">&quot;h&quot;</span><span>, </span><span class="identifier">cursor</span><span>).</span><span class="identifier">map</span><span>(</span><span class="identifier">_</span><span>.</span><span class="identifier">maybeValues</span><span>)
+
+</span><span class="comment">// 0.9
+</span><span class="identifier">hscan</span><span>[</span><span class="type-name">String</span><span>](</span><span class="string-literal">&quot;h&quot;</span><span>, </span><span class="identifier">cursor</span><span>).</span><span class="identifier">map</span><span>(</span><span class="identifier">_</span><span>.</span><span class="identifier">values</span><span>)</span></code></pre>
+        
+        <h3 id="hyperloglog" class="section"><a class="anchor-link left" href="#hyperloglog"><i class="icofont-laika link">&#xef71;</i></a>HyperLogLog</h3>
+        <p><code>pfadd</code> takes any values, like <code>sadd</code>, an empty one or a <code>Bulk</code> of bytes
+        included, and <code>pfmerge</code> takes one source or more, or none. Code passing keys
+        still compiles, but for <code>pfmerge</code>&#39;s sources:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.8
+</span><span class="identifier">pfmerge</span><span>(</span><span class="type-name">TwoOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">sources</span><span>), </span><span class="string-literal">&quot;all&quot;</span><span>)
+
+</span><span class="comment">// 0.9
+</span><span class="identifier">pfmerge</span><span>(</span><span class="type-name">OneOrMoreKeys</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">sources</span><span>), </span><span class="string-literal">&quot;all&quot;</span><span>)</span></code></pre>
+        <p><code>pfadd(key)</code>, with no elements, creates an empty one. <code>dragonfly_2_0</code> doesn&#39;t
+        have it, as Dragonfly refuses it.</p>
+        
+        <h3 id="reconnecting-and-resubscribing" class="section"><a class="anchor-link left" href="#reconnecting-and-resubscribing"><i class="icofont-laika link">&#xef71;</i></a>Reconnecting and resubscribing</h3>
+        <p><code>Reconnect</code> and the time <code>resubscribing</code> gives up after are checked like other
+        values: <code>from</code> gives a <code>Left</code> for one that can&#39;t be, and <code>unsafeFrom</code> throws.</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.8
+</span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">reconnect</span><span> = </span><span class="type-name">Reconnect</span><span>(</span><span class="number-literal">500</span><span>.</span><span class="identifier">millis</span><span>, </span><span class="number-literal">30</span><span>.</span><span class="identifier">seconds</span><span>))
+</span><span class="type-name">RedisSubscriber</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">resubscribing</span><span>(</span><span class="number-literal">2</span><span>.</span><span class="identifier">minutes</span><span>)
+
+</span><span class="comment">// 0.9
+</span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">reconnect</span><span> = </span><span class="type-name">Reconnect</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="number-literal">500</span><span>.</span><span class="identifier">millis</span><span>, </span><span class="number-literal">30</span><span>.</span><span class="identifier">seconds</span><span>))
+</span><span class="type-name">RedisSubscriber</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">resubscribing</span><span>(</span><span class="type-name">PosDuration</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="number-literal">2</span><span>.</span><span class="identifier">minutes</span><span>))</span></code></pre>
+        
+        <h3 id="memory-stats" class="section"><a class="anchor-link left" href="#memory-stats"><i class="icofont-laika link">&#xef71;</i></a>Memory stats</h3>
+        <p><code>memory.stats</code> gives each database&#39;s figures by <code>DbIndex</code> instead of <code>Int</code>:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.8
+</span><span class="identifier">stats</span><span>.</span><span class="identifier">databases</span><span>.</span><span class="identifier">get</span><span>(</span><span class="number-literal">0</span><span>)
+
+</span><span class="comment">// 0.9
+</span><span class="identifier">stats</span><span>.</span><span class="identifier">databases</span><span>.</span><span class="identifier">get</span><span>(</span><span class="type-name">DbIndex</span><span>(</span><span class="number-literal">0</span><span>))</span></code></pre>
+        
+        <h3 id="decimal-increments" class="section"><a class="anchor-link left" href="#decimal-increments"><i class="icofont-laika link">&#xef71;</i></a>Decimal increments</h3>
+        <p><code>incrbyfloat</code>, and <code>hincrby</code> and <code>increx</code> with a decimal increment, take a
+        <code>FiniteDouble</code>, as every server refuses an infinite increment. They take 0
+        too, which reads the value as a number:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.8
+</span><span class="identifier">incrbyfloat</span><span>(</span><span class="string-literal">&quot;price&quot;</span><span>, </span><span class="type-name">NonZeroDouble</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">change</span><span>))
+
+</span><span class="comment">// 0.9
+</span><span class="identifier">incrbyfloat</span><span>(</span><span class="string-literal">&quot;price&quot;</span><span>, </span><span class="type-name">FiniteDouble</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">change</span><span>))</span></code></pre>
+        
+        <h3 id="whole-number-increments" class="section"><a class="anchor-link left" href="#whole-number-increments"><i class="icofont-laika link">&#xef71;</i></a>Whole-number increments</h3>
+        <p><code>incrby</code>, and <code>hincrby</code> with a whole number, take any <code>Long</code>, negatives and 0
+        included. <code>decrby</code> takes a <code>Decrement</code>: any <code>Long</code> but <code>Long.MinValue</code>, which
+        can&#39;t be subtracted without overflowing.</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.8
+</span><span class="identifier">incrby</span><span>[</span><span class="type-name">Long</span><span>](</span><span class="string-literal">&quot;stock&quot;</span><span>, </span><span class="type-name">PosLong</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">n</span><span>))
+</span><span class="identifier">decrby</span><span>[</span><span class="type-name">Long</span><span>](</span><span class="string-literal">&quot;stock&quot;</span><span>, </span><span class="type-name">PosLong</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">n</span><span>))
+
+</span><span class="comment">// 0.9
+</span><span class="identifier">incrby</span><span>[</span><span class="type-name">Long</span><span>](</span><span class="string-literal">&quot;stock&quot;</span><span>, </span><span class="identifier">n</span><span>)
+</span><span class="identifier">decrby</span><span>[</span><span class="type-name">Long</span><span>](</span><span class="string-literal">&quot;stock&quot;</span><span>, </span><span class="type-name">Decrement</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">n</span><span>))</span></code></pre>
+        
+        <h3 id="dragonfly-s-geo-radius" class="section"><a class="anchor-link left" href="#dragonfly-s-geo-radius"><i class="icofont-laika link">&#xef71;</i></a>Dragonfly&#39;s geo radius</h3>
+        <p>With <code>dragonfly_2_0</code>, a radius, width or height is a <code>PosDouble</code>, as Dragonfly
+        refuses 0. The other imports still take 0:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.8
+</span><span class="identifier">georadius</span><span>(</span><span class="string-literal">&quot;k&quot;</span><span>, </span><span class="identifier">at</span><span>, </span><span class="type-name">NonNegDouble</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">r</span><span>), </span><span class="type-name">GeoUnit</span><span>.</span><span class="identifier">kilometers</span><span>)
+
+</span><span class="comment">// 0.9, with dragonfly_2_0
+</span><span class="identifier">georadius</span><span>(</span><span class="string-literal">&quot;k&quot;</span><span>, </span><span class="identifier">at</span><span>, </span><span class="type-name">PosDouble</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="identifier">r</span><span>), </span><span class="type-name">GeoUnit</span><span>.</span><span class="identifier">kilometers</span><span>)</span></code></pre>
+        
+        <h3 id="caching-with-tracking" class="section"><a class="anchor-link left" href="#caching-with-tracking"><i class="icofont-laika link">&#xef71;</i></a>Caching with tracking</h3>
+        <p><code>client.caching</code> is gone. <code>cached</code> and <code>notCached</code> send <code>CLIENT CACHING</code>
+        together with the command it applies to, so nothing can come in between.</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.8
+</span><span class="identifier">redisClient</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">client</span><span>.</span><span class="identifier">caching</span><span>(</span><span class="boolean-literal">true</span><span>), </span><span class="identifier">get</span><span>[</span><span class="type-name">String</span><span>](</span><span class="string-literal">&quot;key&quot;</span><span>))
+</span><span class="identifier">redisClient</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">client</span><span>.</span><span class="identifier">caching</span><span>(</span><span class="boolean-literal">false</span><span>), </span><span class="identifier">get</span><span>[</span><span class="type-name">String</span><span>](</span><span class="string-literal">&quot;key&quot;</span><span>))
+
+</span><span class="comment">// 0.9
+</span><span class="identifier">redisClient</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">get</span><span>[</span><span class="type-name">String</span><span>](</span><span class="string-literal">&quot;key&quot;</span><span>).</span><span class="identifier">cached</span><span>)
+</span><span class="identifier">redisClient</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">get</span><span>[</span><span class="type-name">String</span><span>](</span><span class="string-literal">&quot;key&quot;</span><span>).</span><span class="identifier">notCached</span><span>)</span></code></pre>
+        <p>Only reads have them: a write such as <code>set(&quot;key&quot;, &quot;v&quot;).cached</code> doesn&#39;t compile.
+        When the server refuses <code>CLIENT CACHING</code>, the command fails with its error. A
+        <code>CLIENT CACHING</code> sent alone, as with <code>Protocol(...)</code>, fails with
+        <code>CachingCommandRefused</code> and isn&#39;t sent.</p>
+        
+        <h3 id="what-behaves-differently" class="section"><a class="anchor-link left" href="#what-behaves-differently"><i class="icofont-laika link">&#xef71;</i></a>What behaves differently</h3>
+        <p>Your code compiles as it is, but:</p>
+        <ul>
+          <li><strong>On a cluster, a command the client can&#39;t route fails.</strong> When it can&#39;t run
+          <code>COMMAND INFO</code>, a command fails with <code>CommandInfoUnavailable</code> instead of
+          going to any primary. See <a href="client.html#clusters">Clusters</a>.</li>
+          <li><strong><code>watch</code> fails while its keys&#39; slot is moving</strong>, with the server&#39;s <code>ASK</code>
+          error. Try again later.</li>
+          <li><strong>A name that isn&#39;t valid UTF-8 isn&#39;t read as a <code>Key</code>.</strong> The command fails
+          with <code>RESPDecErr</code>. See <a href="commands.html#arguments">Arguments</a>.</li>
+          <li><strong><code>invalidations</code> fails with <code>TrackingRefused</code></strong> when a server refuses to turn
+          tracking on again after a reconnect: stop caching then. With RESP2, the new
+          <code>trackingStops</code> tells you each time a reconnect stops tracking. See <a href="subscribing.html#knowing-when-keys-change">Knowing
+          when keys change</a>.</li>
+          <li><strong><code>invalidations</code> fails with <code>ClientTerminated</code></strong> once the client is
+          released, instead of waiting forever.</li>
+          <li><strong>A dedicated client&#39;s <code>node(address)</code> waits its turn</strong>, as the dedicated
+          client&#39;s own commands do, and that wait counts towards its timeout.</li>
+        </ul>
+        
+        <h2 id="from-0-7" class="section"><a class="anchor-link left" href="#from-0-7"><i class="icofont-laika link">&#xef71;</i></a>From 0.7</h2>
         <p>LaserDisc 0.8 needs Java 17 or newer.</p>
         
-        <h2 id="imports" class="section"><a class="anchor-link left" href="#imports"><i class="icofont-laika link">&#xef71;</i></a>Imports</h2>
+        <h3 id="imports" class="section"><a class="anchor-link left" href="#imports"><i class="icofont-laika link">&#xef71;</i></a>Imports</h3>
         <p>One import now gives the commands, their types, checked literals and the
         client. Pick your server&#39;s version, or the oldest one you run:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="comment">// 0.7
@@ -154,7 +288,7 @@
         <p>Using only <code>laserdisc-core</code>? The version imports come with <code>laserdisc-fs2</code>.
         Make your own as shown in <a href="getting-started.html">Getting started</a>.</p>
         
-        <h2 id="commands" class="section"><a class="anchor-link left" href="#commands"><i class="icofont-laika link">&#xef71;</i></a>Commands</h2>
+        <h3 id="commands" class="section"><a class="anchor-link left" href="#commands"><i class="icofont-laika link">&#xef71;</i></a>Commands</h3>
         <p>Most commands are unchanged. These differ:</p>
         <ul>
           <li>Arguments written as <code>HList</code>s are tuples: <code>Protocol(&quot;CMD&quot;, a :: b :: HNil)</code>
@@ -177,7 +311,7 @@
           <a href="commands.html#commands-of-your-own">Commands of your own</a>.</li>
         </ul>
         
-        <h2 id="types" class="section"><a class="anchor-link left" href="#types"><i class="icofont-laika link">&#xef71;</i></a>Types</h2>
+        <h3 id="types" class="section"><a class="anchor-link left" href="#types"><i class="icofont-laika link">&#xef71;</i></a>Types</h3>
         <ul>
           <li><code>Port</code> is now 1 to 65535, and <code>DbIndex</code> any number from 0.</li>
           <li><code>ConnectionName</code> takes printable ASCII only.</li>
@@ -185,7 +319,7 @@
           <code>Protocol</code>.</li>
         </ul>
         
-        <h2 id="the-client" class="section"><a class="anchor-link left" href="#the-client"><i class="icofont-laika link">&#xef71;</i></a>The client</h2>
+        <h3 id="the-client" class="section"><a class="anchor-link left" href="#the-client"><i class="icofont-laika link">&#xef71;</i></a>The client</h3>
         <p><code>RedisClient[IO].to(host, port)</code> works as before.</p>
         <ul>
           <li><code>toNodes</code> takes a <code>NonEmptySet</code> of addresses, and tries each in turn.</li>
@@ -203,14 +337,14 @@
         </ul>
         <p>See <a href="client.html#errors">Errors</a> for the rest.</p>
         
-        <h2 id="circe" class="section"><a class="anchor-link left" href="#circe"><i class="icofont-laika link">&#xef71;</i></a>circe</h2>
+        <h3 id="circe" class="section"><a class="anchor-link left" href="#circe"><i class="icofont-laika link">&#xef71;</i></a>circe</h3>
         <p>Types with an <code>Encoder</code> and a <code>Decoder</code> are no longer stored as JSON on their
         own. Store a <code>Json</code>, or choose the types to store as JSON:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">userShow</span><span>: </span><span class="type-name">Show</span><span>[</span><span class="type-name">User</span><span>]       = </span><span class="identifier">showAsJson</span><span>[</span><span class="type-name">User</span><span>]
 </span><span class="keyword">implicit</span><span> </span><span class="keyword">val</span><span> </span><span class="identifier">userRead</span><span>: </span><span class="type-name">Read</span><span>[</span><span class="type-name">Bulk</span><span>, </span><span class="type-name">User</span><span>] = </span><span class="identifier">readAsJson</span><span>[</span><span class="type-name">User</span><span>]</span></code></pre>
         <p>See <a href="circe.html">JSON with circe</a>.</p>
         
-        <h2 id="the-command-line" class="section"><a class="anchor-link left" href="#the-command-line"><i class="icofont-laika link">&#xef71;</i></a>The command line</h2>
+        <h3 id="the-command-line" class="section"><a class="anchor-link left" href="#the-command-line"><i class="icofont-laika link">&#xef71;</i></a>The command line</h3>
         <p>The prompt takes Redis commands, as <code>redis-cli</code> does, instead of Scala code.
         See <a href="cli.html">Command line</a>.</p>
 

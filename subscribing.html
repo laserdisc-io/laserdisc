@@ -77,7 +77,7 @@
     <li class="level1 nav-leaf"><a href="circe.html">JSON with circe</a></li>
     <li class="level1 nav-leaf"><a href="cli.html">Command line</a></li>
     <li class="level1 nav-leaf"><a href="platform-notes.html">Platform notes</a></li>
-    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading from 0.7</a></li>
+    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading</a></li>
     <li class="level1 nav-leaf"><a href="contributing.html">Contributing</a></li>
   </ul>
 
@@ -178,7 +178,10 @@
           <li><strong>The stream fails if the connection drops</strong>, or, except for <code>monitor</code>, if
           the server stops answering for 30 seconds. Messages published meanwhile are
           lost. Open a new subscription to carry on, or <a href="#keeping-a-subscription-going">keep it
-          going</a>.</li>
+          going</a>. Messages your stream hasn&#39;t taken yet
+          wait in a queue. While the queue is full, the subscriber stops reading from
+          the server, so it doesn&#39;t count that time: the 30 seconds start again once
+          your stream takes a message.</li>
           <li><strong>Anyone can publish anything.</strong> To get any message as raw bytes, ask for
           <code>Bulk</code>. A message on a channel whose name isn&#39;t a valid <code>Key</code>, like the empty
           one, always comes as <code>Unreadable</code>.</li>
@@ -235,7 +238,8 @@
           <li><strong>It tries until a server takes the subscription</strong>, waiting 100
           milliseconds at first, then twice as long each time, up to 5 seconds. After
           60 seconds, it gives up and the stream fails with the last error. To give it
-          more or less time, pass it: <code>resubscribing(2.minutes)</code>.</li>
+          more or less time, pass it:
+          <code>resubscribing(PosDuration.unsafeFrom(2.minutes))</code>.</li>
           <li><strong>In a cluster, a failed primary&#39;s replica takes over</strong> once the cluster
           notices, by default after 15 seconds. The subscription goes on there.</li>
           <li><strong>Opening still fails if the server can&#39;t be reached</strong> the first time.</li>
@@ -265,13 +269,29 @@
         <ul>
           <li><strong>You get <code>Everything</code> after a reconnect</strong>, as changes made meanwhile are
           unknown. The client turns tracking on again by itself.</li>
+          <li><strong>The stream fails with <code>TrackingRefused</code></strong> if a server refuses to turn
+          tracking on again after a reconnect, as when an ACL rule changed. It gets
+          <code>Everything</code> first. What you read isn&#39;t tracked any more, so stop caching. A
+          stream started then fails too, until you send <code>client.tracking</code> again and
+          the server agrees.</li>
           <li><strong>You get <code>Everything</code> if you fall behind</strong> by more than 1024 notices.</li>
+          <li><strong>Use the stream while the client is open.</strong> Once it&#39;s released, the stream
+          gets <code>Everything</code> and fails with <code>ClientTerminated</code>, and so does one started
+          after.</li>
           <li><strong>Start the stream before reading the keys you cache.</strong> It only gets the
           notices that come once it&#39;s started. Each stream from <code>invalidations</code> gets
           every notice.</li>
-          <li><strong><code>caching</code> only applies to the next command</strong>, so send them together:
-          <code>redisClient.send(client.caching(true), get[String](&quot;key&quot;))</code>. On a cluster,
-          both go to the node of the command&#39;s keys.</li>
+          <li><strong>With <code>optin</code>, send a read <code>cached</code></strong> to track its keys:
+          <code>redisClient.send(get[String](&quot;key&quot;).cached)</code>. <strong>With <code>optout</code>, send it
+          <code>notCached</code></strong> to leave them out. The server refuses either in the other
+          mode. Only reads have them, as the server only tracks the keys a command
+          reads: <code>set(&quot;key&quot;, &quot;v&quot;).cached</code> doesn&#39;t compile. A command of your own needs
+          <a href="commands.html#commands-of-your-own"><code>asReadOnly</code></a>. Each sends <code>CLIENT CACHING</code> and the command together, as
+          <code>CLIENT CACHING</code> only applies to the next command. On a cluster, both go to the node of the command&#39;s
+          keys, and a command sent <code>acrossSlots</code> gets one before each part. While a
+          slot moves, the node it moves to gets them in a transaction. If keys are
+          watched then, the command fails with the server&#39;s <code>ASK</code> error instead, as
+          the transaction would end the watch: send it again.</li>
           <li><strong>Tracking covers the whole client.</strong> Everything any part of your program
           reads on it is tracked. To track only some reads, use a client of their own.</li>
           <li><strong>On Dragonfly</strong>, <code>trackingOptions.here</code> takes only <code>optin</code>, <code>optout</code> and
@@ -289,17 +309,27 @@
   </span><span class="comment">// the subscriber&#39;s connection gives its id, which the client&#39;s tracking sends the notices to
 </span><span>  </span><span class="type-name">RedisSubscriber</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">identified</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">client</span><span>.</span><span class="identifier">invalidations</span><span>).</span><span class="identifier">use</span><span> { </span><span class="keyword">case</span><span> (</span><span class="identifier">id</span><span>, </span><span class="identifier">notices</span><span>) =&gt;
     </span><span class="identifier">redisClient</span><span>.</span><span class="identifier">send</span><span>(</span><span class="identifier">client</span><span>.</span><span class="identifier">tracking</span><span>(</span><span class="identifier">servertypes</span><span>.</span><span class="identifier">trackingOptions</span><span>.</span><span class="identifier">redirect</span><span>(</span><span class="identifier">id</span><span>))) *&gt;
-      </span><span class="identifier">notices</span><span>.</span><span class="identifier">evalMap</span><span> {
-        </span><span class="keyword">case</span><span> </span><span class="type-name">Right</span><span>(</span><span class="type-name">Invalidation</span><span>.</span><span class="type-name">Keys</span><span>(</span><span class="identifier">keys</span><span>)) =&gt; </span><span class="identifier">forget</span><span>(</span><span class="identifier">keys</span><span>)
-        </span><span class="comment">// after a command like FLUSHALL, or for a notice that couldn&#39;t be read
-</span><span>        </span><span class="keyword">case</span><span> </span><span class="type-name">Right</span><span>(</span><span class="type-name">Invalidation</span><span>.</span><span class="type-name">Everything</span><span>) | </span><span class="type-name">Left</span><span>(</span><span class="identifier">_</span><span>) =&gt; </span><span class="identifier">forgetAll</span><span>
-      }.</span><span class="identifier">compile</span><span>.</span><span class="identifier">drain</span><span>
+      </span><span class="identifier">notices</span><span>
+        .</span><span class="identifier">evalMap</span><span> {
+          </span><span class="keyword">case</span><span> </span><span class="type-name">Right</span><span>(</span><span class="type-name">Invalidation</span><span>.</span><span class="type-name">Keys</span><span>(</span><span class="identifier">keys</span><span>)) =&gt; </span><span class="identifier">forget</span><span>(</span><span class="identifier">keys</span><span>)
+          </span><span class="comment">// after a command like FLUSHALL, or for a notice that couldn&#39;t be read
+</span><span>          </span><span class="keyword">case</span><span> </span><span class="type-name">Right</span><span>(</span><span class="type-name">Invalidation</span><span>.</span><span class="type-name">Everything</span><span>) | </span><span class="type-name">Left</span><span>(</span><span class="identifier">_</span><span>) =&gt; </span><span class="identifier">forgetAll</span><span>
+        }
+        </span><span class="comment">// tracking stopped as the client connected again
+</span><span>        .</span><span class="identifier">merge</span><span>(</span><span class="identifier">redisClient</span><span>.</span><span class="identifier">trackingStops</span><span>.</span><span class="identifier">evalMap</span><span>(</span><span class="identifier">_</span><span> =&gt; </span><span class="identifier">forgetAll</span><span>))
+        .</span><span class="identifier">compile</span><span>
+        .</span><span class="identifier">drain</span><span>
   }</span></code></pre>
         <p>The notices are the same as with RESP3, but:</p>
         <ul>
-          <li><strong>A reconnect stops tracking.</strong> The client logs a warning. Send
-          <code>client.tracking</code> again, with the id of a subscriber that&#39;s still open, and
-          don&#39;t trust your cache until then.</li>
+          <li><strong>A reconnect stops tracking.</strong> <code>trackingStops</code> gives a <code>TrackingRefused</code>
+          each time, as the subscriber&#39;s id may be another connection&#39;s by then. Empty
+          your cache, and send <code>client.tracking</code> again with the id of a subscriber
+          that&#39;s still open. If your code reads <code>trackingStops</code> slowly, up to 16 stops
+          wait for it and any more are dropped. Each one says the same thing, so you
+          still find out tracking stopped.</li>
+          <li><strong><code>trackingStops</code> fails with <code>ClientTerminated</code></strong> once the client is
+          released.</li>
           <li><strong>Notices stop if the subscriber&#39;s connection drops.</strong> Its stream fails. Open
           a new subscriber, and send <code>client.tracking</code> with its id.</li>
           <li><strong>Dragonfly doesn&#39;t have it.</strong> Use RESP3.</li>

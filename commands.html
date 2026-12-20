@@ -77,7 +77,7 @@
     <li class="level1 nav-leaf"><a href="circe.html">JSON with circe</a></li>
     <li class="level1 nav-leaf"><a href="cli.html">Command line</a></li>
     <li class="level1 nav-leaf"><a href="platform-notes.html">Platform notes</a></li>
-    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading from 0.7</a></li>
+    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading</a></li>
     <li class="level1 nav-leaf"><a href="contributing.html">Contributing</a></li>
   </ul>
 
@@ -225,8 +225,11 @@
         isn&#39;t empty, a <code>PosInt</code> an <code>Int</code> above zero, and a <code>Port</code> an <code>Int</code> from 1 to
         65535.</p>
         <p>Keys and other names are sent as UTF-8 text, so a <code>Key</code> can&#39;t hold half a
-        character. A name that isn&#39;t valid UTF-8, written by another client, is read
-        with those bytes replaced, so it can&#39;t be used to reach that key again.</p>
+        character. A name that isn&#39;t valid UTF-8, written by another client, isn&#39;t
+        read as a <code>Key</code>: the command fails with <code>RESPDecErr</code>, as the text it would be
+        read as can be another key&#39;s name. To leave such keys out of <code>SCAN</code> and
+        <code>KEYS</code>, use a pattern that doesn&#39;t match them, or keep them in a database of
+        their own.</p>
         <p>You can pass literals directly. They&#39;re checked when your code compiles, so
         this doesn&#39;t compile:</p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="identifier">set</span><span>(</span><span class="string-literal">&quot;&quot;</span><span>, </span><span class="number-literal">23</span><span>) </span><span class="comment">// doesn&#39;t compile: a key can&#39;t be empty</span></code></pre>
@@ -361,6 +364,13 @@
         and <code>whenRESP3(using reader)</code>.</p>
         <p>For a command that only works with RESP3, use <code>asRESP3</code> instead of <code>as</code>: only a
         client speaking RESP3 then sends it.</p>
+        <p>For a command that reads keys without changing them, use <code>asReadOnly</code> instead
+        of <code>as</code>, or <code>asReadOnlyRESP3</code> instead of <code>asRESP3</code>. Like LaserDisc&#39;s own reads,
+        it can then be sent <a href="subscribing.html#knowing-when-keys-change"><code>cached</code> or <code>notCached</code></a>:</p>
+        <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
+
+</span><span class="comment">// RedisJSON&#39;s JSON.GET, with its key tracked
+</span><span class="keyword">val</span><span> </span><span class="identifier">user</span><span>: </span><span class="type-name">Protocol</span><span>[</span><span class="type-name">String</span><span>] = </span><span class="type-name">Protocol</span><span>(</span><span class="string-literal">&quot;JSON.GET&quot;</span><span>, </span><span class="string-literal">&quot;user:1&quot;</span><span>).</span><span class="identifier">asReadOnly</span><span>[</span><span class="type-name">Bulk</span><span>, </span><span class="type-name">String</span><span>].</span><span class="identifier">cached</span></code></pre>
         
         <h2 id="hashes" class="section"><a class="anchor-link left" href="#hashes"><i class="icofont-laika link">&#xef71;</i></a>Hashes</h2>
         <p>You can store a case class in a hash, a field for each of its fields, and read
@@ -557,7 +567,7 @@
           section, or <code>all</code>.</li>
           <li><code>ACL LOAD</code>, <code>ACL SAVE</code> and <code>CONFIG REWRITE</code> need Dragonfly started with those
           files.</li>
-          <li><code>client.tracking</code> and <code>client.caching</code> need
+          <li><code>client.tracking</code>, <code>cached</code> and <code>notCached</code> need
           <a href="subscribing.html#knowing-when-keys-change">RESP3</a>.</li>
         </ul>
         

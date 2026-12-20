@@ -77,7 +77,7 @@
     <li class="level1 nav-leaf"><a href="circe.html">JSON with circe</a></li>
     <li class="level1 nav-leaf"><a href="cli.html">Command line</a></li>
     <li class="level1 nav-leaf"><a href="platform-notes.html">Platform notes</a></li>
-    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading from 0.7</a></li>
+    <li class="level1 nav-leaf"><a href="migrating.html">Upgrading</a></li>
     <li class="level1 nav-leaf"><a href="contributing.html">Contributing</a></li>
   </ul>
 
@@ -238,6 +238,14 @@
               <td>Commands such as <code>SUBSCRIBE</code> and <code>MONITOR</code> need a <a href="subscribing.html">subscriber</a>. It isn&#39;t sent.</td>
             </tr>
             <tr>
+              <td><code>CachedCommandRefused</code></td>
+              <td>A command such as <code>WATCH</code>, <code>MULTI</code> or <code>SUBSCRIBE</code>, built with <code>Protocol(...).asReadOnly</code>, was sent <code>cached</code> or <code>notCached</code>, which only apply to reads. It isn&#39;t sent.</td>
+            </tr>
+            <tr>
+              <td><code>CachingCommandRefused</code></td>
+              <td><code>CLIENT CACHING</code> sent alone could apply to another command: send that command <code>cached</code> or <code>notCached</code>. It isn&#39;t sent.</td>
+            </tr>
+            <tr>
               <td><code>CrossSlotRefused</code></td>
               <td>The command&#39;s keys are in different slots of a cluster. It isn&#39;t sent: see <a href="#clusters">Clusters</a>.</td>
             </tr>
@@ -248,6 +256,10 @@
             <tr>
               <td><code>EveryNodeCommandRefused</code></td>
               <td>The command is meant for every node of a cluster. It isn&#39;t sent: see <a href="#clusters">Clusters</a>.</td>
+            </tr>
+            <tr>
+              <td><code>CommandInfoUnavailable</code></td>
+              <td>The client couldn&#39;t run <code>COMMAND INFO</code> on a cluster, so it can&#39;t tell where the command goes. It isn&#39;t sent: see <a href="#clusters">Clusters</a>.</td>
             </tr>
             <tr>
               <td><code>NotACluster</code></td>
@@ -371,14 +383,16 @@
         <p>The client runs <code>CLUSTER SLOTS</code> to find out, and <code>COMMAND INFO</code> to find each
         command&#39;s keys, so with ACLs, let the user run both. If <code>CLUSTER SLOTS</code> is
         refused, the client takes the server as one on its own and logs a warning. If
-        <code>COMMAND INFO</code> is refused, commands go to any primary, which redirects them.</p>
+        <code>COMMAND INFO</code> is refused, the client can&#39;t tell where a command goes, so it
+        fails with <code>CommandInfoUnavailable</code> and isn&#39;t sent. The next send asks again.</p>
         <p>A command&#39;s keys must be in one slot. Keys with the same tag, the part between
         <code>{</code> and <code>}</code>, share a slot, as <code>{user1}:name</code> and <code>{user1}:email</code> do. A command
         whose keys are in different slots fails with <code>CrossSlotRefused</code>, and isn&#39;t
         sent. So does a transaction whose keys aren&#39;t in the slot of the keys watched
         for it. A watched transaction goes to the node the keys were watched on: if
         their slot has moved since, the node refuses it, and if the node has left the
-        cluster, it fails with <code>WatchLost</code>. Either way, none of it runs.</p>
+        cluster, it fails with <code>WatchLost</code>. Either way, none of it runs. While their
+        slot is moving, <code>watch</code> fails with the server&#39;s <code>ASK</code> error: try again later.</p>
         <p><code>MGET</code>, <code>MSET</code>, <code>DEL</code>, <code>UNLINK</code>, <code>EXISTS</code> and <code>TOUCH</code> can be sent across slots
         instead. Add <code>.acrossSlots</code>, and the client sends one command for each slot,
         each to the primary that serves it. You get one reply, as from the whole
@@ -406,7 +420,8 @@
   </span><span class="identifier">client</span><span>.</span><span class="identifier">primaries</span><span>.</span><span class="identifier">flatMap</span><span>(</span><span class="identifier">_</span><span>.</span><span class="identifier">traverse</span><span>(</span><span class="identifier">primary</span><span> =&gt; </span><span class="identifier">client</span><span>.</span><span class="identifier">node</span><span>(</span><span class="identifier">primary</span><span>).</span><span class="identifier">send</span><span>(</span><span class="identifier">dbsize</span><span>)))</span></code></pre>
         <p><code>primaries</code> gives the nodes that serve the slots. <code>node(address)</code> gives a
         client of that node alone: what you send goes there as it is. It can be a
-        replica.</p>
+        replica. A dedicated client&#39;s <code>node(address)</code> sends one command at a time with
+        it.</p>
         <p><code>CLIENT SETNAME</code>, <code>CLIENT TRACKING</code> and <code>READONLY</code> set the connection to every
         node. If a node refuses, the send fails with its error, and the nodes that
         agreed keep the setting: send it again, or undo it. <a href="subscribing.html#knowing-when-keys-change">Tracking</a> notices come from
@@ -435,7 +450,9 @@
         connection. The rest of a <code>send</code> that was partly sent fails.</p>
         <p>The new connection logs in and selects the database again. It also gets back
         the name set with <code>client.setname</code> or <code>hello</code>, <code>readonly</code>, and tracking on a
-        RESP3 client. Tracking with RESP2 isn&#39;t turned on again: see
+        RESP3 client. If the server refuses one, the connection carries on without
+        it, and the client logs which one, never its values. Tracking with RESP2 isn&#39;t
+        turned on again: see
         <a href="subscribing.html#knowing-when-keys-change">Knowing when keys change</a>.</p>
         <p>If the server can&#39;t be reached, the client waits before trying again: 100
         milliseconds at first, twice as long each time, up to 5 seconds. Meanwhile,
@@ -447,7 +464,10 @@
 </span><span class="keyword">import</span><span> </span><span class="identifier">laserdisc</span><span>.</span><span class="identifier">redis_8_10</span><span>.*
 
 </span><span class="keyword">val</span><span> </span><span class="identifier">patient</span><span>: </span><span class="type-name">Resource</span><span>[</span><span class="type-name">IO</span><span>, </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>]] =
-  </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">reconnect</span><span> = </span><span class="type-name">Reconnect</span><span>(</span><span class="number-literal">500</span><span>.</span><span class="identifier">millis</span><span>, </span><span class="number-literal">30</span><span>.</span><span class="identifier">seconds</span><span>))</span></code></pre>
+  </span><span class="type-name">RedisClient</span><span>[</span><span class="type-name">IO</span><span>].</span><span class="identifier">to</span><span>(</span><span class="string-literal">&quot;localhost&quot;</span><span>, </span><span class="number-literal">6379</span><span>, </span><span class="identifier">reconnect</span><span> = </span><span class="type-name">Reconnect</span><span>.</span><span class="identifier">unsafeFrom</span><span>(</span><span class="number-literal">500</span><span>.</span><span class="identifier">millis</span><span>, </span><span class="number-literal">30</span><span>.</span><span class="identifier">seconds</span><span>))</span></code></pre>
+        <p>The first wait must be more than 0, and the longest at least the first.
+        <code>unsafeFrom</code> throws for waits that aren&#39;t, and <code>Reconnect.from</code> gives a <code>Left</code>
+        instead.</p>
         <p>The client also reconnects when the server stops replying for longer than a
         <code>send</code>&#39;s timeout.</p>
         <p>Connecting gives up after 10 seconds, and commands then fail with

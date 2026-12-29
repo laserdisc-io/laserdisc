@@ -8,7 +8,7 @@ val scala_3   = "3.9.0"
 
 val V = new {
   val cats                   = "2.13.0"
-  val `cats-effect`          = "3.7.1"
+  val `cats-effect`          = "3.7.2"
   val `cats-discipline`      = "1.7.0"
   val `collection-compat`    = "2.14.0"
   val decline                = "2.6.2"

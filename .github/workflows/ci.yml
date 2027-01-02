@@ -41,7 +41,7 @@ jobs:
     name: Test
     strategy:
       matrix:
-        os: [ubuntu-22.04]
+        os: [ubuntu-24.04]
         scala: [2.12, 2.13, 3]
         java: [temurin@17, temurin@21, temurin@25]
         project: [laserdiscJVM, laserdiscNative, laserdiscJS]
@@ -120,7 +120,7 @@ jobs:
         run: sbt githubWorkflowCheck
 
       - name: Check headers and formatting
-        if: matrix.java == 'temurin@17' && matrix.os == 'ubuntu-22.04'
+        if: matrix.java == 'temurin@17' && matrix.os == 'ubuntu-24.04'
         run: sbt 'project ${{ matrix.project }}' '++ ${{ matrix.scala }}' headerCheckAll scalafmtCheckAll 'project /' scalafmtSbtCheck
 
       - name: nativeLink
@@ -135,11 +135,11 @@ jobs:
         run: sbt 'project ${{ matrix.project }}' '++ ${{ matrix.scala }}' test
 
       - name: Check binary compatibility
-        if: matrix.java == 'temurin@17' && matrix.os == 'ubuntu-22.04'
+        if: matrix.java == 'temurin@17' && matrix.os == 'ubuntu-24.04'
         run: sbt 'project ${{ matrix.project }}' '++ ${{ matrix.scala }}' mimaReportBinaryIssues
 
       - name: Generate API documentation
-        if: matrix.java == 'temurin@17' && matrix.os == 'ubuntu-22.04'
+        if: matrix.java == 'temurin@17' && matrix.os == 'ubuntu-24.04'
         run: sbt 'project ${{ matrix.project }}' '++ ${{ matrix.scala }}' doc
 
       - name: Make target directories
@@ -164,7 +164,7 @@ jobs:
     if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/master')
     strategy:
       matrix:
-        os: [ubuntu-22.04]
+        os: [ubuntu-24.04]
         java: [temurin@17]
     runs-on: ${{ matrix.os }}
     steps:
@@ -334,7 +334,7 @@ jobs:
     if: github.event.repository.fork == false && github.event_name != 'pull_request'
     strategy:
       matrix:
-        os: [ubuntu-22.04]
+        os: [ubuntu-24.04]
         java: [temurin@17]
     runs-on: ${{ matrix.os }}
     permissions:
@@ -408,7 +408,7 @@ jobs:
     name: Validate Steward Config
     strategy:
       matrix:
-        os: [ubuntu-22.04]
+        os: [ubuntu-24.04]
         java: [temurin@17]
     runs-on: ${{ matrix.os }}
     steps:
@@ -433,7 +433,7 @@ jobs:
     name: Generate Site
     strategy:
       matrix:
-        os: [ubuntu-22.04]
+        os: [ubuntu-24.04]
         java: [temurin@17]
     runs-on: ${{ matrix.os }}
     permissions:
@@ -512,7 +512,7 @@ jobs:
     name: Integration tests
     strategy:
       matrix:
-        os: [ubuntu-22.04]
+        os: [ubuntu-24.04]
         scala: [2.12, 2.13, 3]
         java: [temurin@17, temurin@21, temurin@25]
         project: [integration, integrationJS, integrationNative]
@@ -629,7 +629,7 @@ jobs:
     name: Integration tests under RESP3
     strategy:
       matrix:
-        os: [ubuntu-22.04]
+        os: [ubuntu-24.04]
         scala: [3.9.0]
         java: [temurin@17]
     runs-on: ${{ matrix.os }}
@@ -727,7 +727,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04]
+        os: [ubuntu-24.04]
         scala: [3.9.0]
         java: [temurin@17]
         import: [redis_6_2, redis_7_0, redis_7_2, redis_7_4, redis_8_0, redis_8_2, redis_8_4, redis_8_6, redis_8_8, redis_8_10, valkey_7_2, valkey_8_0, valkey_8_1, valkey_9_0, valkey_9_1]
@@ -787,7 +787,7 @@ jobs:
     name: Check coverage
     strategy:
       matrix:
-        os: [ubuntu-22.04]
+        os: [ubuntu-24.04]
         scala: [2.13.18]
         java: [temurin@17]
     runs-on: ${{ matrix.os }}
@@ -884,7 +884,7 @@ jobs:
     if: always()
     strategy:
       matrix:
-        os: [ubuntu-22.04]
+        os: [ubuntu-24.04]
         scala: [2.13]
         java: [temurin@17]
     runs-on: ${{ matrix.os }}
